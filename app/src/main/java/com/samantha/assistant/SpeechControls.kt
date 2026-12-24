@@ -46,7 +46,10 @@ internal class SpeechControls(
     }
 
     init {
-        container.addView(TextView(activity).apply { setText(R.string.speech_intro) })
+        UiStyle.text(status, 14f, Palette.MUTED)
+        UiStyle.button(start, primary = true)
+        UiStyle.button(stop)
+        container.addView(UiStyle.text(TextView(activity).apply { setText(R.string.speech_intro) }))
         container.addView(status)
         container.addView(start)
         container.addView(stop)

@@ -1,0 +1,30 @@
+<resources>
+    <string name="shell_home_greeting">Я рядом</string>
+    <string name="shell_say">Сказать Саманте</string>
+    <string name="shell_manual_start">Проверьте текст команды перед подтверждением.</string>
+    <string name="shell_access_required">Нужны разрешения для голосового ввода.</string>
+    <string name="shell_headset_access">Доступ к гарнитуре не предоставлен. Проверьте разрешение Bluetooth.</string>
+    <string name="shell_headset_available">Гарнитура доступна. Можно открыть голосовой ввод.</string>
+    <string name="shell_headset_missing">Подключите гарнитуру для голосового ввода.</string>
+    <string name="shell_audio_busy">Аудио занято. Завершите текущий запрос перед новым вводом.</string>
+    <string name="shell_settings_title">Настройки</string>
+    <string name="shell_access_title">Доступ и гарнитура</string>
+    <string name="shell_permission_state">%1$s: %2$s</string>
+    <string name="shell_permission_allowed">разрешено</string>
+    <string name="shell_permission_denied">не разрешено</string>
+    <string name="shell_microphone">Микрофон</string>
+    <string name="shell_bluetooth">Bluetooth</string>
+    <string name="shell_notifications">Уведомления</string>
+    <string name="shell_app_settings">Разрешения Android</string>
+    <string name="shell_voice_title">Голосовой ввод</string>
+    <string name="shell_local_voice_info">Речь распознаётся на телефоне. Короткие результаты озвучивает установленный движок Android. Его голосовые данные настраиваются в системе.</string>
+    <string name="shell_android_settings">Открыть настройки Android</string>
+    <string name="shell_tools_title">Проверка аудио</string>
+    <string name="shell_diagnostics_info">Проверьте микрофон и маршрут гарнитуры. Диагностика запускается отдельно и не сохраняет записи.</string>
+    <string name="shell_diagnostics">Открыть диагностику</string>
+    <string name="shell_design_title">Оформление</string>
+    <string name="shell_design_credit">На основе OS1 · Nicholas Vasilescu. Адаптация для Саманты.</string>
+    <string name="shell_license">Лицензия MIT</string>
+    <string name="shell_close">Закрыть</string>
+    <string name="shell_settings_unavailable">Не удалось открыть настройки. Откройте настройки Android вручную.</string>
+</resources>

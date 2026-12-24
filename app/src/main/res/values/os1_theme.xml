@@ -1,0 +1,12 @@
+<resources>
+    <item name="os1_root" type="id" />
+    <item name="os1_scroll" type="id" />
+    <item name="os1_navigation" type="id" />
+    <item name="os1_nav_home" type="id" />
+    <item name="os1_nav_memory" type="id" />
+    <item name="os1_nav_settings" type="id" />
+    <string name="os1_tab_home">Главная</string>
+    <string name="os1_tab_memory">Память</string>
+    <string name="os1_tab_settings">Настройки</string>
+    <string name="os1_presence_decoration">Символ Саманты</string>
+</resources>

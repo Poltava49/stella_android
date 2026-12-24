@@ -1,0 +1,15 @@
+<resources>
+    <item name="shell_home_title" type="id" />
+    <item name="shell_presence" type="id" />
+    <item name="shell_home_status" type="id" />
+    <item name="shell_say_button" type="id" />
+    <item name="shell_settings_title" type="id" />
+    <item name="shell_permission_microphone" type="id" />
+    <item name="shell_permission_bluetooth" type="id" />
+    <item name="shell_permission_notifications" type="id" />
+    <item name="shell_headset_status" type="id" />
+    <item name="shell_app_settings_button" type="id" />
+    <item name="shell_android_settings_button" type="id" />
+    <item name="shell_diagnostics_button" type="id" />
+    <item name="shell_license_button" type="id" />
+</resources>

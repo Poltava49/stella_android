@@ -1,0 +1,4 @@
+<resources>
+    <string name="interface_diagnostics_title">Диагностика гарнитуры</string>
+    <string name="interface_headset_selector">Выбор гарнитуры</string>
+</resources>

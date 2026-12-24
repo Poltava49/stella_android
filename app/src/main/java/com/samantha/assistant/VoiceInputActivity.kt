@@ -15,7 +15,6 @@ import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import com.samantha.core.CommandParser
@@ -100,46 +99,56 @@ class VoiceInputActivity : Activity() {
             val padding = (20 * resources.displayMetrics.density).toInt()
             setPadding(padding, padding, padding, padding)
         }
-        layout.addView(TextView(this).apply { setText(R.string.voice_title); textSize = 24f })
-        layout.addView(TextView(this).apply { setText(R.string.voice_intro) })
-        status = TextView(this).apply { id = R.id.voice_status; isSaveEnabled = false }
+        UiStyle.card(layout)
+        layout.addView(UiStyle.heading(TextView(this).apply { setText(R.string.voice_title) }))
+        layout.addView(UiStyle.text(TextView(this).apply { setText(R.string.voice_intro) }))
+        status = UiStyle.text(TextView(this).apply { id = R.id.voice_status; isSaveEnabled = false }, 14f, Palette.MUTED)
         layout.addView(status)
-        devices = Spinner(this).apply { id = R.id.voice_devices }
+        devices = Spinner(this).apply {
+            id = R.id.voice_devices
+            minimumHeight = UiStyle.dp(context, 48)
+            minimumWidth = UiStyle.dp(context, 48)
+            contentDescription = getString(R.string.interface_headset_selector)
+        }
         layout.addView(devices)
         layout.addView(Button(this).apply {
             id = R.id.voice_refresh_button
             setText(R.string.refresh_devices)
             isAllCaps = false
             setOnClickListener { if (hasPermissions()) refreshDevices() else requestPermissions(permissions, 2) }
+            UiStyle.button(this)
         })
         start = Button(this).apply {
             id = R.id.voice_start_button
             setText(R.string.voice_start)
             isAllCaps = false
             setOnClickListener { begin() }
+            UiStyle.button(this, primary = true)
         }
         finish = Button(this).apply {
             id = R.id.voice_finish_button
             setText(R.string.voice_finish)
             isAllCaps = false
             setOnClickListener { session?.let { AudioDiagnosticService.finishDictation(it.token) } }
+            UiStyle.button(this)
         }
         cancel = Button(this).apply {
             id = R.id.voice_cancel_button
             setText(R.string.memory_cancel)
             isAllCaps = false
             setOnClickListener { cancelAndClear() }
+            UiStyle.button(this)
         }
         layout.addView(start)
         layout.addView(finish)
         layout.addView(cancel)
-        transcript = TextView(this).apply { id = R.id.voice_transcript; isSaveEnabled = false; textSize = 18f }
-        intentLabel = TextView(this).apply { id = R.id.voice_intent; isSaveEnabled = false }
+        transcript = UiStyle.text(TextView(this).apply { id = R.id.voice_transcript; isSaveEnabled = false }, 18f)
+        intentLabel = UiStyle.text(TextView(this).apply { id = R.id.voice_intent; isSaveEnabled = false })
         layout.addView(transcript)
         layout.addView(intentLabel)
         memoryActions = VoiceMemoryActions(this, layout, ::authorized,
             { speechHeadsetReader() }, { speechFactory() })
-        setContentView(ScrollView(this).apply { addView(layout) })
+        UiStyle.install(this, layout)
     }
 
     private fun begin() {
