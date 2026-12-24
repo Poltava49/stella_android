@@ -17,3 +17,21 @@ jobs:
           persist-credentials: false
       - run: pipx install uv==0.11.13
       - run: make check
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: make android-check
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: samantha-audio-debug
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            core/build/reports/jacoco/
+            app/build/reports/lint-results-debug.html
+          if-no-files-found: error

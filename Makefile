@@ -15,3 +15,7 @@ check: setup
 	.venv/bin/coverage report -m --fail-under=70
 	git diff --check HEAD
 	uv audit --locked
+
+.PHONY: android-check
+android-check:
+	./gradlew --no-daemon :core:test :core:jacocoTestCoverageVerification :app:lintDebug :app:assembleDebug || { cat app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt; exit 1; }
