@@ -2,6 +2,7 @@ package com.samantha.assistant
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.app.role.RoleManager
 import android.content.ClipData
@@ -109,6 +110,7 @@ class AssistUiTest {
                     assertNoAudio()
                     back()
                     waitScreen(HomeActivity::class.java)
+                    assertStack(1, 0)
                     assertCleanInternalIntent(HomeActivity::class.java)
                     back()
                     assertTrue("Back from the rebuilt root must leave the app",
@@ -147,6 +149,7 @@ class AssistUiTest {
                 onResumed(VoiceInputActivity::class.java) { assertFalse(containsText(it.window.decorView, SECRET)) }
                 back()
                 waitScreen(HomeActivity::class.java)
+                assertStack(1, 0)
                 assertCleanInternalIntent(HomeActivity::class.java)
                 onResumed(HomeActivity::class.java) { assertFalse(containsText(it.window.decorView, SECRET)) }
                 assertEquals("Untrusted input must not create or alter private files", before, privateFiles())
@@ -226,6 +229,7 @@ class AssistUiTest {
                 assertEquals(listOf(saved), repository.all())
                 back()
                 waitScreen(HomeActivity::class.java)
+                assertStack(1, 0)
                 back()
                 assertTrue(device.wait(Until.gone(By.pkg(context.packageName)), WAIT_MS))
                 assertEquals(filesBeforeInvocation, privateFiles())
@@ -485,8 +489,27 @@ class AssistUiTest {
         onMain {
             val alive = Stage.values().filter { it != Stage.PRE_ON_CREATE && it != Stage.DESTROYED }
                 .flatMap { monitor.getActivitiesInStage(it) }.distinct()
-            alive.count { it is HomeActivity } == homes && alive.count { it is VoiceInputActivity } == voices &&
-                alive.none { it.componentName == gateway }
+            // startActivities creates the Home task record before its Java instance is first visited.
+            val homeInstances = alive.count { it is HomeActivity }
+            val expectedTop = if (voices == 1) VoiceInputActivity::class.java else HomeActivity::class.java
+            val resumed = monitor.getActivitiesInStage(Stage.RESUMED).singleOrNull { expectedTop.isInstance(it) }
+                ?: return@onMain false
+            if (alive.count { it is VoiceInputActivity } != voices || alive.any { it.componentName == gateway } ||
+                (if (homes == 1 && voices == 1) homeInstances !in 0..1 else homeInstances != homes)) {
+                return@onMain false
+            }
+            val task = try {
+                context.getSystemService(ActivityManager::class.java).appTasks.map { it.taskInfo }
+                    .singleOrNull { it.taskId == resumed.taskId }
+            } catch (_: IllegalArgumentException) {
+                // A just-removed AppTask can disappear while CLEAR_TASK is completing.
+                null
+            } ?: return@onMain false
+            val expectedBase = if (homes == 1) HomeActivity::class.java else VoiceInputActivity::class.java
+            task.baseActivity == ComponentName(context, expectedBase) &&
+                task.topActivity == ComponentName(context, expectedTop) &&
+                task.baseActivity?.packageName == context.packageName &&
+                task.topActivity?.packageName == context.packageName && task.numActivities == homes + voices
         }
     }
 
