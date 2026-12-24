@@ -1,7 +1,7 @@
 package com.samantha.core
 
-enum class AudioKind { DIAGNOSTIC, DICTATION }
-data class AudioOwnershipSnapshot(val owner: Long?, val kind: AudioKind?)
+enum class AudioKind { DIAGNOSTIC, DICTATION, SPEECH }
+data class AudioOwnershipSnapshot(val owner: Long?, val kind: AudioKind?, val quarantined: Boolean = false)
 
 /** The platform owner must clean up audio before releasing its lease. */
 class AudioOwnership {
@@ -21,8 +21,18 @@ class AudioOwnership {
     fun owns(owner: Long): Boolean = current.owner == owner
 
     @Synchronized
+    fun completeCleanup(owner: Long, success: Boolean): Boolean {
+        if (current.owner != owner || current.quarantined) return false
+        if (!success) {
+            current = current.copy(quarantined = true)
+            return false
+        }
+        return release(owner)
+    }
+
+    @Synchronized
     fun release(owner: Long): Boolean {
-        if (current.owner != owner) return false
+        if (current.owner != owner || current.quarantined) return false
         current = AudioOwnershipSnapshot(null, null)
         return true
     }

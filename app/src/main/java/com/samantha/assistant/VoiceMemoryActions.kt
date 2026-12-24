@@ -12,6 +12,7 @@ import com.samantha.core.DictationSession
 import com.samantha.core.MemoryCommandResult
 import com.samantha.core.MemoryCommandSession
 import com.samantha.core.MemoryError
+import com.samantha.core.SpeechMessage
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -22,6 +23,8 @@ internal class VoiceMemoryActions(
     private val activity: Activity,
     layout: LinearLayout,
     private val authorized: (DictationSession) -> Boolean,
+    selectedHeadsetId: () -> Int?,
+    speechFactory: () -> SpeechDriver,
 ) {
     private val repository by lazy { AndroidMemoryStorage(activity.applicationContext).repository() }
     private val argument = TextView(activity).apply {
@@ -58,6 +61,7 @@ internal class VoiceMemoryActions(
     private var owner: DictationSession? = null
     private var presentedOwner: DictationSession? = null
     private var command: MemoryCommandSession? = null
+    private val speech: SpeechControls
 
     init {
         layout.addView(argument)
@@ -65,6 +69,7 @@ internal class VoiceMemoryActions(
         layout.addView(confirm)
         layout.addView(results)
         layout.addView(openMemory)
+        speech = SpeechControls(activity, layout, authorized, selectedHeadsetId, speechFactory)
         clear()
     }
 
@@ -105,7 +110,10 @@ internal class VoiceMemoryActions(
 
     fun hasPresented(source: DictationSession): Boolean = presentedOwner === source
 
+    fun refreshSpeechControls() = speech.refresh()
+
     fun clear() {
+        speech.clear()
         command?.cancel()
         command = null
         owner = null
@@ -156,9 +164,13 @@ internal class VoiceMemoryActions(
     private fun render(outcome: MemoryCommandResult?) {
         confirm.visibility = View.GONE
         when (outcome) {
-            MemoryCommandResult.Saved -> status.setText(R.string.voice_command_saved)
+            MemoryCommandResult.Saved -> {
+                status.setText(R.string.voice_command_saved)
+                owner?.let { speech.setOffer(it, SpeechMessage.Saved) }
+            }
             is MemoryCommandResult.Results -> {
                 status.text = activity.getString(R.string.voice_command_count, outcome.notes.size)
+                owner?.let { speech.setOffer(it, SpeechMessage.SearchCount(outcome.notes.size)) }
                 results.removeAllViews()
                 outcome.notes.forEach { note ->
                     results.addView(TextView(activity).apply {

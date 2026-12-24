@@ -68,4 +68,57 @@ class AudioOwnershipTest {
             assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS))
         }
     }
+    @Test
+    fun speechCaptureAndDictationShareOneExclusiveLease() {
+        AudioKind.entries.forEach { active ->
+            val ownership = AudioOwnership()
+            assertTrue(ownership.acquire(1, active))
+            AudioKind.entries.forEach { contender ->
+                assertFalse(ownership.acquire(2, contender))
+                assertEquals(AudioOwnershipSnapshot(1, active), ownership.snapshot)
+            }
+            assertFalse(ownership.release(2))
+            assertTrue(ownership.release(1))
+            assertTrue(ownership.acquire(2, AudioKind.SPEECH))
+            assertFalse(ownership.release(1))
+            assertEquals(AudioOwnershipSnapshot(2, AudioKind.SPEECH), ownership.snapshot)
+        }
+    }
+
+    @Test
+    fun failedCaptureCleanupQuarantinesItsLeaseIrreversibly() {
+        val ownership = AudioOwnership()
+        assertTrue(ownership.acquire(11, AudioKind.DICTATION))
+        val released = ownership.completeCleanup(11, success = false)
+        val quarantined = AudioOwnershipSnapshot(11, AudioKind.DICTATION, quarantined = true)
+        assertEquals(quarantined, ownership.snapshot)
+        assertFalse(released)
+        assertTrue(ownership.owns(11))
+        assertFalse(ownership.acquire(12, AudioKind.SPEECH))
+        assertFalse(ownership.completeCleanup(11, success = true))
+        assertFalse(ownership.completeCleanup(11, success = false))
+        assertFalse(ownership.release(11))
+        assertFalse(ownership.release(12))
+        assertFalse(ownership.completeCleanup(12, success = true))
+        assertFalse(ownership.completeCleanup(12, success = false))
+        assertEquals(quarantined, ownership.snapshot)
+    }
+
+    @Test
+    fun staleCleanupCannotReleaseOrQuarantineANewerOwner() {
+        val ownership = AudioOwnership()
+        assertTrue(ownership.acquire(11, AudioKind.DIAGNOSTIC))
+        assertTrue(ownership.completeCleanup(11, success = true))
+        assertTrue(ownership.acquire(12, AudioKind.SPEECH))
+        val current = ownership.snapshot
+        assertFalse(ownership.completeCleanup(11, success = false))
+        assertFalse(ownership.completeCleanup(11, success = true))
+        assertEquals(current, ownership.snapshot)
+        assertTrue(ownership.completeCleanup(12, success = true))
+        assertEquals(AudioOwnershipSnapshot(null, null), ownership.snapshot)
+        assertTrue(ownership.acquire(13, AudioKind.DICTATION))
+        assertFalse(ownership.completeCleanup(12, success = false))
+        assertEquals(AudioOwnershipSnapshot(13, AudioKind.DICTATION), ownership.snapshot)
+    }
+
 }

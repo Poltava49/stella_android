@@ -19,7 +19,6 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Handler
-import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
@@ -27,7 +26,6 @@ import com.samantha.core.CaptureRequestDispatcher
 import com.samantha.core.CaptureDispatch
 import com.samantha.core.AudioSession
 import com.samantha.core.AudioKind
-import com.samantha.core.AudioOwnership
 import com.samantha.core.DictationError
 import com.samantha.core.DictationPhase
 import com.samantha.core.DictationSession
@@ -41,7 +39,7 @@ class AudioDiagnosticService : Service() {
         const val DEVICE_ID = "device_id"
         const val DICTATION_TOKEN = "dictation_token"
         private const val OWNER_TOKEN = "owner_token"
-        private val ownership = AudioOwnership()
+        private val ownership = AudioRuntime.ownership
         @Volatile private var activeInstance: AudioDiagnosticService? = null
         fun cancelDictation(token: Long) {
             val instance = activeInstance ?: return
@@ -60,8 +58,7 @@ class AudioDiagnosticService : Service() {
         }
         private const val STOP = "com.samantha.assistant.STOP"
         // Every instance uses one queue: old cleanup precedes a replacement start.
-        private val audioWorker = HandlerThread("audio-diagnostic").apply { start() }
-        private val audioHandler = Handler(audioWorker.looper)
+        private val audioHandler = AudioRuntime.handler
         private val notificationIds = AtomicInteger(1)
         @Volatile var snapshot = Snapshot("Остановлено")
             private set
@@ -69,6 +66,7 @@ class AudioDiagnosticService : Service() {
 
     private val handler = audioHandler
     private val notificationId = notificationIds.getAndIncrement()
+    private val ownerToken = AudioRuntime.nextOwner()
     @Volatile private var destroyed = false
     private lateinit var audio: AudioManager
     private val session = AudioSession(SystemClock::elapsedRealtime)
@@ -79,7 +77,7 @@ class AudioDiagnosticService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var callbackRegistered = false
     private var communicationListenerRegistered = false
-    private val dispatcher = CaptureRequestDispatcher(notificationId.toLong())
+    private val dispatcher = CaptureRequestDispatcher(ownerToken)
     @Volatile private var handedOff = false
     @Volatile private var voice: DictationSession? = null
     private val samples = ShortArray(1600)
@@ -197,10 +195,10 @@ class AudioDiagnosticService : Service() {
         try {
             val decision = dispatcher.request(token, promoteForeground = {
                 voice = request
-                if (request != null) DictationCoordinator.associateOwner(request, notificationId.toLong())
+                if (request != null) DictationCoordinator.associateOwner(request, ownerToken)
                 val stopIntent = PendingIntent.getService(this, notificationId,
                     Intent(this, javaClass).setAction(STOP)
-                        .putExtra(OWNER_TOKEN, notificationId.toLong())
+                        .putExtra(OWNER_TOKEN, ownerToken)
                         .apply { if (token != null) putExtra(DICTATION_TOKEN, token) },
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 val notification = Notification.Builder(this, "audio")
@@ -219,7 +217,7 @@ class AudioDiagnosticService : Service() {
                         return@post
                     }
                     val kind = if (request == null) AudioKind.DIAGNOSTIC else AudioKind.DICTATION
-                    if (!ownership.acquire(notificationId.toLong(), kind)) {
+                    if (!ownership.acquire(ownerToken, kind)) {
                         if (token != null) DictationCoordinator.reject(token, DictationError.BUSY)
                         stopSelf()
                         return@post
@@ -352,8 +350,7 @@ class AudioDiagnosticService : Service() {
         focus = null
         headset = null
         samples.fill(0)
-        ownership.release(notificationId.toLong())
-        return released
+        return ownership.completeCleanup(ownerToken, released)
     }
 
     private fun finishVoiceCapture() {

@@ -25,4 +25,8 @@
     <item name="voice_command_status" type="id" />
     <item name="voice_command_results" type="id" />
     <item name="voice_open_memory_button" type="id" />
+    <item name="speech_controls" type="id" />
+    <item name="speech_status" type="id" />
+    <item name="speech_start_button" type="id" />
+    <item name="speech_stop_button" type="id" />
 </resources>

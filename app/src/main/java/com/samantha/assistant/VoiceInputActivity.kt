@@ -41,6 +41,10 @@ class VoiceInputActivity : Activity() {
     private lateinit var cancel: Button
     // Instance dependency permits deterministic denial tests without killing the instrumentation UID.
     @Volatile internal var permissionReader: (String) -> Int = { checkSelfPermission(it) }
+    @Volatile internal var speechFactory: () -> SpeechDriver = { AndroidSpeechDriver(applicationContext, AudioRuntime.handler) }
+    @Volatile internal var speechHeadsetReader: () -> Int? = {
+        available.getOrNull(devices.selectedItemPosition)?.id
+    }
     private val permissions = arrayOf(Manifest.permission.RECORD_AUDIO,
         Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
     private val update = object : Runnable {
@@ -61,14 +65,15 @@ class VoiceInputActivity : Activity() {
             }
             start.isEnabled = hasPermissions() && unlocked() && available.isNotEmpty() &&
                 !AudioDiagnosticService.snapshot.running && !DictationCoordinator.isBusy() &&
-                !VoiceMemoryActions.isWorkerBusy()
-            devices.isEnabled = !DictationCoordinator.isBusy()
+                !VoiceMemoryActions.isWorkerBusy() && !AudioRuntime.isBusy()
+            devices.isEnabled = !DictationCoordinator.isBusy() && !AudioRuntime.isBusy()
             finish.isEnabled = phase == DictationPhase.CAPTURING
             cancel.isEnabled = current != null
             status.setText(when {
+                AudioRuntime.ownership.snapshot.quarantined -> R.string.speech_cleanup_error
                 !unlocked() -> R.string.voice_locked
                 !hasPermissions() -> R.string.permissions_required
-                current == null && DictationCoordinator.isBusy() -> R.string.voice_busy
+                current == null && (DictationCoordinator.isBusy() || AudioRuntime.isBusy()) -> R.string.voice_busy
                 current == null && available.isEmpty() -> R.string.voice_no_headset
                 current == null -> R.string.voice_ready
                 phase == DictationPhase.CONNECTING -> R.string.voice_connecting
@@ -80,6 +85,7 @@ class VoiceInputActivity : Activity() {
                 phase == DictationPhase.CANCELLED -> R.string.voice_cancelled
                 else -> voiceError(current.snapshot.error)
             })
+            memoryActions.refreshSpeechControls()
             handler.postDelayed(this, 100)
         }
     }
@@ -131,13 +137,14 @@ class VoiceInputActivity : Activity() {
         intentLabel = TextView(this).apply { id = R.id.voice_intent; isSaveEnabled = false }
         layout.addView(transcript)
         layout.addView(intentLabel)
-        memoryActions = VoiceMemoryActions(this, layout, ::authorized)
+        memoryActions = VoiceMemoryActions(this, layout, ::authorized,
+            { speechHeadsetReader() }, { speechFactory() })
         setContentView(ScrollView(this).apply { addView(layout) })
     }
 
     private fun begin() {
         if (!active || !hasPermissions() || !unlocked() || AudioDiagnosticService.snapshot.running ||
-            VoiceMemoryActions.isWorkerBusy()) return
+            VoiceMemoryActions.isWorkerBusy() || AudioRuntime.isBusy()) return
         val selected = available.getOrNull(devices.selectedItemPosition) ?: return
         cancelAndClear()
         val next = DictationCoordinator.reserve { owner, proposal -> showProposal(owner, proposal) } ?: return
