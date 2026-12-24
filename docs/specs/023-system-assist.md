@@ -1,4 +1,4 @@
-# Системный вызов Саманты — v1
+# Системный вызов Саманты — v2
 
 Задача [#23](https://github.com/Poltava49/stella_android/issues/23). Функциональная база
 PR22, SHA6b5b63c24bcd37380cad57c445cfcd686da92b9b. Main831fbcc уже входит в базу.
@@ -58,15 +58,22 @@ Gateway не обращается к памяти, ASR-модели, TTS или 
 
 ## Повторный вызов, стек и состояние
 
-Нормальный путь использует startActivities: Home с CLEAR_TOP|SINGLE_TOP, затем Voice с CLEAR_TOP
-без SINGLE_TOP. Voice имеет стандартный launchMode: прежний instance уничтожается и создаётся
-новый, а не переиспользуется с прежней расшифровкой. Gateway завершается.
-Не использовать CLEAR_TASK и не очищать заметки/данные приложения.
+Нормальный путь использует startActivities: Home с NEW_TASK|CLEAR_TASK, затем новый Voice
+без флагов повторного использования. Это осознанно сбрасывает только стек Activity Саманты.
+Gateway завершается. Файлы заметок, ключи, настройки и выданные разрешения не меняются.
+Прежние несохранённые draft/review очищаются существующими onStop/destroy guards.
 
-Новый Voice пуст, без pending command, результатов, разрешений и автозапуска аудио.
+Причина изменения v2 до кода: в v1 Home CLEAR_TOP|SINGLE_TOP и Voice CLEAR_TOP не дают
+обещанный Back при старом Voice-root без Home. Второй CLEAR_TOP удалит только что добавленный
+Home. Контрпример найден независимым assist_review на spec74d2b8e, до реализации.
+В v2 сохраняются сильные требования Home/Back/fresh/private; меняется внутренняя стратегия стека.
+
+Новый Voice пуст, без pending command, результатов, запросов разрешений и автозапуска аудио.
 Back возвращает Home; следующий Back выходит из приложения. Повторные вызовы не накапливают
-Voice/gateway. Реальный lifecycle уничтожения предыдущего Voice подтверждается тестом;
-кратковременный gateway не считается доказательством onStop старого экрана.
+Voice/gateway, в том числе при исходном legacy task с Voice-root без Home.
+Реальный lifecycle уничтожения предыдущего Voice подтверждается тестом; старые proposal/callback
+после уничтожения не создают команду/заметку. Кратковременный gateway не считается доказательством
+onStop старого экрана. Locked/BUSY/quarantine отклоняются до любого сброса стека.
 
 ## Критерии приёмки
 
@@ -76,7 +83,7 @@ Voice/gateway. Реальный lifecycle уничтожения предыду�
 | 02 | Фактический статус роли, только явный переход в Android Settings, корректный возврат | Реальная Activity/системные настройки, без автоматического изменения роли |
 | 03 | Manifest разрешает ACTION_ASSIST, приватные Activity не экспортированы; внешние данные игнорируются | PackageManager и tainted Intent с синтетическим текстом/URI/ClipData, нет отображения/файла памяти |
 | 04 | Назначение роли в disposable API33 и настоящий KEYCODE_ASSIST открывают пустой остановленный Voice, Back→Home | UI lifecycle и actual RoleManager.isRoleHeld; прежнее назначение восстанавливается в finally |
-| 05 | Повторный вызов уничтожает прежний Voice и не переносит pending текст/команду; неправильный action отклонён | Actual instance/lifecycle, отсутствие изменений памяти и аудио |
+| 05 | Повторный вызов, включая Voice-root без Home, уничтожает прежний Voice и не переносит pending текст/команду; неправильный action отклонён | Actual instance/lifecycle, отсутствие изменений памяти и аудио |
 | 06 | Locked/BUSY/quarantine не создают новую голосовую сессию; unlock не продолжает отклонённый вызов | Реальный emulator keyguard без PIN, fake lease без аудио, фактическое отсутствие нового Voice |
 | 07 | Сохраняются OS1,48dp,16sp,font2.0/landscape, все54 прежних Android tests | Новые8 Android tests, суммарно62/0fail/0errors/0skips;21PNG (19+assistant-settings.png+assistant-voice-stopped.png) |
 | 08 | Полные локальные проверки, exact review+CI, APK0.3.0/code3/min33/samecert/model/MIT |18Python,126core/Jacoco>=70%,lint/debug/test/release, XML/PNG, APK metadata/assets |
@@ -116,4 +123,4 @@ Software AC01–08 и hardware AC09 принимаются отдельно. PR 
 - [Intent ACTION_ASSIST](https://developer.android.com/reference/android/content/Intent#ACTION_ASSIST): внешний контекст не используется.
 - [Android13 roles.xml](https://android.googlesource.com/platform/packages/modules/Permission/+/refs/tags/android-13.0.0_r1/PermissionController/res/xml/roles.xml): requestable=false.
 - [Settings ACTION_VOICE_INPUT_SETTINGS](https://developer.android.com/reference/android/provider/Settings#ACTION_VOICE_INPUT_SETTINGS): явный публичный переход.
-- [Intent FLAG_ACTIVITY_CLEAR_TOP](https://developer.android.com/reference/android/content/Intent#FLAG_ACTIVITY_CLEAR_TOP): standard Activity без SINGLE_TOP пересоздаётся.
+- [Intent FLAG_ACTIVITY_CLEAR_TASK](https://developer.android.com/reference/android/content/Intent#FLAG_ACTIVITY_CLEAR_TASK): явное создание нового стека вместе с NEW_TASK.
