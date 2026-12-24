@@ -11,7 +11,6 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import com.samantha.core.MemoryAccessGate
 import com.samantha.core.MemoryError
@@ -46,12 +45,12 @@ class MemoryActivity : Activity() {
             val padding = (20 * resources.displayMetrics.density).toInt()
             setPadding(padding, padding, padding, padding)
         }
+        UiStyle.card(layout)
         layout.addView(TextView(this).apply {
             setText(R.string.memory_title)
-            textSize = 24f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            UiStyle.heading(this)
         })
-        layout.addView(TextView(this).apply { setText(R.string.memory_intro) })
+        layout.addView(UiStyle.text(TextView(this).apply { setText(R.string.memory_intro) }))
         input = privateInput(R.id.memory_input, R.string.memory_note_hint, false)
         layout.addView(input)
         layout.addView(button(R.id.memory_save_button, R.string.memory_save) {
@@ -78,6 +77,7 @@ class MemoryActivity : Activity() {
         status = TextView(this).apply {
             id = R.id.memory_status
             accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
+            UiStyle.text(this, 14f, Palette.MUTED)
         }
         layout.addView(status)
         results = LinearLayout(this).apply {
@@ -85,7 +85,7 @@ class MemoryActivity : Activity() {
             orientation = LinearLayout.VERTICAL
         }
         layout.addView(results)
-        setContentView(ScrollView(this).apply { addView(layout) })
+        UiStyle.install(this, layout, Destination.MEMORY)
     }
 
     private fun privateInput(viewId: Int, hintId: Int, single: Boolean) = EditText(this).apply {
@@ -96,6 +96,7 @@ class MemoryActivity : Activity() {
         imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         setSingleLine(single)
         if (!single) maxLines = 4
+        UiStyle.field(this)
     }
 
     private fun button(viewId: Int, label: Int, action: () -> Unit) = Button(this).apply {
@@ -103,6 +104,7 @@ class MemoryActivity : Activity() {
         setText(label)
         isAllCaps = false
         setOnClickListener { if (unlocked()) action() else showLocked() }
+        UiStyle.button(this, primary = viewId == R.id.memory_save_button)
         controls.add(this)
     }
 
@@ -182,23 +184,29 @@ class MemoryActivity : Activity() {
 
     private fun render(notes: List<MemoryNote>) {
         results.removeAllViews()
-        notes.forEach { note ->
+        notes.forEachIndexed { index, note ->
             results.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 val spacing = (12 * resources.displayMetrics.density).toInt()
                 setPadding(0, spacing, 0, spacing)
+                UiStyle.card(this)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = spacing }
                 addView(TextView(this@MemoryActivity).apply {
                     text = note.text
                     textSize = 18f
                     isSaveEnabled = false
+                    UiStyle.text(this, 18f)
                 })
                 addView(TextView(this@MemoryActivity).apply {
                     text = DateFormat.getDateTimeInstance().format(Date(note.createdAtEpochMillis))
+                    UiStyle.text(this, 14f, Palette.MUTED)
                 })
                 addView(Button(this@MemoryActivity).apply {
                     setText(R.string.memory_delete)
                     isAllCaps = false
-                    contentDescription = getString(R.string.memory_delete_description, note.id)
+                    UiStyle.button(this)
+                    contentDescription = getString(R.string.memory_delete_description, (index + 1).toString())
                     setOnClickListener {
                         if (!unlocked()) {
                             showLocked()

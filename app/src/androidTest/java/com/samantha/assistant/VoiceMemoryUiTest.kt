@@ -312,6 +312,7 @@ class VoiceMemoryUiTest {
     }
 
     private fun assertCommandStatus(text: String) {
+        UiTestViewport.reveal(R.id.voice_command_status)
         assertTrue("Expected command status: $text", device.wait(Until.hasObject(
             By.res(context.packageName, "voice_command_status").text(text)), WAIT_MS))
     }

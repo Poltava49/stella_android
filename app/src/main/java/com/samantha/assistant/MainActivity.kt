@@ -41,29 +41,39 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 48, 32, 24)
+            val padding = UiStyle.dp(this@MainActivity, 16)
+            setPadding(padding, padding, padding, padding)
         }
+        UiStyle.card(layout)
+        layout.addView(UiStyle.heading(TextView(this).apply { setText(R.string.interface_diagnostics_title) }))
         layout.addView(TextView(this).apply {
             setText(R.string.audio_intro)
-            textSize = 20f
+            UiStyle.text(this)
         })
         layout.addView(Button(this).apply {
             id = R.id.open_memory_button
             setText(R.string.memory_title)
+            UiStyle.button(this)
             setOnClickListener { startActivity(Intent(this@MainActivity, MemoryActivity::class.java)) }
         })
         layout.addView(Button(this).apply {
             id = R.id.open_voice_button
             setText(R.string.voice_title)
+            UiStyle.button(this)
             setOnClickListener { startActivity(Intent(this@MainActivity, VoiceInputActivity::class.java)) }
         })
-        status = TextView(this).apply { id = R.id.status_text }
-        devices = Spinner(this)
+        status = UiStyle.text(TextView(this).apply { id = R.id.status_text }, 14f, Palette.MUTED)
+        devices = Spinner(this).apply {
+            minimumHeight = UiStyle.dp(context, 48)
+            minimumWidth = UiStyle.dp(context, 48)
+            contentDescription = getString(R.string.interface_headset_selector)
+        }
         layout.addView(status)
         layout.addView(devices)
         layout.addView(Button(this).apply {
             id = R.id.refresh_devices_button
             setText(R.string.refresh_devices)
+            UiStyle.button(this)
             setOnClickListener {
                 if (hasPermissions()) refreshDevices() else requestPermissions(permissions, 1)
             }
@@ -71,6 +81,7 @@ class MainActivity : Activity() {
         start = Button(this).apply {
             id = R.id.start_capture_button
             setText(R.string.start_capture)
+            UiStyle.button(this, primary = true)
             setOnClickListener {
                 val selected = available.getOrNull(devices.selectedItemPosition)
                 if (hasPermissions() && selected != null) {
@@ -83,10 +94,11 @@ class MainActivity : Activity() {
         layout.addView(Button(this).apply {
             id = R.id.stop_capture_button
             setText(R.string.stop_capture)
+            UiStyle.button(this)
             val serviceIntent = Intent(this@MainActivity, AudioDiagnosticService::class.java)
             setOnClickListener { stopService(serviceIntent) }
         })
-        setContentView(layout)
+        UiStyle.install(this, layout)
     }
 
     private fun hasPermissions() = permissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }

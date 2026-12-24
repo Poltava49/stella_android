@@ -3,7 +3,11 @@ package com.samantha.assistant
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -14,6 +18,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -185,30 +190,52 @@ class MemoryUiTest {
     }
 
     private fun click(id: String) {
+        UiTestViewport.reveal(when (id) {
+            "open_memory_button" -> R.id.open_memory_button
+            "memory_save_button" -> R.id.memory_save_button
+            "memory_cancel_button" -> R.id.memory_cancel_button
+            "memory_search_button" -> R.id.memory_search_button
+            else -> error("Unknown test control $id")
+        })
         val selector = By.res(context.packageName, id).enabled(true)
         checkNotNull(device.wait(Until.findObject(selector), WAIT_MS)) { "Missing enabled $id" }.click()
     }
 
     private fun clickDelete() {
+        UiTestViewport.reveal(R.id.memory_results)
         val selector = By.descStartsWith("Удалить заметку ").enabled(true)
         checkNotNull(device.wait(Until.findObject(selector), WAIT_MS)) { "Missing note deletion button" }.click()
     }
 
     private fun assertStatus(text: String) {
+        UiTestViewport.reveal(R.id.memory_status)
         assertTrue("Expected memory status: $text", device.wait(Until.hasObject(
             By.res(context.packageName, "memory_status").text(text)), WAIT_MS))
+        UiTestViewport.reveal(R.id.memory_save_button)
         assertTrue("Memory operation must finish", device.wait(Until.hasObject(
             By.res(context.packageName, "memory_save_button").enabled(true)), WAIT_MS))
     }
 
     private fun assertNoteVisible() {
+        UiTestViewport.reveal(R.id.memory_results)
         assertTrue("Exact original note should be visible", device.wait(Until.hasObject(
             By.res(context.packageName, "memory_results").hasDescendant(By.text(NOTE))), WAIT_MS))
     }
 
     private fun assertNoteAbsent() {
+        instrumentation.runOnMainSync {
+            val activity = ActivityLifecycleMonitorRegistry.getInstance()
+                .getActivitiesInStage(Stage.RESUMED).filterIsInstance<MemoryActivity>().single()
+            val results = activity.findViewById<LinearLayout>(R.id.memory_results)
+            assertFalse("The original note must be absent from the actual results tree", containsNote(results))
+        }
         assertTrue("Note should be absent from results", device.wait(Until.gone(
             By.res(context.packageName, "memory_results").hasDescendant(By.text(NOTE))), WAIT_MS))
+    }
+
+    private fun containsNote(view: View): Boolean {
+        if (view is TextView && view.text.toString() == NOTE) return true
+        return view is ViewGroup && (0 until view.childCount).any { containsNote(view.getChildAt(it)) }
     }
 
     private fun captureScreenshot(name: String) {

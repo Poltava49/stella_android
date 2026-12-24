@@ -54,6 +54,7 @@ class PermissionLifecycleTest {
     fun denyingSystemMicrophonePromptKeepsCaptureStopped() {
         grantPermissions(permissions.filter { it != Manifest.permission.RECORD_AUDIO })
         ActivityScenario.launch(MainActivity::class.java).use {
+            UiTestViewport.reveal(R.id.refresh_devices_button)
             val refresh = By.res(context.packageName, "refresh_devices_button")
             checkNotNull(device.wait(Until.findObject(refresh), WAIT_MS)).click()
             val denySelector = By.res(Pattern.compile(
@@ -76,6 +77,7 @@ class PermissionLifecycleTest {
         grantPermissions(permissions)
         assertNoHeadset()
         ActivityScenario.launch(MainActivity::class.java).use {
+            UiTestViewport.reveal(R.id.refresh_devices_button)
             val refresh = By.res(context.packageName, "refresh_devices_button")
             checkNotNull(device.wait(Until.findObject(refresh), WAIT_MS)).click()
             assertStoppedWithPermission()
@@ -91,7 +93,8 @@ class PermissionLifecycleTest {
             assertStoppedWithPermission()
             device.executeShellCommand("input keyevent KEYCODE_HOME")
             assertTrue("App should leave foreground", device.wait(Until.gone(By.pkg(context.packageName)), WAIT_MS))
-            val launchIntent = checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
+            // This journey owns diagnostics; the new Home launcher is covered by ShellUiTest.
+            val launchIntent = Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             context.startActivity(launchIntent)
             assertStoppedWithPermission()
@@ -135,12 +138,14 @@ class PermissionLifecycleTest {
     }
 
     private fun assertStoppedWithoutPermission() {
+        UiTestViewport.reveal(R.id.status_text)
         assertTrue("Permission explanation should be visible", device.wait(Until.hasObject(
             By.res(context.packageName, "status_text").text(context.getString(R.string.permissions_required))), WAIT_MS))
         assertCaptureDisabled()
     }
 
     private fun assertStoppedWithPermission() {
+        UiTestViewport.reveal(R.id.status_text)
         permissions.forEach { permission ->
             assertEquals(PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(permission))
         }
@@ -150,6 +155,7 @@ class PermissionLifecycleTest {
     }
 
     private fun assertCaptureDisabled() {
+        UiTestViewport.reveal(R.id.start_capture_button)
         assertTrue("Start must be disabled", device.wait(Until.hasObject(
             By.res(context.packageName, "start_capture_button").enabled(false)), WAIT_MS))
         assertFalse("No capture session may be active", AudioDiagnosticService.snapshot.running)

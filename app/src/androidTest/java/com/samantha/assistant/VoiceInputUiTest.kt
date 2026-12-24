@@ -55,8 +55,11 @@ class VoiceInputUiTest {
     }
 
     private fun assertDisabled(message: String) {
+        UiTestViewport.reveal(R.id.voice_status)
         assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "voice_status").text(message)), WAIT_MS))
+        UiTestViewport.reveal(R.id.voice_start_button)
         assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "voice_start_button").enabled(false)), WAIT_MS))
+        UiTestViewport.reveal(R.id.voice_finish_button)
         assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "voice_finish_button").enabled(false)), WAIT_MS))
         assertFalse(AudioDiagnosticService.snapshot.running)
     }

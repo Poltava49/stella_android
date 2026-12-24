@@ -64,6 +64,10 @@ internal class VoiceMemoryActions(
     private val speech: SpeechControls
 
     init {
+        UiStyle.text(argument, 18f)
+        UiStyle.text(status, 14f, Palette.MUTED)
+        UiStyle.button(confirm, primary = true)
+        UiStyle.button(openMemory)
         layout.addView(argument)
         layout.addView(status)
         layout.addView(confirm)
@@ -179,6 +183,8 @@ internal class VoiceMemoryActions(
                         isSaveEnabled = false
                         val spacing = (12 * resources.displayMetrics.density).toInt()
                         setPadding(0, spacing, 0, spacing)
+                        UiStyle.card(this)
+                        UiStyle.text(this, 18f)
                     })
                 }
             }
