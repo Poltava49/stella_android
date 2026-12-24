@@ -1,0 +1,111 @@
+package com.samantha.assistant
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.Spinner
+import android.widget.TextView
+
+class MainActivity : Activity() {
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var status: TextView
+    private lateinit var devices: Spinner
+    private lateinit var start: Button
+    private var available = emptyList<AudioDeviceInfo>()
+    private val permissions = arrayOf(
+        Manifest.permission.RECORD_AUDIO,
+        Manifest.permission.BLUETOOTH_CONNECT,
+        Manifest.permission.POST_NOTIFICATIONS,
+    )
+    private val update = object : Runnable {
+        override fun run() {
+            val snapshot = AudioDiagnosticService.snapshot
+            status.text = if (hasPermissions()) "${snapshot.message}\nУровень ${snapshot.level}%\n${snapshot.route}"
+                else "Нужны разрешения микрофона, Bluetooth и уведомлений. Запись остановлена."
+            start.isEnabled = !snapshot.running && available.isNotEmpty() && hasPermissions()
+            devices.isEnabled = !snapshot.running
+            handler.postDelayed(this, 250)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 48, 32, 24)
+        }
+        layout.addView(TextView(this).apply {
+            text = "Саманта · проверка микрофона\nЗвук обрабатывается в памяти. Записи не сохраняются."
+            textSize = 20f
+        })
+        status = TextView(this)
+        devices = Spinner(this)
+        layout.addView(status)
+        layout.addView(devices)
+        layout.addView(Button(this).apply {
+            text = "Разрешить доступ и обновить гарнитуры"
+            setOnClickListener {
+                if (hasPermissions()) refreshDevices() else requestPermissions(permissions, 1)
+            }
+        })
+        start = Button(this).apply {
+            text = "Начать"
+            setOnClickListener {
+                val selected = available.getOrNull(devices.selectedItemPosition)
+                if (hasPermissions() && selected != null) {
+                    startForegroundService(Intent(this@MainActivity, AudioDiagnosticService::class.java)
+                        .putExtra(AudioDiagnosticService.DEVICE_ID, selected.id))
+                }
+            }
+        }
+        layout.addView(start)
+        layout.addView(Button(this).apply {
+            text = "Остановить"
+            setOnClickListener { stopService(Intent(this@MainActivity, AudioDiagnosticService::class.java)) }
+        })
+        setContentView(layout)
+    }
+
+    private fun hasPermissions() = permissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
+    private fun refreshDevices() {
+        available = if (hasPermissions()) {
+            getSystemService(AudioManager::class.java).availableCommunicationDevices.filter { isHeadset(it) }
+        } else emptyList()
+        devices.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
+            available.map { "${it.productName} · ${it.id}" })
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        refreshDevices()
+        if (!hasPermissions()) status.text = "Нужны разрешения микрофона, Bluetooth и уведомлений. Запись остановлена."
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshDevices()
+        handler.post(update)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(update)
+        super.onPause()
+    }
+}
+
+internal fun isHeadset(device: AudioDeviceInfo): Boolean = device.type in setOf(
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+    AudioDeviceInfo.TYPE_BLE_HEADSET,
+    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+    AudioDeviceInfo.TYPE_USB_HEADSET,
+)
