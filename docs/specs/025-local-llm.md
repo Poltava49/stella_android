@@ -1,6 +1,6 @@
 # Локальные текстовые ответы
 
-Issue #25. База adc6007006b0a986f5b22af89638a51b9f0971d3. Версия 1.
+Issue #25. База adc6007006b0a986f5b22af89638a51b9f0971d3. Версия 2.
 Ответственный за интеграцию и приёмку — основной агент. Независимый ревьюер — next_scope_review.
 Спецификация должна быть принята до реализации.
 
@@ -52,14 +52,14 @@ CPU-only, arm64-v8a и x86_64; NDK 28.2.13676358, CMake 3.31.6.
   блоком `<think>\n\n</think>\n\n`. История между вопросами отсутствует. Лимит контекста 2048;
   если токены полного prompt плюс бюджет ответа не помещаются, отказ без обрезания вопроса.
 - CPU, не более 4 потоков, batch не более 128, контекст 2048, не более 256 новых токенов.
-  Один native model/context и один worker на процесс. Нет GPU/Vulkan, фонового автозапуска или
+  Один native model/context и один process-owned координатор/worker на процесс для import, verify, load, generate и delete. Activity — только подписчик, новый Activity не создаёт независимый worker. Пока worker занят или освобождает ресурсы, все Activity видят busy. Нет GPU/Vulkan, фонового автозапуска или
   автоматического продолжения. Уход в фон не запускает повторный запрос при возврате.
 - Каждое нажатие «Ответить» создаёт новый session id. Загрузка, prompt decode и генерация
   выполняются вне main. Показ идёт постепенно; данные callback — полный накопленный UTF-8
   ответ, не отдельные куски modified UTF-8. Незавершённая последовательность не выводится
   как испорченный символ; последний корректный префикс остаётся до следующего токена.
 - До 120 секунд на загрузку/проверку/генерацию от нажатия. По deadline, «Стоп», onStop,
-  блокировке или давлению памяти запрашивается отмена. Native abort callback читает atomic flag.
+  блокировке или давлению памяти запрашивается отмена. Application.onTrimMemory при level >= TRIM_MEMORY_RUNNING_LOW и Application.onLowMemory отменяют текущую операцию через тот же координатор, включая import/load/generate. Блокирующий ContentProvider может не завершить read немедленно: отмена закрывает доступный descriptor/stream, но busy сохраняется до фактического завершения worker. Native abort callback читает atomic flag.
   Отмена не означает уже завершённый free: экран показывает остановку и не разрешает новый
   load/inference/import/delete до фактического завершения worker и освобождения model/context.
 - Только worker владеет load/decode/free. UI может установить cancel flag, но не освобождает
@@ -74,11 +74,18 @@ CPU-only, arm64-v8a и x86_64; NDK 28.2.13676358, CMake 3.31.6.
 
 ### Граница JNI
 
-`NativeLlm` в app имеет `open(path: String): Long`, `generate(handle: Long, prompt: ByteArray,
-maxTokens: Int, callback: Callback): Int`, `cancel(handle: Long)` и `close(handle: Long)`.
+`NativeLlm` в app имеет `create(): Long`, `load(handle: Long, path: String): Boolean`,
+`generate(handle: Long, prompt: ByteArray, maxTokens: Int, callback: Callback): Int`,
+`cancel(handle: Long)` и `close(handle: Long)`.
+`create` регистрирует отменяемый job до начала load; не загружает модель.
+Координатор хранит отдельный atomic cancel flag ещё до create и проверяет его до/после
+публикации handle, поэтому отмена между этими шагами тоже доходит до native job.
+Load использует progress callback с тем же atomic flag. Load и decode не обязаны
+завершиться мгновенно; повторный запуск запрещён до cleanup.
 `Callback.onBytes(bytes: ByteArray)` получает накопленный UTF-8 ответ. Коды generate:
 0 — EOS, 1 — достигнут maxTokens, 2 — отмена, 3 — prompt не помещается, 4 — ошибка.
-Нулевой open означает отказ. Необработанное native исключение не пересекает JNI.
+Нулевой create и false load означают отказ либо отмену согласно флагу координатора.
+Native отвергает maxTokens вне 1..256. Необработанное native исключение не пересекает JNI.
 Контекст/потоки/batch фиксированы внутри runtime, а не задаются недоверенным Intent.
 Содержимое prompt и ответа не логируется. Совместимость JNI проверяется на реальных весах.
 
@@ -99,12 +106,12 @@ maxTokens: Int, callback: Callback): Int`, `cancel(handle: Long)` и `close(hand
   Проверка: Android 13 x86_64 CI, smoke XML; arm64 cross-build отдельно от hardware runtime.
 - AC-05. «Стоп», deadline, уход с экрана и stale callback не создают новую работу и не
   повреждают ресурсы. Повторный запуск разрешён только после cleanup. Проверка: событийные
-  тесты контроллера с блокируемым engine и Android smoke cancel/reload настоящего JNI.
+  тесты контроллера с блокируемым load/import/generate, отменой до публикации handle, двумя Activity-подписчиками и Android smoke cancel/reload настоящего JNI. Давление памяти проверяется вызовом process coordinator через Application callback; late-load не начинает generate.
 - AC-06. Native отвергает некорректный GGUF/prompt overflow, корректно обрабатывает UTF-8,
   лимит токенов и отмену. Проверка: instrumentation и core UTF-8/policy тесты.
 - AC-07. Нет истории, утечки текста в сохранённое состояние/фон, незапрошенных действий,
   доступа к памяти/аудио/сети. Проверка: UI lifecycle/secure-window tests, manifest/diff review.
-- AC-08. Лицензии, хеши, воспроизводимые подготовки и сборка обеих ABI; все обязательные
+- AC-08. Лицензии, хеши, воспроизводимые подготовки и сборка обеих ABI; API выше 33 используются только с guard; все обязательные
   Python/core/lint/debug/test/release и CI проходят. Полный локальный набор запускается при
   наличии toolchain/места; недостаток места фиксируется как локальный пробел, не как PASS.
   Обязательный CI этим не заменяется. Tiny и Qwen веса не попадают в продуктовые артефакты.
@@ -124,9 +131,10 @@ NDK и проверки места; CI собирает arm64 и x86_64 неза
 Реальный ARM runtime и ASUS измерения остаются явно открытыми.
 
 PR остаётся draft при AC-09 или аппаратных блокерах предков. Базовый APK 0.3.0 сохраняется.
-Откат — установка предыдущей подписанной сборки допустимой версии либо отключение входа
-в новый экран; удаление файла модели доступно отдельно и не меняет заметки. Понижение
-versionCode обычной установкой Android не поддерживается, данные телефона не очищаются.
+Откат к коду adc6007: создать rollback-ветку от него, повысить versionCode до значения
+выше установленного, собрать тем же debug-сертификатом и установить поверх через adb install -r.
+Это отдельная проверяемая сборка, а не установка старого APK с меньшим versionCode.
+Удаление файла модели доступно отдельно и не меняет заметки. Данные телефона не очищаются.
 
 Источники: [llama.cpp Android](https://github.com/ggml-org/llama.cpp/blob/6db905fd7330a1684474c418282effaf8f418a6a/docs/android.md),
 [Qwen GGUF](https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/blob/daeb8e2d528a760970442092f6bf1e55c3b659eb/Qwen3-1.7B-Q4_K_M.gguf),
