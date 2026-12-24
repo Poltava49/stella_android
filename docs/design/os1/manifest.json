@@ -1,0 +1,162 @@
+{
+  "repository": "https://github.com/nickvasilescu/os1-her",
+  "commit": "a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7",
+  "collected_on": "2026-12-24",
+  "scope": "Static visual references only; no runtime assets imported into Android",
+  "files": [
+    {
+      "path": "upstream/LICENSE",
+      "upstream_path": "LICENSE",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/LICENSE",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/LICENSE",
+      "bytes": 1075,
+      "sha256": "eb95b5b1ea41a207a8754af7cac11537af2c9936a51f35b9b25cea82d1bde8ea",
+      "git_blob_sha1": "437da1887050a9507607449cba01a9007affd9b4",
+      "license": "MIT (repository scope; third-party rights require separate verification)",
+      "purpose": "MIT notice and upstream attribution"
+    },
+    {
+      "path": "upstream/assets/icon.svg",
+      "upstream_path": "assets/icon.svg",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/icon.svg",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/icon.svg",
+      "bytes": 1187,
+      "sha256": "0b9bb22d8c2f249a32ced7858a5625ade3197d774cdfc9496ce9c807db18cb36",
+      "git_blob_sha1": "1ee7a14a00a7711f77154aae5b66e4347c53fac0",
+      "license": "MIT (repository scope; third-party rights require separate verification)",
+      "purpose": "Upstream OS1 icon, reference only; not Samantha launcher icon"
+    },
+    {
+      "path": "upstream/assets/screenshots/startup.png",
+      "upstream_path": "assets/screenshots/startup.png",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/startup.png",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/startup.png",
+      "bytes": 188299,
+      "sha256": "792e79f354cf099ca07c5e7a1aa5c9352a750c557fd96fbd11f8a741595623e6",
+      "git_blob_sha1": "684eaec2f52af0a4c077639076ab582789c59a88",
+      "license": "MIT (repository scope; third-party rights require separate verification)",
+      "purpose": "Startup visual reference"
+    },
+    {
+      "path": "upstream/assets/screenshots/home.png",
+      "upstream_path": "assets/screenshots/home.png",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/home.png",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/home.png",
+      "bytes": 147566,
+      "sha256": "91164d0b9dab61a5a45f4eb0e7efbefb7d3183630c28c260684cfc29114c59e7",
+      "git_blob_sha1": "e0b63bff33b7f1b6a7f3db924f14595453013797",
+      "license": "MIT (repository scope; third-party rights require separate verification)",
+      "purpose": "Presence, action pills and home composition reference"
+    },
+    {
+      "path": "upstream/assets/screenshots/inbox.png",
+      "upstream_path": "assets/screenshots/inbox.png",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/inbox.png",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/inbox.png",
+      "bytes": 158891,
+      "sha256": "f0017f33916284e4d214398dd472b9bafad09276aa7a72b5e56750e8f9b3072b",
+      "git_blob_sha1": "c03267ad958183688bf1678219ab7b849a459042",
+      "license": "MIT (repository scope; third-party rights require separate verification)",
+      "purpose": "Paper card and list reference; inbox feature is out of scope"
+    },
+    {
+      "path": "upstream/assets/screenshots/canvas.png",
+      "upstream_path": "assets/screenshots/canvas.png",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/canvas.png",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/canvas.png",
+      "bytes": 122747,
+      "sha256": "73b2e121346e38bdff5c3df3626eb45183579a6e40f3567b63f90d9957b01825",
+      "git_blob_sha1": "8bfdd5ecb72f38245c9eead9f45d6786b508dd5c",
+      "license": "MIT (repository scope; third-party rights require separate verification)",
+      "purpose": "Studio surface and card hierarchy reference; canvas feature is out of scope"
+    },
+    {
+      "path": "upstream/assets/screenshots/memory.png",
+      "upstream_path": "assets/screenshots/memory.png",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/memory.png",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/memory.png",
+      "bytes": 153635,
+      "sha256": "01a9a54090cb1791cd35b4ea7e3d2b40dab5b41adf219a868993d295390c192f",
+      "git_blob_sha1": "326f4a4914ea40ce0b048364d2bf994490c42dc2",
+      "license": "MIT (repository scope; third-party rights require separate verification)",
+      "purpose": "Memory cards and note-entry reference"
+    },
+    {
+      "path": "upstream/packages/ui/src/tokens.css",
+      "upstream_path": "packages/ui/src/tokens.css",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/tokens.css",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/tokens.css",
+      "bytes": 6535,
+      "sha256": "7d9634b8cb77a25d2270d789b66c197df0f293084cdb40980967454083a9cadd",
+      "git_blob_sha1": "7ef75021f6c9301718d6dbaa39ba8b41234d56e5",
+      "license": "MIT (repository scope; third-party rights require separate verification)",
+      "purpose": "Unmodified upstream design tokens; reference only, CSS imports not executed"
+    },
+    {
+      "path": "font-evidence/dm-sans/metadata.json",
+      "source_url": "https://cdn.jsdelivr.net/npm/@fontsource/dm-sans@5.3.0/metadata.json",
+      "download_url": "https://cdn.jsdelivr.net/npm/@fontsource/dm-sans@5.3.0/metadata.json",
+      "bytes": 884,
+      "sha256": "7d4178ebfc70335634d594d30ba9bead575b3578b373f6b6c4e8a355b2ca4acb",
+      "license": "OFL-1.1",
+      "purpose": "Evidence of latin/latin-ext-only subsets; no font binary imported",
+      "package": "@fontsource/dm-sans",
+      "package_version": "5.3.0"
+    },
+    {
+      "path": "font-evidence/dm-sans/LICENSE",
+      "source_url": "https://cdn.jsdelivr.net/npm/@fontsource/dm-sans@5.3.0/LICENSE",
+      "download_url": "https://cdn.jsdelivr.net/npm/@fontsource/dm-sans@5.3.0/LICENSE",
+      "bytes": 4502,
+      "sha256": "6fbd040a29c2037a765dfb9f2561e9965b5c95c6dcb5dce516089d63d5f17af7",
+      "license": "OFL-1.1",
+      "purpose": "Font licensing evidence",
+      "package": "@fontsource/dm-sans",
+      "package_version": "5.3.0"
+    },
+    {
+      "path": "font-evidence/dm-mono/metadata.json",
+      "source_url": "https://cdn.jsdelivr.net/npm/@fontsource/dm-mono@5.3.0/metadata.json",
+      "download_url": "https://cdn.jsdelivr.net/npm/@fontsource/dm-mono@5.3.0/metadata.json",
+      "bytes": 1077,
+      "sha256": "29dd40fbbe8d13d2f668fce5b3011edcea199e23246d311b9081bb7bef2b2d88",
+      "license": "OFL-1.1",
+      "purpose": "Evidence of latin/latin-ext-only subsets; no font binary imported",
+      "package": "@fontsource/dm-mono",
+      "package_version": "5.3.0"
+    },
+    {
+      "path": "font-evidence/dm-mono/LICENSE",
+      "source_url": "https://cdn.jsdelivr.net/npm/@fontsource/dm-mono@5.3.0/LICENSE",
+      "download_url": "https://cdn.jsdelivr.net/npm/@fontsource/dm-mono@5.3.0/LICENSE",
+      "bytes": 4937,
+      "sha256": "d2766c396a8534cba53340f8af2037749b6a0a1dd3587348c917a70e779d2e32",
+      "license": "OFL-1.1",
+      "purpose": "Font licensing evidence",
+      "package": "@fontsource/dm-mono",
+      "package_version": "5.3.0"
+    },
+    {
+      "path": "font-evidence/mrs-saint-delafield/metadata.json",
+      "source_url": "https://cdn.jsdelivr.net/npm/@fontsource/mrs-saint-delafield@5.3.0/metadata.json",
+      "download_url": "https://cdn.jsdelivr.net/npm/@fontsource/mrs-saint-delafield@5.3.0/metadata.json",
+      "bytes": 555,
+      "sha256": "791d69e39825c463d0dbac398fa18d69612f6054836e271081cd0820c3046d0a",
+      "license": "OFL-1.1",
+      "purpose": "Evidence of latin/latin-ext-only subsets; no font binary imported",
+      "package": "@fontsource/mrs-saint-delafield",
+      "package_version": "5.3.0"
+    },
+    {
+      "path": "font-evidence/mrs-saint-delafield/LICENSE",
+      "source_url": "https://cdn.jsdelivr.net/npm/@fontsource/mrs-saint-delafield@5.3.0/LICENSE",
+      "download_url": "https://cdn.jsdelivr.net/npm/@fontsource/mrs-saint-delafield@5.3.0/LICENSE",
+      "bytes": 4407,
+      "sha256": "cc4394f5d23912e4f02a9faa2324b77e45034bce1ea9cdd6a908f89024eb83ea",
+      "license": "OFL-1.1",
+      "purpose": "Font licensing evidence",
+      "package": "@fontsource/mrs-saint-delafield",
+      "package_version": "5.3.0"
+    }
+  ]
+}

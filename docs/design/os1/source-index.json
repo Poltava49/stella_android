@@ -1,0 +1,310 @@
+{
+  "repository": "https://github.com/nickvasilescu/os1-her",
+  "commit_sha": "a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7",
+  "collected_at": "2026-12-24",
+  "repository_license": "MIT",
+  "copyright": "Copyright (c) 2026 Nicholas Vasilescu",
+  "assets": [
+    {
+      "path": "LICENSE",
+      "bytes": 1075,
+      "sha256": "eb95b5b1ea41a207a8754af7cac11537af2c9936a51f35b9b25cea82d1bde8ea",
+      "git_blob_sha": "437da1887050a9507607449cba01a9007affd9b4",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/LICENSE",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/LICENSE",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    },
+    {
+      "path": "assets/icon.svg",
+      "bytes": 1187,
+      "sha256": "0b9bb22d8c2f249a32ced7858a5625ade3197d774cdfc9496ce9c807db18cb36",
+      "git_blob_sha": "1ee7a14a00a7711f77154aae5b66e4347c53fac0",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/icon.svg",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/icon.svg",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    },
+    {
+      "path": "assets/screenshots/canvas.png",
+      "bytes": 122747,
+      "sha256": "73b2e121346e38bdff5c3df3626eb45183579a6e40f3567b63f90d9957b01825",
+      "git_blob_sha": "8bfdd5ecb72f38245c9eead9f45d6786b508dd5c",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/canvas.png",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/canvas.png",
+      "license": "MIT",
+      "role": "Desktop screenshot reference only; demo content",
+      "width": 1280,
+      "height": 630
+    },
+    {
+      "path": "assets/screenshots/home.png",
+      "bytes": 147566,
+      "sha256": "91164d0b9dab61a5a45f4eb0e7efbefb7d3183630c28c260684cfc29114c59e7",
+      "git_blob_sha": "e0b63bff33b7f1b6a7f3db924f14595453013797",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/home.png",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/home.png",
+      "license": "MIT",
+      "role": "Desktop screenshot reference only; demo content",
+      "width": 1280,
+      "height": 630
+    },
+    {
+      "path": "assets/screenshots/inbox.png",
+      "bytes": 158891,
+      "sha256": "f0017f33916284e4d214398dd472b9bafad09276aa7a72b5e56750e8f9b3072b",
+      "git_blob_sha": "c03267ad958183688bf1678219ab7b849a459042",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/inbox.png",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/inbox.png",
+      "license": "MIT",
+      "role": "Desktop screenshot reference only; demo content",
+      "width": 1280,
+      "height": 630
+    },
+    {
+      "path": "assets/screenshots/memory.png",
+      "bytes": 153635,
+      "sha256": "01a9a54090cb1791cd35b4ea7e3d2b40dab5b41adf219a868993d295390c192f",
+      "git_blob_sha": "326f4a4914ea40ce0b048364d2bf994490c42dc2",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/memory.png",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/memory.png",
+      "license": "MIT",
+      "role": "Desktop screenshot reference only; demo content",
+      "width": 1280,
+      "height": 630
+    },
+    {
+      "path": "assets/screenshots/startup.png",
+      "bytes": 188299,
+      "sha256": "792e79f354cf099ca07c5e7a1aa5c9352a750c557fd96fbd11f8a741595623e6",
+      "git_blob_sha": "684eaec2f52af0a4c077639076ab582789c59a88",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/startup.png",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/assets/screenshots/startup.png",
+      "license": "MIT",
+      "role": "Desktop screenshot reference only; demo content",
+      "width": 1280,
+      "height": 630
+    },
+    {
+      "path": "packages/ui/package.json",
+      "bytes": 635,
+      "sha256": "d2afa092781379b3ea1372bd1e05149b68ec0d935fcb323697fd132686c08423",
+      "git_blob_sha": "287be0ddd0ef8ab249f1611bf5c75fddf7dc73d5",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/package.json",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/package.json",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    },
+    {
+      "path": "packages/ui/src/App.tsx",
+      "bytes": 15893,
+      "sha256": "fd16a2cfc4e0d831e262da3df2cdba805db06847173f352e2d5716aa19be5f94",
+      "git_blob_sha": "de7bfbb579795b5474014334c2e1c8b9e5769d1b",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/App.tsx",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/App.tsx",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    },
+    {
+      "path": "packages/ui/src/components/InfinityLoader.ts",
+      "bytes": 28616,
+      "sha256": "922fad2a991441af3d9850f6033c65855042a86cf7ccca4d2932ea5e6b3193ab",
+      "git_blob_sha": "53d5c72d767dfdd56fad4fa755e5fe6ce7e61ef6",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/components/InfinityLoader.ts",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/components/InfinityLoader.ts",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    },
+    {
+      "path": "packages/ui/src/components/Modals.tsx",
+      "bytes": 6063,
+      "sha256": "984096062b22abb7775e8c519278e69a78e1072c49f517460c51ba3be4de76de",
+      "git_blob_sha": "f8b021f95f01753a0b79d6fdb16152724e83e464",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/components/Modals.tsx",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/components/Modals.tsx",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    },
+    {
+      "path": "packages/ui/src/components/Presence.tsx",
+      "bytes": 4174,
+      "sha256": "ce9a5ea933914c666d36eb9bf136e2e186f94e97490ebb4b28c247accc51df5e",
+      "git_blob_sha": "f0d96a46da2bef57dda36942b96ebd03a470db9c",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/components/Presence.tsx",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/components/Presence.tsx",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    },
+    {
+      "path": "packages/ui/src/components/SayChips.tsx",
+      "bytes": 1526,
+      "sha256": "a6a2a980f61224ca84cab4525bfea162db52f73090131b2727e75d676cf1e8c4",
+      "git_blob_sha": "64ac4de965d8ce0314652f9c790d9c129153dabe",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/components/SayChips.tsx",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/components/SayChips.tsx",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    },
+    {
+      "path": "packages/ui/src/screens/Screens.tsx",
+      "bytes": 11813,
+      "sha256": "95cb8a6c6e57bb451975f519da8b984c707db7ac51be02db026ecd327113e4a3",
+      "git_blob_sha": "f38de83b68826c4353a60cae376d21c74b949cb0",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/screens/Screens.tsx",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/screens/Screens.tsx",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    },
+    {
+      "path": "packages/ui/src/screens/StartupSequence.tsx",
+      "bytes": 9597,
+      "sha256": "ab40aad1a1cd93b49c280087037c3db0994af45c425df91b6b0187bab23448d9",
+      "git_blob_sha": "874f31128831a3c863727d977d7c0d04e9a707e0",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/screens/StartupSequence.tsx",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/screens/StartupSequence.tsx",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    },
+    {
+      "path": "packages/ui/src/surfaces/CanvasSurface.tsx",
+      "bytes": 12285,
+      "sha256": "b0b108cfe414951d6cbc3ded3c56cea0c452c474b0d3076b3b833c165743e000",
+      "git_blob_sha": "7acc5362db77b3a33f11c4f36cf443e07505bdb0",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/surfaces/CanvasSurface.tsx",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/surfaces/CanvasSurface.tsx",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    },
+    {
+      "path": "packages/ui/src/surfaces/ComputerSurfaces.tsx",
+      "bytes": 13327,
+      "sha256": "8c29e581a3b06051f2d625e6cff2ab60c313d1b2d6fdb54844c09651318b7d73",
+      "git_blob_sha": "30ac563dfd2e9ba6b35bf88b02c32bc41ce1e469",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/surfaces/ComputerSurfaces.tsx",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/surfaces/ComputerSurfaces.tsx",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    },
+    {
+      "path": "packages/ui/src/surfaces/HomeAndSwarm.tsx",
+      "bytes": 8638,
+      "sha256": "24c141fb09c278b1fe3e13455d61c07e367afbb9cf8c74101676d7fb0c5f27fa",
+      "git_blob_sha": "a28268baa51374e340a55c5c83d342c79c9820be",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/surfaces/HomeAndSwarm.tsx",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/surfaces/HomeAndSwarm.tsx",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    },
+    {
+      "path": "packages/ui/src/surfaces/InboxSurface.tsx",
+      "bytes": 7514,
+      "sha256": "ec6d146af49cb3ce08d76565e335d3eb7e2f7b2dbe0b7e27283b257733e0746a",
+      "git_blob_sha": "94b9206a7666ebc989dd3a77117dee21fc3afc8d",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/surfaces/InboxSurface.tsx",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/surfaces/InboxSurface.tsx",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    },
+    {
+      "path": "packages/ui/src/surfaces/SettingsSurfaces.tsx",
+      "bytes": 14863,
+      "sha256": "6dc7c5c199d3fffd844c7873b257e94c2d962b77fcef8556766d5ed90c522c4d",
+      "git_blob_sha": "a6036417ca3fb0af01916b088cc409f0945a33bb",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/surfaces/SettingsSurfaces.tsx",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/surfaces/SettingsSurfaces.tsx",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    },
+    {
+      "path": "packages/ui/src/tokens.css",
+      "bytes": 6535,
+      "sha256": "7d9634b8cb77a25d2270d789b66c197df0f293084cdb40980967454083a9cadd",
+      "git_blob_sha": "7ef75021f6c9301718d6dbaa39ba8b41234d56e5",
+      "source_url": "https://github.com/nickvasilescu/os1-her/blob/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/tokens.css",
+      "download_url": "https://raw.githubusercontent.com/nickvasilescu/os1-her/a3a7bc4e6cc47ef838e9314f0f62b5cc16df4df7/packages/ui/src/tokens.css",
+      "license": "MIT",
+      "role": "Native adaptation reference"
+    }
+  ],
+  "tokens_css": {
+    "coral": "#cd4f33",
+    "coral-deep": "#a84832",
+    "coral-glow": "#e06a4c",
+    "cream": "#d4bc9a",
+    "studio": "#edd7bd",
+    "paper": "#fffdf9",
+    "ink": "#38281e",
+    "ink-dim": "rgba(56, 40, 30, 0.62)",
+    "ink-faint": "rgba(56, 40, 30, 0.16)",
+    "plum": "#8a5866",
+    "cobalt": "#4a78c8",
+    "mustard": "#d9a53a",
+    "sage": "#8fa88f",
+    "teal": "#3a9a96",
+    "crimson": "#a8273c",
+    "on-coral": "#fffdf9",
+    "on-coral-dim": "rgba(255, 253, 249, 0.66)",
+    "on-coral-faint": "rgba(255, 253, 249, 0.30)",
+    "font-sans": "\"DM Sans\", system-ui, sans-serif",
+    "font-mono": "\"DM Mono\", ui-monospace, monospace",
+    "font-sign": "\"Mrs Saint Delafield\", cursive",
+    "ease-soft": "cubic-bezier(0.22, 0.61, 0.36, 1)"
+  },
+  "fonts": [
+    {
+      "package": "@fontsource/dm-sans",
+      "version": "5.3.0",
+      "family": "DM Sans",
+      "subsets": [
+        "latin",
+        "latin-ext"
+      ],
+      "license": {
+        "type": "OFL-1.1",
+        "url": "https://openfontlicense.org",
+        "attribution": "Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts) DMSans-Italic[opsz,wght].ttf: Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts)"
+      },
+      "metadata_url": "https://cdn.jsdelivr.net/npm/@fontsource/dm-sans@5.3.0/metadata.json",
+      "license_url": "https://cdn.jsdelivr.net/npm/@fontsource/dm-sans@5.3.0/LICENSE",
+      "font_binaries_downloaded": false
+    },
+    {
+      "package": "@fontsource/dm-mono",
+      "version": "5.3.0",
+      "family": "DM Mono",
+      "subsets": [
+        "latin",
+        "latin-ext"
+      ],
+      "license": {
+        "type": "OFL-1.1",
+        "url": "https://openfontlicense.org",
+        "attribution": "Copyright 2020 The DM Mono Project Authors (https://www.github.com/googlefonts/dm-mono) DMMono-LightItalic.ttf: Copyright 2020 The DM Mono Project Authors (https://www.github.com/googlefonts/dm-mono) DMMono-Regular.ttf: Copyright 2020 The DM Mono Project Authors (https://www.github.com/googlefonts/dm-mono) DMMono-Italic.ttf: Copyright 2020 The DM Mono Project Authors (https://www.github.com/googlefonts/dm-mono) DMMono-Medium.ttf: Copyright 2020 The DM Mono Project Authors (https://www.github.com/googlefonts/dm-mono) DMMono-MediumItalic.ttf: Copyright 2020 The DM Mono Project Authors (https://www.github.com/googlefonts/dm-mono)"
+      },
+      "metadata_url": "https://cdn.jsdelivr.net/npm/@fontsource/dm-mono@5.3.0/metadata.json",
+      "license_url": "https://cdn.jsdelivr.net/npm/@fontsource/dm-mono@5.3.0/LICENSE",
+      "font_binaries_downloaded": false
+    },
+    {
+      "package": "@fontsource/mrs-saint-delafield",
+      "version": "5.3.0",
+      "family": "Mrs Saint Delafield",
+      "subsets": [
+        "latin",
+        "latin-ext"
+      ],
+      "license": {
+        "type": "OFL-1.1",
+        "url": "https://openfontlicense.org",
+        "attribution": "Copyright (c) 2004 Alejandro Paul (sudtipos@sudtipos.com), with Reserved Font Name \"Mrs Saint Delafield\""
+      },
+      "metadata_url": "https://cdn.jsdelivr.net/npm/@fontsource/mrs-saint-delafield@5.3.0/metadata.json",
+      "license_url": "https://cdn.jsdelivr.net/npm/@fontsource/mrs-saint-delafield@5.3.0/LICENSE",
+      "font_binaries_downloaded": false
+    }
+  ],
+  "audio_downloaded": false,
+  "upstream_executed": false,
+  "android_project_modified": false,
+  "scope": "Research index only; bundled files are listed separately in manifest.json"
+}
