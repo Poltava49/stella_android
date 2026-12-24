@@ -54,8 +54,8 @@ class PermissionLifecycleTest {
     fun denyingSystemMicrophonePromptKeepsCaptureStopped() {
         grantPermissions(permissions.filter { it != Manifest.permission.RECORD_AUDIO })
         ActivityScenario.launch(MainActivity::class.java).use {
-            val refresh = context.getString(R.string.refresh_devices)
-            checkNotNull(device.wait(Until.findObject(By.text(refresh)), WAIT_MS)).click()
+            val refresh = By.res(context.packageName, "refresh_devices_button")
+            checkNotNull(device.wait(Until.findObject(refresh), WAIT_MS)).click()
             val denySelector = By.res(Pattern.compile(
                 "com\\.(android|google\\.android)\\.permissioncontroller:id/permission_deny_button"))
             val deny = device.wait(Until.findObject(denySelector), WAIT_MS)
@@ -72,8 +72,8 @@ class PermissionLifecycleTest {
         grantPermissions(permissions)
         assertNoHeadset()
         ActivityScenario.launch(MainActivity::class.java).use {
-            val refresh = context.getString(R.string.refresh_devices)
-            checkNotNull(device.wait(Until.findObject(By.text(refresh)), WAIT_MS)).click()
+            val refresh = By.res(context.packageName, "refresh_devices_button")
+            checkNotNull(device.wait(Until.findObject(refresh), WAIT_MS)).click()
             assertStoppedWithPermission()
             captureScreenshot("granted-no-headset.png")
         }
@@ -130,7 +130,7 @@ class PermissionLifecycleTest {
 
     private fun assertStoppedWithoutPermission() {
         assertTrue("Permission explanation should be visible", device.wait(Until.hasObject(
-            By.text(context.getString(R.string.permissions_required))), WAIT_MS))
+            By.res(context.packageName, "status_text").text(context.getString(R.string.permissions_required))), WAIT_MS))
         assertCaptureDisabled()
     }
 
@@ -139,13 +139,13 @@ class PermissionLifecycleTest {
             assertEquals(PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(permission))
         }
         assertTrue("Stopped state should be visible", device.wait(Until.hasObject(
-            By.pkg(context.packageName).textContains("Остановлено")), WAIT_MS))
+            By.res(context.packageName, "status_text").textContains("Остановлено")), WAIT_MS))
         assertCaptureDisabled()
     }
 
     private fun assertCaptureDisabled() {
         assertTrue("Start must be disabled", device.wait(Until.hasObject(
-            By.text(context.getString(R.string.start_capture)).enabled(false)), WAIT_MS))
+            By.res(context.packageName, "start_capture_button").enabled(false)), WAIT_MS))
         assertFalse("No capture session may be active", AudioDiagnosticService.snapshot.running)
     }
 
