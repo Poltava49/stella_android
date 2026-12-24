@@ -20,6 +20,7 @@ import android.media.MediaRecorder
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import com.samantha.core.AudioSession
 import com.samantha.core.pcmLevel
@@ -42,6 +43,7 @@ class AudioDiagnosticService : Service() {
     private var headset: AudioDeviceInfo? = null
     private var previousMode: Int? = null
     private var focus: AudioFocusRequest? = null
+    private var wakeLock: PowerManager.WakeLock? = null
     private var callbackRegistered = false
     private var communicationListenerRegistered = false
     private var serviceStartId = 0
@@ -150,6 +152,8 @@ class AudioDiagnosticService : Service() {
             }
             headset = available.first { it.id == id }
             snapshot = Snapshot("Подключение микрофона гарнитуры…", true)
+            wakeLock = getSystemService(PowerManager::class.java).newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK, "samantha:audio-diagnostic").also { it.acquire(610_000L) }
             previousMode = audio.mode
             audio.mode = AudioManager.MODE_IN_COMMUNICATION
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -224,6 +228,8 @@ class AudioDiagnosticService : Service() {
         } catch (_: SecurityException) {
             // Permissions can be revoked while capture is active; release still completes.
         }
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
         previousMode = null
         focus = null
         headset = null
