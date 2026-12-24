@@ -47,6 +47,11 @@ class MainActivity : Activity() {
             setText(R.string.audio_intro)
             textSize = 20f
         })
+        layout.addView(Button(this).apply {
+            id = R.id.open_memory_button
+            setText(R.string.memory_title)
+            setOnClickListener { startActivity(Intent(this@MainActivity, MemoryActivity::class.java)) }
+        })
         status = TextView(this).apply { id = R.id.status_text }
         devices = Spinner(this)
         layout.addView(status)

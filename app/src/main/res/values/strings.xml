@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Саманта · проверка аудио</string>
+    <string name="app_name">Саманта</string>
     <string name="audio_intro">Саманта · проверка микрофона\nЗвук обрабатывается в памяти. Записи не сохраняются.</string>
     <string name="permissions_required">Нужны разрешения микрофона, Bluetooth и уведомлений. Запись остановлена.</string>
     <string name="refresh_devices">Разрешить доступ и обновить гарнитуры</string>
@@ -7,4 +7,25 @@
     <string name="stop_capture">Остановить</string>
     <string name="capture_status">%1$s\nУровень %2$d%%\n%3$s</string>
     <string name="device_label">%1$s · %2$d</string>
+    <string name="memory_title">Моя память</string>
+    <string name="memory_intro">Заметки хранятся на телефоне в зашифрованном виде. Поиск по части текста. До 100 заметок по 4000 символов.</string>
+    <string name="memory_note_hint">Что запомнить?</string>
+    <string name="memory_query_hint">Найти в заметках</string>
+    <string name="memory_save">Сохранить</string>
+    <string name="memory_cancel">Отмена</string>
+    <string name="memory_search">Найти</string>
+    <string name="memory_delete">Удалить</string>
+    <string name="memory_delete_question">Удалить эту заметку?</string>
+    <string name="memory_delete_description">Удалить заметку %1$s</string>
+    <string name="memory_count">Заметок: %1$d</string>
+    <string name="memory_saved">Сохранено. Заметок: %1$d</string>
+    <string name="memory_deleted">Удалено. Заметок: %1$d</string>
+    <string name="memory_busy">Подождите…</string>
+    <string name="memory_locked">Разблокируйте телефон для доступа к памяти.</string>
+    <string name="memory_invalid_text">Введите текст от 1 до 4000 символов. Одни пробелы не сохраняются.</string>
+    <string name="memory_invalid_query">Запрос должен содержать не более 256 символов.</string>
+    <string name="memory_limit">Сохранено 100 заметок. Удалите ненужную перед добавлением.</string>
+    <string name="memory_conflict">Этот идентификатор уже принадлежит другой заметке. Отмените ввод и проверьте список.</string>
+    <string name="memory_unknown">Исход записи неизвестен. Повтор того же текста сначала проверит сохранённую заметку.</string>
+    <string name="memory_storage_error">Память недоступна. Данные не сброшены. Проверьте доступ к хранилищу.</string>
 </resources>
