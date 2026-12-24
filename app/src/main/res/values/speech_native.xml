@@ -1,0 +1,4 @@
+<resources>
+    <string name="speech_native_saved">Заметка сохранена.</string>
+    <string name="speech_native_count">Найдено заметок: %1$d.</string>
+</resources>

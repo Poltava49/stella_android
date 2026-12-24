@@ -65,7 +65,10 @@ CommunicationDevice — выбранный маршрут связи; подтв
 - Native SpeechDriver — отдельный адаптер. Автотесты используют FakeSpeechDriver,
   который никогда не создаёт Android TextToSpeech и не генерирует звук/файлы.
   Android coordinator и UI имеют внутреннюю factory dependency с настоящим
-  адаптером по умолчанию, без intent/extras/exported/debug bypass.
+  адаптером по умолчанию, без intent/extras/exported/debug bypass. Для активных UI
+  тестов instance speechHeadsetReader моделирует выбранный ID, а route остаётся
+  fake в драйвере. Production default читает реальный выбор; native whitelist и
+  source/permissions/lock guards сохраняются. Это synthetic route, не аппаратный sink.
 - Драйвер создаётся после lease, init callback возвращается на shared worker.
   GetVoices фильтрует ru, !isNetworkConnectionRequired и отсутствие
   Engine.KEY_FEATURE_NOT_INSTALLED; предпочтение ru-RU, затем порядок имени.
@@ -95,6 +98,9 @@ CommunicationDevice — выбранный маршрут связи; подтв
 - Lease освобождается только после успешного cleanup. При его ошибке остаётся
   quarantined BUSY до завершения процесса; UI предлагает остановить приложение
   через настройки. Нельзя объявлять доказанную тишину или запускать другое audio.
+  Sticky quarantine распространяется на любую audio lease, включая прежнюю
+  диагностику и диктовку. Повторный Service.onDestroy cleanup и raw release не
+  снимают quarantine. Cleanup чужого/неполученного owner не меняет текущую lease.
   Speech request не меняет чужую lease/route до получения своей lease.
 
 ### UI, источник результата и отмена
