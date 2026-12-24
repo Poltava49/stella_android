@@ -18,4 +18,4 @@ check: setup
 
 .PHONY: android-check
 android-check:
-	./gradlew --no-daemon :core:test :core:jacocoTestCoverageVerification :app:lintDebug :app:assembleDebug
+	./gradlew --no-daemon :core:test :core:jacocoTestCoverageVerification :app:lintDebug :app:assembleDebug || { cat app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt; exit 1; }
