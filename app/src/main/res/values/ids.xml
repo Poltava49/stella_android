@@ -20,4 +20,9 @@
     <item name="voice_cancel_button" type="id" />
     <item name="voice_transcript" type="id" />
     <item name="voice_intent" type="id" />
+    <item name="voice_command_argument" type="id" />
+    <item name="voice_command_confirm" type="id" />
+    <item name="voice_command_status" type="id" />
+    <item name="voice_command_results" type="id" />
+    <item name="voice_open_memory_button" type="id" />
 </resources>

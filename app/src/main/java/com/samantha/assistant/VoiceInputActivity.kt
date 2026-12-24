@@ -18,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import com.samantha.core.CommandParser
 import com.samantha.core.CommandIntent
 import com.samantha.core.DictationError
 import com.samantha.core.DictationPhase
@@ -27,8 +28,9 @@ import com.samantha.core.StopCause
 
 class VoiceInputActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
-    private var active = false
-    private var session: DictationSession? = null
+    @Volatile private var active = false
+    @Volatile private var session: DictationSession? = null
+    private lateinit var memoryActions: VoiceMemoryActions
     private var available = emptyList<AudioDeviceInfo>()
     private lateinit var devices: Spinner
     private lateinit var status: TextView
@@ -37,6 +39,8 @@ class VoiceInputActivity : Activity() {
     private lateinit var start: Button
     private lateinit var finish: Button
     private lateinit var cancel: Button
+    // Instance dependency permits deterministic denial tests without killing the instrumentation UID.
+    @Volatile internal var permissionReader: (String) -> Int = { checkSelfPermission(it) }
     private val permissions = arrayOf(Manifest.permission.RECORD_AUDIO,
         Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
     private val update = object : Runnable {
@@ -53,9 +57,11 @@ class VoiceInputActivity : Activity() {
             if (phase == DictationPhase.CANCELLED || phase == DictationPhase.FAILED) {
                 transcript.text = ""
                 intentLabel.text = ""
+                memoryActions.clear()
             }
             start.isEnabled = hasPermissions() && unlocked() && available.isNotEmpty() &&
-                !AudioDiagnosticService.snapshot.running && !DictationCoordinator.isBusy()
+                !AudioDiagnosticService.snapshot.running && !DictationCoordinator.isBusy() &&
+                !VoiceMemoryActions.isWorkerBusy()
             devices.isEnabled = !DictationCoordinator.isBusy()
             finish.isEnabled = phase == DictationPhase.CAPTURING
             cancel.isEnabled = current != null
@@ -125,15 +131,17 @@ class VoiceInputActivity : Activity() {
         intentLabel = TextView(this).apply { id = R.id.voice_intent; isSaveEnabled = false }
         layout.addView(transcript)
         layout.addView(intentLabel)
+        memoryActions = VoiceMemoryActions(this, layout, ::authorized)
         setContentView(ScrollView(this).apply { addView(layout) })
     }
 
     private fun begin() {
-        if (!active || !hasPermissions() || !unlocked() || AudioDiagnosticService.snapshot.running) return
+        if (!active || !hasPermissions() || !unlocked() || AudioDiagnosticService.snapshot.running ||
+            VoiceMemoryActions.isWorkerBusy()) return
         val selected = available.getOrNull(devices.selectedItemPosition) ?: return
         cancelAndClear()
         val next = DictationCoordinator.reserve { owner, proposal -> showProposal(owner, proposal) } ?: return
-        session = next
+        bindSession(next)
         try {
             startForegroundService(Intent(this, AudioDiagnosticService::class.java)
                 .putExtra(AudioDiagnosticService.DEVICE_ID, selected.id)
@@ -147,10 +155,28 @@ class VoiceInputActivity : Activity() {
         }
     }
 
-    private fun showProposal(owner: DictationSession, proposal: DictationProposal) {
-        if (!active || session !== owner || !owner.canPresent(owner.token) || !unlocked() || !hasPermissions()) return
+    /** The same binding is used by capture and by instrumentation of completed core sessions. */
+    internal fun bindSession(owner: DictationSession) {
+        cancelAndClear()
+        session = owner
+    }
+
+    private fun authorized(owner: DictationSession): Boolean = active && session === owner &&
+        owner.canPresent(owner.token) && unlocked() && hasPermissions()
+
+    internal fun showProposal(owner: DictationSession, proposal: DictationProposal) {
+        if (!authorized(owner)) {
+            if (session === owner) cancelAndClear()
+            return
+        }
+        if (memoryActions.hasPresented(owner)) return
+        val parsed = CommandParser.parse(proposal.text)
+        if (parsed == CommandIntent.Stop) {
+            cancelAndClear()
+            return
+        }
         transcript.text = proposal.text
-        intentLabel.setText(when (proposal.intent) {
+        intentLabel.setText(when (parsed) {
             is CommandIntent.SaveNote -> R.string.voice_intent_note
             is CommandIntent.SearchMemory -> R.string.voice_intent_memory
             is CommandIntent.SearchWeb -> R.string.voice_intent_web
@@ -158,16 +184,18 @@ class VoiceInputActivity : Activity() {
             CommandIntent.Unknown -> R.string.voice_intent_unknown
             is CommandIntent.Invalid -> R.string.voice_intent_invalid
         })
+        memoryActions.present(owner, proposal.text)
     }
 
     private fun cancelAndClear() {
         session?.let { DictationCoordinator.cancel(it) }
         session = null
+        memoryActions.clear()
         transcript.text = ""
         intentLabel.text = ""
     }
 
-    private fun hasPermissions() = permissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+    private fun hasPermissions() = permissions.all { permissionReader(it) == PackageManager.PERMISSION_GRANTED }
     private fun unlocked() = !getSystemService(KeyguardManager::class.java).isDeviceLocked
 
     private fun refreshDevices() {
