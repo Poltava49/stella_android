@@ -43,7 +43,9 @@ val prepareLlmAssets by tasks.registering(Exec::class) {
     commandLine("python3", "tools/prepare_llm_assets.py")
     inputs.file(rootProject.file("tools/prepare_llm_assets.py"))
     inputs.dir(rootProject.file("licenses/llm"))
-    outputs.dir(rootProject.file(".llm-cache/llama.cpp"))
+    // Gradle pre-creates declared output directories. Only our verified publisher
+    // may create native sources; always verify/recreate them before CMake instead.
+    outputs.upToDateWhen { false }
     outputs.dir(layout.buildDirectory.dir("generated/llmTestAssets"))
 }
 tasks.named("preBuild") { dependsOn(prepareLlmAssets) }
