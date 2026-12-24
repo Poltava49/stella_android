@@ -7,6 +7,9 @@ import android.widget.EditText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
@@ -15,6 +18,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Each complete persistence journey runs within one Orchestrator data lifecycle. */
 @RunWith(AndroidJUnit4::class)
@@ -93,20 +98,37 @@ class MemoryUiTest {
             assertStatus("Заметок: 0")
             setText(scenario, R.id.memory_input, "Несохранённая заметка для проверки")
             setText(scenario, R.id.memory_query, "Личный поисковый запрос")
-            device.executeShellCommand("input keyevent KEYCODE_HOME")
-            assertTrue("Memory should leave the foreground", device.wait(Until.gone(
-                By.pkg(context.packageName)), WAIT_MS))
-            context.startActivity(Intent(context, MemoryActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-            assertStatus("Заметок: 0")
+            val stopped = CountDownLatch(1)
+            val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+            lateinit var callback: ActivityLifecycleCallback
             scenario.onActivity { activity ->
-                assertEquals("Unsaved text should be cleared on return", "",
-                    activity.findViewById<EditText>(R.id.memory_input).text.toString())
-                assertEquals("Search should be cleared on return", "",
-                    activity.findViewById<EditText>(R.id.memory_query).text.toString())
+                assertEquals(Stage.RESUMED, monitor.getLifecycleStageOf(activity))
+                callback = ActivityLifecycleCallback { changed, stage ->
+                    if (changed === activity && stage == Stage.STOPPED) stopped.countDown()
+                }
+                monitor.addLifecycleCallback(callback)
             }
-            scenario.recreate()
-            assertStatus("Заметок: 0")
+            try {
+                device.executeShellCommand("input keyevent KEYCODE_HOME")
+                assertTrue("Memory should leave the foreground", device.wait(Until.gone(
+                    By.pkg(context.packageName)), WAIT_MS))
+                // An absent accessibility node does not prove that onStop has run.
+                assertTrue("The same MemoryActivity must stop before it is reopened",
+                    stopped.await(WAIT_MS, TimeUnit.MILLISECONDS))
+                context.startActivity(Intent(context, MemoryActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                assertStatus("Заметок: 0")
+                scenario.onActivity { activity ->
+                    assertEquals("Unsaved text should be cleared on return", "",
+                        activity.findViewById<EditText>(R.id.memory_input).text.toString())
+                    assertEquals("Search should be cleared on return", "",
+                        activity.findViewById<EditText>(R.id.memory_query).text.toString())
+                }
+                scenario.recreate()
+                assertStatus("Заметок: 0")
+            } finally {
+                instrumentation.runOnMainSync { monitor.removeLifecycleCallback(callback) }
+            }
         }
     }
 
