@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -22,7 +23,14 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
+import com.samantha.core.CaptureRequestDispatcher
+import com.samantha.core.CaptureDispatch
 import com.samantha.core.AudioSession
+import com.samantha.core.AudioKind
+import com.samantha.core.AudioOwnership
+import com.samantha.core.DictationError
+import com.samantha.core.DictationPhase
+import com.samantha.core.DictationSession
 import com.samantha.core.pcmLevel
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -31,6 +39,25 @@ class AudioDiagnosticService : Service() {
     data class Snapshot(val message: String, val running: Boolean = false, val level: Int = 0, val route: String = "")
     companion object {
         const val DEVICE_ID = "device_id"
+        const val DICTATION_TOKEN = "dictation_token"
+        private const val OWNER_TOKEN = "owner_token"
+        private val ownership = AudioOwnership()
+        @Volatile private var activeInstance: AudioDiagnosticService? = null
+        fun cancelDictation(token: Long) {
+            val instance = activeInstance ?: return
+            audioHandler.post {
+                if (!instance.destroyed && instance.voice?.token == token) instance.finish("Диктовка отменена")
+            }
+        }
+        fun finishDictation(token: Long) {
+            val instance = activeInstance ?: return
+            audioHandler.post {
+                if (!instance.destroyed && instance.voice?.token == token) {
+                    instance.voice?.finishCapture(token)
+                    instance.finishVoiceCapture()
+                }
+            }
+        }
         private const val STOP = "com.samantha.assistant.STOP"
         // Every instance uses one queue: old cleanup precedes a replacement start.
         private val audioWorker = HandlerThread("audio-diagnostic").apply { start() }
@@ -52,7 +79,9 @@ class AudioDiagnosticService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var callbackRegistered = false
     private var communicationListenerRegistered = false
-    private var serviceStartId = 0
+    private val dispatcher = CaptureRequestDispatcher(notificationId.toLong())
+    @Volatile private var handedOff = false
+    @Volatile private var voice: DictationSession? = null
     private val samples = ShortArray(1600)
     private val devicesCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
@@ -68,6 +97,15 @@ class AudioDiagnosticService : Service() {
         override fun run() {
             if (destroyed) return
             try {
+                val dictation = voice
+                if (dictation != null && (getSystemService(KeyguardManager::class.java).isDeviceLocked ||
+                        listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT,
+                            Manifest.permission.POST_NOTIFICATIONS).any {
+                                checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+                            } || DictationCoordinator.find(dictation.token) !== dictation)) {
+                    finish("Диктовка отменена")
+                    return
+                }
                 val selected = headset ?: return
                 val active = recorder ?: return
                 session.tick()
@@ -95,6 +133,22 @@ class AudioDiagnosticService : Service() {
                     finish("Android отключил микрофон для этой сессии")
                     return
                 }
+                if (dictation != null && session.state == AudioSession.State.Capturing) {
+                    dictation.confirmRoute(dictation.token)
+                    dictation.append(dictation.token, samples, count)
+                    dictation.tick()
+                    when (dictation.snapshot.phase) {
+                        DictationPhase.WAITING_FOR_RELEASE -> {
+                            finishVoiceCapture()
+                            return
+                        }
+                        DictationPhase.FAILED, DictationPhase.CANCELLED -> {
+                            finish("Диктовка остановлена")
+                            return
+                        }
+                        else -> Unit
+                    }
+                }
                 snapshot = if (session.state == AudioSession.State.Capturing) {
                     Snapshot("Микрофон гарнитуры активен", true, (pcmLevel(samples, count) * 100).toInt(),
                         "Вход ${input?.productName} · ${input?.id}; выход ${selected.productName} · ${selected.id}")
@@ -105,43 +159,88 @@ class AudioDiagnosticService : Service() {
                 finish("Доступ к микрофону отозван")
             } catch (_: IllegalStateException) {
                 finish("Аудиоустройство недоступно")
+            } finally {
+                samples.fill(0)
             }
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         audio = getSystemService(AudioManager::class.java)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("audio", "Проверка микрофона", NotificationManager.IMPORTANCE_LOW))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == STOP || intent == null) {
+        if (intent == null) {
             stopSelf()
             return START_NOT_STICKY
         }
-        val stopIntent = PendingIntent.getService(this, notificationId, Intent(this, javaClass).setAction(STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val notification = Notification.Builder(this, "audio")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Саманта · проверка микрофона")
-            .setContentText("Захват только в памяти. Остановить можно здесь.")
-            .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Остановить", stopIntent).build())
-            .build()
-        try {
-            startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        } catch (_: SecurityException) {
-            handler.post { snapshot = Snapshot("Нет разрешения для службы микрофона") }
-            stopSelf()
+        val token = intent.getLongExtra(DICTATION_TOKEN, -1).takeIf { it >= 0 }
+        if (intent.action == STOP) {
+            val owner = intent.getLongExtra(OWNER_TOKEN, -1)
+            if (token != null) DictationCoordinator.cancelOwner(owner, token)
+            if (dispatcher.matchesStop(owner, token)) {
+                voice?.let { it.cancel(it.token); DictationCoordinator.discard(it) }
+                handler.post { if (!destroyed) finish("Остановлено") }
+            } else if (!dispatcher.hasAccepted) stopSelf()
+            return START_NOT_STICKY
+        }
+        val request = token?.let { DictationCoordinator.find(it) }
+        if (token != null && request == null) {
+            if (!dispatcher.hasAccepted) stopSelf()
             return START_NOT_STICKY
         }
         val id = intent.getIntExtra(DEVICE_ID, -1)
-        handler.post {
-            if (destroyed) return@post
-            serviceStartId = startId
-            if (session.state != AudioSession.State.Connecting && session.state != AudioSession.State.Capturing) start(id)
+        try {
+            val decision = dispatcher.request(token, promoteForeground = {
+                voice = request
+                if (request != null) DictationCoordinator.associateOwner(request, notificationId.toLong())
+                val stopIntent = PendingIntent.getService(this, notificationId,
+                    Intent(this, javaClass).setAction(STOP)
+                        .putExtra(OWNER_TOKEN, notificationId.toLong())
+                        .apply { if (token != null) putExtra(DICTATION_TOKEN, token) },
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                val notification = Notification.Builder(this, "audio")
+                    .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                    .setContentTitle(if (request == null) "Саманта · проверка микрофона" else "Саманта · голосовой ввод")
+                    .setContentText("Захват только в памяти. Остановить можно здесь.")
+                    .setOngoing(true)
+                    .addAction(Notification.Action.Builder(null, "Остановить", stopIntent).build())
+                    .build()
+                // Foreground promotion must not wait behind any old native audio cleanup.
+                startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            }, enqueueCapture = {
+                handler.post {
+                    if (destroyed) {
+                        if (token != null) DictationCoordinator.reject(token, DictationError.CAPTURE_ERROR)
+                        return@post
+                    }
+                    val kind = if (request == null) AudioKind.DIAGNOSTIC else AudioKind.DICTATION
+                    if (!ownership.acquire(notificationId.toLong(), kind)) {
+                        if (token != null) DictationCoordinator.reject(token, DictationError.BUSY)
+                        stopSelf()
+                        return@post
+                    }
+                    if (request != null && (DictationCoordinator.find(request.token) !== request ||
+                            getSystemService(KeyguardManager::class.java).isDeviceLocked)) {
+                        finish("Диктовка отменена")
+                        return@post
+                    }
+                    start(id)
+                }
+            })
+            if (decision == CaptureDispatch.BUSY && token != null) {
+                DictationCoordinator.reject(token, DictationError.BUSY)
+            }
+        } catch (_: SecurityException) {
+            if (token != null) DictationCoordinator.reject(token, DictationError.CAPTURE_ERROR)
+            stopSelf()
+        } catch (_: IllegalStateException) {
+            if (token != null) DictationCoordinator.reject(token, DictationError.CAPTURE_ERROR)
+            stopSelf()
         }
         return START_NOT_STICKY
     }
@@ -149,7 +248,7 @@ class AudioDiagnosticService : Service() {
     private fun start(id: Int) {
         if (destroyed) return
         try {
-            val granted = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT)
+            val granted = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
                 .all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
             val available = if (granted) audio.availableCommunicationDevices.filter(::isHeadset) else emptyList()
             session.start(granted, id, available.map { it.id }.toSet())
@@ -167,7 +266,7 @@ class AudioDiagnosticService : Service() {
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 .setOnAudioFocusChangeListener({ change ->
-                    if (change < 0) finish("Микрофон остановлен из-за другого аудиоприложения")
+                    if (change < 0 && recorder != null && !handedOff) finish("Микрофон остановлен из-за другого аудиоприложения")
                 }, handler).build()
             focus = request
             if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
@@ -207,54 +306,94 @@ class AudioDiagnosticService : Service() {
         }
     }
 
-    private fun cleanup() {
+    /** Attempt every release independently; ASR requires all steps to succeed. */
+    private fun cleanup(): Boolean {
         handler.removeCallbacks(poll)
+        var released = true
         val active = recorder
         recorder = null
         if (active != null) {
             try {
                 if (active.recordingState == AudioRecord.RECORDSTATE_RECORDING) active.stop()
             } catch (_: IllegalStateException) {
-                // A disconnected device may already have stopped the recorder.
+                // Disconnect may already have stopped capture. release remains mandatory.
+            } catch (_: SecurityException) {
+                // Permission revocation still requires release.
             } finally {
-                active.release()
+                try { active.release() } catch (_: RuntimeException) { released = false }
             }
         }
         if (callbackRegistered) {
-            audio.unregisterAudioDeviceCallback(devicesCallback)
+            try { audio.unregisterAudioDeviceCallback(devicesCallback) }
+            catch (_: RuntimeException) { released = false }
             callbackRegistered = false
         }
         if (communicationListenerRegistered) {
-            audio.removeOnCommunicationDeviceChangedListener(communicationListener)
+            try { audio.removeOnCommunicationDeviceChangedListener(communicationListener) }
+            catch (_: RuntimeException) { released = false }
             communicationListenerRegistered = false
         }
-        try {
-            if (headset != null) audio.clearCommunicationDevice()
-            previousMode?.let { audio.mode = it }
-            focus?.let { audio.abandonAudioFocusRequest(it) }
-        } catch (_: SecurityException) {
-            // Permissions can be revoked while capture is active; release still completes.
+        if (headset != null) {
+            try { audio.clearCommunicationDevice() } catch (_: RuntimeException) { released = false }
         }
-        wakeLock?.let { if (it.isHeld) it.release() }
+        previousMode?.let {
+            try { audio.mode = it } catch (_: RuntimeException) { released = false }
+        }
+        focus?.let {
+            try {
+                if (audio.abandonAudioFocusRequest(it) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) released = false
+            } catch (_: RuntimeException) { released = false }
+        }
+        wakeLock?.let {
+            try { if (it.isHeld) it.release() } catch (_: RuntimeException) { released = false }
+        }
         wakeLock = null
         previousMode = null
         focus = null
         headset = null
         samples.fill(0)
+        ownership.release(notificationId.toLong())
+        return released
+    }
+
+    private fun finishVoiceCapture() {
+        val dictation = voice ?: return
+        if (dictation.snapshot.phase in setOf(DictationPhase.FAILED, DictationPhase.CANCELLED)) {
+            finish("Диктовка остановлена")
+            return
+        }
+        if (dictation.snapshot.phase != DictationPhase.WAITING_FOR_RELEASE) return
+        val released = cleanup()
+        session.stop()
+        val pcm = dictation.captureReleased(dictation.token, released)
+        snapshot = Snapshot(if (released) "Остановлено" else "Ошибка освобождения аудио")
+        if (pcm != null) {
+            handedOff = true
+            DictationCoordinator.decode(applicationContext, dictation, pcm)
+        } else DictationCoordinator.discard(dictation)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun finish(message: String) {
         if (destroyed) return
+        voice?.let {
+            if (it.snapshot.phase !in setOf(DictationPhase.FAILED, DictationPhase.CANCELLED)) {
+                it.fail(it.token, DictationError.CAPTURE_ERROR)
+            }
+            DictationCoordinator.discard(it)
+        }
         session.fail(message)
         cleanup()
         snapshot = Snapshot(message)
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf(serviceStartId)
+        stopSelf()
     }
 
     override fun onDestroy() {
-        // Main-thread lifecycle order puts this cleanup before any new instance start.
         destroyed = true
+        if (activeInstance === this) activeInstance = null
+        if (!handedOff) voice?.let { DictationCoordinator.cancel(it) }
         handler.post {
             cleanup()
             session.stop()
