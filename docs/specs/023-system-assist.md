@@ -126,3 +126,27 @@ Software AC01–08 и hardware AC09 принимаются отдельно. PR 
 - [Android13 roles.xml](https://android.googlesource.com/platform/packages/modules/Permission/+/refs/tags/android-13.0.0_r1/PermissionController/res/xml/roles.xml): requestable=false.
 - [Settings ACTION_VOICE_INPUT_SETTINGS](https://developer.android.com/reference/android/provider/Settings#ACTION_VOICE_INPUT_SETTINGS): явный публичный переход.
 - [Intent FLAG_ACTIVITY_CLEAR_TASK](https://developer.android.com/reference/android/content/Intent#FLAG_ACTIVITY_CLEAR_TASK): явное создание нового стека вместе с NEW_TASK.
+
+## Дополнение AC04/05/07: наблюдение синтетического стека
+
+Первый CI51679909362 на2c16ee2 выполнил62 теста:60 прошли,2 остановились на ожидании
+живого Java-объекта Home до первого Back. Это ошибочная метрика теста: Context.startActivities
+документирует отложенное создание промежуточных Activity до их первого посещения.
+RED logcat подтверждает DESTROYED прежнего Voice, RESUMED нового Voice и DESTROYED gateway;
+Home ещё не получал PRE_ON_CREATE. Это не доказательство отсутствия его записи в стеке.
+
+До исправления теста независимый assist_review принял следующие строгие наблюдения:
+
+- До Back: публичный ActivityManager.AppTask.taskInfo для taskId текущего Voice содержит
+  baseActivity=Home, topActivity=Voice, numActivities=2. Живой Voice ровно1, gateway0.
+- До assist в legacy-case: baseActivity=topActivity=Voice и numActivities=1, без Home.
+- После Back: фактически созданный и RESUMED Home ровно1, Voice0, gateway0;
+  taskInfo.baseActivity=topActivity=Home и numActivities=1. Следующий Back выходит из приложения.
+- Проверки свежего текста, stale callbacks, зашифрованных заметок, роли, keyguard,
+  таймауты, число тестов/PNG и production-код не меняются.
+
+Это уточняет наблюдение исходного требования Home→Voice→Back→Home→выход, а не снижает его.
+Исправление допускается только после отдельного коммита дополнения и независимой приёмки.
+Первичные доказательства: [Context.startActivities](https://developer.android.com/reference/android/content/Context#startActivities(android.content.Intent[],android.os.Bundle)),
+[AppTask.getTaskInfo](https://developer.android.com/reference/android/app/ActivityManager.AppTask#getTaskInfo()),
+[TaskInfo](https://developer.android.com/reference/android/app/TaskInfo).
