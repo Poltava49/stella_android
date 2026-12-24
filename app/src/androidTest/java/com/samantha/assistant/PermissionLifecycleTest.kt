@@ -94,7 +94,9 @@ class PermissionLifecycleTest {
             context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             assertTrue("App settings should open", device.wait(Until.hasObject(By.pkg("com.android.settings")), WAIT_MS))
-            assertTrue(device.pressBack())
+            device.executeShellCommand("input keyevent KEYCODE_BACK")
+            assertTrue("App settings should leave foreground after Back",
+                device.wait(Until.gone(By.pkg("com.android.settings")), WAIT_MS))
             assertStoppedWithPermission()
             scenario.recreate()
             assertStoppedWithPermission()
