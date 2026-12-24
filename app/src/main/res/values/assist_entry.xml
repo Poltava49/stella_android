@@ -1,0 +1,5 @@
+<resources>
+    <string name="assist_entry_locked">Разблокируйте телефон и вызовите Саманту снова.</string>
+    <string name="assist_entry_busy">Аудио занято. Завершите текущий запрос и вызовите Саманту снова.</string>
+    <string name="assist_entry_launch_failed">Не удалось открыть голосовой ввод. Запустите Саманту с главного экрана Android.</string>
+</resources>
