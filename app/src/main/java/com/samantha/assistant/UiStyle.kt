@@ -66,9 +66,6 @@ internal object UiStyle {
         if (selected != null) root.addView(navigation(activity, selected))
         activity.window.setDecorFitsSystemWindows(false)
         activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
-        activity.window.insetsController?.setSystemBarsAppearance(0,
-            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
         root.setOnApplyWindowInsetsListener { view, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val ime = insets.getInsets(WindowInsets.Type.ime())
@@ -76,6 +73,10 @@ internal object UiStyle {
             insets
         }
         activity.setContentView(root)
+        // PhoneWindow needs its decor before resolving the controller on Android 13.
+        activity.window.insetsController?.setSystemBarsAppearance(0,
+            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
         root.requestApplyInsets()
     }
 
