@@ -22,4 +22,4 @@ android-check:
 
 .PHONY: ui-check
 ui-check:
-	./gradlew --no-daemon :app:connectedDebugAndroidTest
+	@status=0; ./gradlew --no-daemon :app:connectedDebugAndroidTest || status=$$?; mkdir -p app/build/ui-screenshots; adb pull /sdcard/Download/samantha-ui app/build/ui-screenshots || status=1; exit $$status

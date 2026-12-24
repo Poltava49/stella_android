@@ -46,6 +46,7 @@ class PermissionLifecycleTest {
     fun cleanLaunchRequiresPermissionsAndDisablesCapture() {
         ActivityScenario.launch(MainActivity::class.java).use {
             assertStoppedWithoutPermission()
+            captureScreenshot("clean-launch.png")
         }
     }
 
@@ -62,6 +63,7 @@ class PermissionLifecycleTest {
             assertTrue("System dialog should close", device.wait(Until.gone(denySelector), WAIT_MS))
             assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.RECORD_AUDIO))
             assertStoppedWithoutPermission()
+            captureScreenshot("microphone-denied.png")
         }
     }
 
@@ -73,6 +75,7 @@ class PermissionLifecycleTest {
             val refresh = context.getString(R.string.refresh_devices)
             checkNotNull(device.wait(Until.findObject(By.text(refresh)), WAIT_MS)).click()
             assertStoppedWithPermission()
+            captureScreenshot("granted-no-headset.png")
         }
     }
 
@@ -95,7 +98,17 @@ class PermissionLifecycleTest {
             assertStoppedWithPermission()
             scenario.recreate()
             assertStoppedWithPermission()
+            captureScreenshot("recreated.png")
         }
+    }
+
+    private fun captureScreenshot(name: String) {
+        require(name in setOf("clean-launch.png", "microphone-denied.png", "granted-no-headset.png", "recreated.png"))
+        val directory = "/sdcard/Download/samantha-ui"
+        val path = "$directory/$name"
+        val result = device.executeShellCommand(
+            "mkdir -p $directory && screencap -p $path && test -s $path && echo SAVED")
+        assertEquals("Screenshot must be a nonempty file at $path", "SAVED", result.trim())
     }
 
     private fun grantPermissions(selected: List<String>) {

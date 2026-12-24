@@ -61,6 +61,7 @@ jobs:
         with:
           name: samantha-ui-results
           path: |
+            app/build/ui-screenshots/
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
           if-no-files-found: warn
