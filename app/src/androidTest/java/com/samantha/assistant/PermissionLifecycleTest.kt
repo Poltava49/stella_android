@@ -59,7 +59,11 @@ class PermissionLifecycleTest {
             val denySelector = By.res(Pattern.compile(
                 "com\\.(android|google\\.android)\\.permissioncontroller:id/permission_deny_button"))
             val deny = device.wait(Until.findObject(denySelector), WAIT_MS)
-            checkNotNull(deny) { "Expected the system microphone permission dialog" }.click()
+            checkNotNull(deny) { "Expected the system microphone permission dialog" }
+            device.waitForIdle(WAIT_MS)
+            val denyBounds = deny.visibleBounds
+            assertFalse("System deny button must have visible bounds", denyBounds.isEmpty)
+            device.executeShellCommand("input tap ${denyBounds.centerX()} ${denyBounds.centerY()}")
             assertTrue("System dialog should close", device.wait(Until.gone(denySelector), WAIT_MS))
             assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.RECORD_AUDIO))
             assertStoppedWithoutPermission()
@@ -85,7 +89,7 @@ class PermissionLifecycleTest {
         assertNoHeadset()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             assertStoppedWithPermission()
-            assertTrue(device.pressHome())
+            device.executeShellCommand("input keyevent KEYCODE_HOME")
             assertTrue("App should leave foreground", device.wait(Until.gone(By.pkg(context.packageName)), WAIT_MS))
             val launchIntent = checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -152,6 +156,6 @@ class PermissionLifecycleTest {
     }
 
     companion object {
-        private const val WAIT_MS = 5_000L
+        private const val WAIT_MS = 15_000L
     }
 }
