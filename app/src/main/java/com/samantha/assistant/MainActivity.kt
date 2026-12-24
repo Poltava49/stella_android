@@ -52,6 +52,11 @@ class MainActivity : Activity() {
             setText(R.string.memory_title)
             setOnClickListener { startActivity(Intent(this@MainActivity, MemoryActivity::class.java)) }
         })
+        layout.addView(Button(this).apply {
+            id = R.id.open_voice_button
+            setText(R.string.voice_title)
+            setOnClickListener { startActivity(Intent(this@MainActivity, VoiceInputActivity::class.java)) }
+        })
         status = TextView(this).apply { id = R.id.status_text }
         devices = Spinner(this)
         layout.addView(status)

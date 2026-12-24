@@ -15,3 +15,5 @@ local.properties
 build/
 
 .android-sdk/
+
+.asr-cache/

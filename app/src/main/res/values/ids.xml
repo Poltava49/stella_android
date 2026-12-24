@@ -11,4 +11,13 @@
     <item name="memory_search_button" type="id" />
     <item name="memory_results" type="id" />
     <item name="memory_status" type="id" />
+    <item name="open_voice_button" type="id" />
+    <item name="voice_status" type="id" />
+    <item name="voice_devices" type="id" />
+    <item name="voice_refresh_button" type="id" />
+    <item name="voice_start_button" type="id" />
+    <item name="voice_finish_button" type="id" />
+    <item name="voice_cancel_button" type="id" />
+    <item name="voice_transcript" type="id" />
+    <item name="voice_intent" type="id" />
 </resources>
