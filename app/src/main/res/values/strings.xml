@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Саманта · проверка аудио</string>
+    <string name="audio_intro">Саманта · проверка микрофона\nЗвук обрабатывается в памяти. Записи не сохраняются.</string>
+    <string name="permissions_required">Нужны разрешения микрофона, Bluetooth и уведомлений. Запись остановлена.</string>
+    <string name="refresh_devices">Разрешить доступ и обновить гарнитуры</string>
+    <string name="start_capture">Начать</string>
+    <string name="stop_capture">Остановить</string>
+    <string name="capture_status">%1$s\nУровень %2$d%%\n%3$s</string>
+    <string name="device_label">%1$s · %2$d</string>
+</resources>

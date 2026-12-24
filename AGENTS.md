@@ -109,5 +109,5 @@
 ## Android-прототип
 
 Отдельные задачи веди в отдельных ветках и worktree. Внутри одной задачи разделяй области записи исполнителей.
-Для Android нужны JDK 17, SDK 35 и build-tools 35.0.0. Выполни `make android-check`.
+Для Android нужны JDK 17, SDK 36 и build-tools 35.0.0. Выполни `make android-check`.
 Unit и JaCoCo проверяют ядро. Проверки устройства из docs/specs/005-audio.md не заменяются unit-тестами.

@@ -29,8 +29,8 @@ class MainActivity : Activity() {
     private val update = object : Runnable {
         override fun run() {
             val snapshot = AudioDiagnosticService.snapshot
-            status.text = if (hasPermissions()) "${snapshot.message}\nУровень ${snapshot.level}%\n${snapshot.route}"
-                else "Нужны разрешения микрофона, Bluetooth и уведомлений. Запись остановлена."
+            status.text = if (hasPermissions()) getString(R.string.capture_status, snapshot.message, snapshot.level, snapshot.route)
+                else getString(R.string.permissions_required)
             start.isEnabled = !snapshot.running && available.isNotEmpty() && hasPermissions()
             devices.isEnabled = !snapshot.running
             handler.postDelayed(this, 250)
@@ -44,7 +44,7 @@ class MainActivity : Activity() {
             setPadding(32, 48, 32, 24)
         }
         layout.addView(TextView(this).apply {
-            text = "Саманта · проверка микрофона\nЗвук обрабатывается в памяти. Записи не сохраняются."
+            setText(R.string.audio_intro)
             textSize = 20f
         })
         status = TextView(this)
@@ -52,13 +52,13 @@ class MainActivity : Activity() {
         layout.addView(status)
         layout.addView(devices)
         layout.addView(Button(this).apply {
-            text = "Разрешить доступ и обновить гарнитуры"
+            setText(R.string.refresh_devices)
             setOnClickListener {
                 if (hasPermissions()) refreshDevices() else requestPermissions(permissions, 1)
             }
         })
         start = Button(this).apply {
-            text = "Начать"
+            setText(R.string.start_capture)
             setOnClickListener {
                 val selected = available.getOrNull(devices.selectedItemPosition)
                 if (hasPermissions() && selected != null) {
@@ -69,7 +69,7 @@ class MainActivity : Activity() {
         }
         layout.addView(start)
         layout.addView(Button(this).apply {
-            text = "Остановить"
+            setText(R.string.stop_capture)
             val serviceIntent = Intent(this@MainActivity, AudioDiagnosticService::class.java)
             setOnClickListener { stopService(serviceIntent) }
         })
@@ -83,13 +83,13 @@ class MainActivity : Activity() {
             getSystemService(AudioManager::class.java).availableCommunicationDevices.filter { isHeadset(it) }
         } else emptyList()
         devices.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
-            available.map { "${it.productName} · ${it.id}" })
+            available.map { getString(R.string.device_label, it.productName, it.id) })
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         refreshDevices()
-        if (!hasPermissions()) status.text = "Нужны разрешения микрофона, Bluetooth и уведомлений. Запись остановлена."
+        if (!hasPermissions()) status.text = getString(R.string.permissions_required)
     }
 
     override fun onResume() {
