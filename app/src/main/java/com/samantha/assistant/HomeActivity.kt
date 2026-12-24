@@ -61,6 +61,11 @@ class HomeActivity : Activity() {
             setText(R.string.shell_say)
             setOnClickListener { startActivity(Intent(this@HomeActivity, VoiceInputActivity::class.java)) }
         }, primary = true))
+        panel.addView(UiStyle.button(Button(this).apply {
+            id = R.id.llm_open_button
+            setText(R.string.llm_title)
+            setOnClickListener { startActivity(Intent(this@HomeActivity, LocalAnswerActivity::class.java)) }
+        }))
         panel.addView(UiStyle.text(TextView(this).apply {
             setText(R.string.shell_manual_start)
             setPadding(0, UiStyle.dp(context, 12), 0, 0)

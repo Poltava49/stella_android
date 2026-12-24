@@ -17,3 +17,6 @@ build/
 .android-sdk/
 
 .asr-cache/
+
+.llm-cache/
+.cxx/

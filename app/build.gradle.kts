@@ -2,13 +2,16 @@ plugins { id("com.android.application"); kotlin("android") }
 android {
     namespace = "com.samantha.assistant"
     compileSdk = 36
-    defaultConfig { applicationId = "com.samantha.assistant"; minSdk = 33; targetSdk = 36; versionCode = 3; versionName = "0.3.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"; testInstrumentationRunnerArguments["clearPackageData"] = "true" }
+    ndkVersion = "28.2.13676358"
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.31.6" } }
+    defaultConfig { applicationId = "com.samantha.assistant"; minSdk = 33; targetSdk = 36; versionCode = 4; versionName = "0.4.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"; testInstrumentationRunnerArguments["clearPackageData"] = "true" }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     defaultConfig { ndk { abiFilters += listOf("arm64-v8a", "x86_64") } }
     sourceSets {
         getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/asrAssets"))
         getByName("androidTest").assets.srcDir(layout.buildDirectory.dir("generated/asrTestAssets"))
+        getByName("androidTest").assets.srcDir(layout.buildDirectory.dir("generated/llmTestAssets"))
     }
     testOptions { execution = "ANDROIDX_TEST_ORCHESTRATOR" }
     lint { abortOnError = true; warningsAsErrors = true }
@@ -34,3 +37,16 @@ val prepareAsrAssets by tasks.registering(Exec::class) {
     outputs.dir(layout.buildDirectory.dir("generated/asrTestAssets"))
 }
 tasks.named("preBuild") { dependsOn(prepareAsrAssets) }
+
+val prepareLlmAssets by tasks.registering(Exec::class) {
+    workingDir(rootProject.projectDir)
+    commandLine("python3", "tools/prepare_llm_assets.py")
+    inputs.file(rootProject.file("tools/prepare_llm_assets.py"))
+    inputs.dir(rootProject.file("licenses/llm"))
+    outputs.dir(rootProject.file(".llm-cache/llama.cpp"))
+    outputs.dir(layout.buildDirectory.dir("generated/llmTestAssets"))
+}
+tasks.named("preBuild") { dependsOn(prepareLlmAssets) }
+tasks.configureEach {
+    if (name.startsWith("configureCMake")) dependsOn(prepareLlmAssets)
+}
