@@ -122,7 +122,7 @@ class MemoryActivity : Activity() {
     }
 
     /** Each callback belongs to one visible generation, never a later activity session. */
-    private fun execute(message: Int, change: () -> Unit = {}, onSuccess: () -> Unit = {}) {
+    private fun execute(message: Int, change: (() -> Unit)? = null, onSuccess: () -> Unit = {}) {
         if (!active || !unlocked()) {
             showLocked()
             return
@@ -138,8 +138,12 @@ class MemoryActivity : Activity() {
             var failure: Exception? = null
             try {
                 if (!unlocked()) throw MemoryLockedException()
-                change()
-                notes = repository.search(search)
+                // Validate the query and readable state before any mutation.
+                val before = repository.search(search)
+                notes = if (change == null) before else {
+                    change()
+                    repository.search(search)
+                }
             } catch (error: Exception) {
                 failure = error
             }
