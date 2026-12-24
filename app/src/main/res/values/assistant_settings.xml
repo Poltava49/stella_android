@@ -1,0 +1,11 @@
+<resources>
+    <item type="id" name="assistant_status" />
+    <item type="id" name="assistant_select_button" />
+    <string name="assistant_title">Системный помощник</string>
+    <string name="assistant_info">Системный вызов открывает новый голосовой экран. Чтобы начать запись, нажмите «Начать фразу». Жест наушника зависит от устройства.</string>
+    <string name="assistant_select">Выбрать помощника Android</string>
+    <string name="assistant_role_held">Саманта выбрана помощником Android.</string>
+    <string name="assistant_role_not_held">Саманта пока не выбрана помощником Android.</string>
+    <string name="assistant_role_unavailable">Выбор системного помощника недоступен на этом устройстве.</string>
+    <string name="assistant_role_unknown">Не удалось проверить выбранного помощника. Откройте настройки Android.</string>
+</resources>

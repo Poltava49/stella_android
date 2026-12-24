@@ -3,6 +3,7 @@ package com.samantha.assistant
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.role.RoleManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -18,6 +19,7 @@ class SettingsActivity : Activity() {
     private lateinit var bluetooth: TextView
     private lateinit var notifications: TextView
     private lateinit var headset: TextView
+    private lateinit var assistantRole: TextView
     private var dialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,6 +40,12 @@ class SettingsActivity : Activity() {
         headset = status(access, R.id.shell_headset_status)
         action(access, R.id.shell_app_settings_button, R.string.shell_app_settings) {
             openSystem(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }
+        val assistant = card(content, R.string.assistant_title)
+        assistantRole = status(assistant, R.id.assistant_status)
+        assistant.addView(UiStyle.text(TextView(this).apply { setText(R.string.assistant_info) }))
+        action(assistant, R.id.assistant_select_button, R.string.assistant_select) {
+            openSystem(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
         }
         val voice = card(content, R.string.shell_voice_title)
         voice.addView(UiStyle.text(TextView(this).apply { setText(R.string.shell_local_voice_info) }))
@@ -119,6 +127,18 @@ class SettingsActivity : Activity() {
         bluetooth.text = permission(R.string.shell_bluetooth, Manifest.permission.BLUETOOTH_CONNECT)
         notifications.text = permission(R.string.shell_notifications, Manifest.permission.POST_NOTIFICATIONS)
         headset.setText(ShellStatus.headset(this))
+        assistantRole.setText(assistantStatus())
+    }
+
+    private fun assistantStatus(): Int = try {
+        val roles = getSystemService(RoleManager::class.java)
+        when {
+            roles == null || !roles.isRoleAvailable(RoleManager.ROLE_ASSISTANT) -> R.string.assistant_role_unavailable
+            roles.isRoleHeld(RoleManager.ROLE_ASSISTANT) -> R.string.assistant_role_held
+            else -> R.string.assistant_role_not_held
+        }
+    } catch (_: SecurityException) {
+        R.string.assistant_role_unknown
     }
 
     override fun onStop() {
