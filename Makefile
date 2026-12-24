@@ -19,3 +19,7 @@ check: setup
 .PHONY: android-check
 android-check:
 	./gradlew --no-daemon :core:test :core:jacocoTestCoverageVerification :app:lintDebug :app:assembleDebug || { cat app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt; exit 1; }
+
+.PHONY: ui-check
+ui-check:
+	@status=0; ./gradlew --no-daemon :app:connectedDebugAndroidTest || status=$$?; mkdir -p app/build/ui-screenshots; adb pull /sdcard/Download/samantha-ui app/build/ui-screenshots || status=1; exit $$status

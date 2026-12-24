@@ -47,17 +47,19 @@ class MainActivity : Activity() {
             setText(R.string.audio_intro)
             textSize = 20f
         })
-        status = TextView(this)
+        status = TextView(this).apply { id = R.id.status_text }
         devices = Spinner(this)
         layout.addView(status)
         layout.addView(devices)
         layout.addView(Button(this).apply {
+            id = R.id.refresh_devices_button
             setText(R.string.refresh_devices)
             setOnClickListener {
                 if (hasPermissions()) refreshDevices() else requestPermissions(permissions, 1)
             }
         })
         start = Button(this).apply {
+            id = R.id.start_capture_button
             setText(R.string.start_capture)
             setOnClickListener {
                 val selected = available.getOrNull(devices.selectedItemPosition)
@@ -69,6 +71,7 @@ class MainActivity : Activity() {
         }
         layout.addView(start)
         layout.addView(Button(this).apply {
+            id = R.id.stop_capture_button
             setText(R.string.stop_capture)
             val serviceIntent = Intent(this@MainActivity, AudioDiagnosticService::class.java)
             setOnClickListener { stopService(serviceIntent) }
