@@ -31,6 +31,7 @@ ACTION_ASSIST квалифицирует Activity для роли, но ROLE_ASS
 ## Внешний вход и приватность
 
 Новая exported AssistEntryActivity принимает только Intent.ACTION_ASSIST с CATEGORY_DEFAULT.
+Она использует Theme.NoDisplay и всегда синхронно завершается в onCreate.
 Она не launcher; Home остаётся launcher. Voice/Memory/Settings остаются exported=false.
 Не объявлять ACTION_VOICE_COMMAND, deep link или произвольные команды.
 
@@ -83,7 +84,13 @@ Voice/gateway. Реальный lifecycle уничтожения предыду�
 
 Тесты назначения роли и keyguard работают только на disposable CI emulator с Orchestrator.
 Сначала сохранить прежнее назначение и настройку keyguard, затем изменить для проверки,
-в finally восстановить и подтвердить восстановление. Не применять эти тесты к основному телефону.
+в finally восстановить и подтвердить восстановление.
+Держатели роли читаются из фактического dumpsys role для user0 (0 или1 holder),
+поскольку cmd role Android13 не имеет get-role-holders. Неизвестный формат — ошибка до изменения.
+Назначение add/remove-role-holder использует flags1 DONT_KILL_APP только в тестах.
+Для keyguard сначала подтвердить !isDeviceSecure(), сохранить locksettings get-disabled,
+включить insecure keyguard через set-disabled false, затем sleep/wakeUp/wm dismiss-keyguard;
+проверять фактические isKeyguardLocked/isDeviceLocked и восстановить прежний disabled flag. Не применять эти тесты к основному телефону.
 Не добавлять PIN, device admin, root или обход квалификации роли. При неизвестном исходном
 состоянии не менять его вслепую. Ошибка восстановления — ошибка теста, не skip.
 Системные shell-команды допускаются только в androidTest, не в production.
