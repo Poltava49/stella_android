@@ -106,9 +106,11 @@ class PermissionLifecycleTest {
         require(name in setOf("clean-launch.png", "microphone-denied.png", "granted-no-headset.png", "recreated.png"))
         val directory = "/sdcard/Download/samantha-ui"
         val path = "$directory/$name"
-        val result = device.executeShellCommand(
-            "mkdir -p $directory && screencap -p $path && test -s $path && echo SAVED")
-        assertEquals("Screenshot must be a nonempty file at $path", "SAVED", result.trim())
+        device.executeShellCommand("mkdir -p $directory")
+        device.executeShellCommand("rm -f $path")
+        device.executeShellCommand("screencap -p $path")
+        val size = device.executeShellCommand("stat -c%s $path").trim().toLongOrNull()
+        assertTrue("Screenshot must be a new file of at least eight bytes at $path", size != null && size >= 8L)
     }
 
     private fun grantPermissions(selected: List<String>) {
