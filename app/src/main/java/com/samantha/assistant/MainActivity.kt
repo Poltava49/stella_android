@@ -70,7 +70,8 @@ class MainActivity : Activity() {
         layout.addView(start)
         layout.addView(Button(this).apply {
             text = "Остановить"
-            setOnClickListener { stopService(Intent(this@MainActivity, AudioDiagnosticService::class.java)) }
+            val serviceIntent = Intent(this@MainActivity, AudioDiagnosticService::class.java)
+            setOnClickListener { stopService(serviceIntent) }
         })
         setContentView(layout)
     }
