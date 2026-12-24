@@ -26,3 +26,11 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - run: make android-check
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: samantha-audio-debug
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            core/build/reports/jacoco/
+            app/build/reports/lint-results-debug.html
+          if-no-files-found: error

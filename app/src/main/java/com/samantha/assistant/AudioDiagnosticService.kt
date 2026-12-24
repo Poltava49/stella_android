@@ -24,6 +24,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import com.samantha.core.AudioSession
 import com.samantha.core.pcmLevel
+import java.util.concurrent.atomic.AtomicInteger
 
 /** All mutable audio resources belong to the worker looper. */
 class AudioDiagnosticService : Service() {
@@ -31,12 +32,17 @@ class AudioDiagnosticService : Service() {
     companion object {
         const val DEVICE_ID = "device_id"
         private const val STOP = "com.samantha.assistant.STOP"
+        // Every instance uses one queue: old cleanup precedes a replacement start.
+        private val audioWorker = HandlerThread("audio-diagnostic").apply { start() }
+        private val audioHandler = Handler(audioWorker.looper)
+        private val notificationIds = AtomicInteger(1)
         @Volatile var snapshot = Snapshot("Остановлено")
             private set
     }
 
-    private val worker = HandlerThread("audio-diagnostic")
-    private lateinit var handler: Handler
+    private val handler = audioHandler
+    private val notificationId = notificationIds.getAndIncrement()
+    @Volatile private var destroyed = false
     private lateinit var audio: AudioManager
     private val session = AudioSession(SystemClock::elapsedRealtime)
     private var recorder: AudioRecord? = null
@@ -50,16 +56,17 @@ class AudioDiagnosticService : Service() {
     private val samples = ShortArray(1600)
     private val devicesCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
-            if (removed.any { it.id == headset?.id }) finish("Гарнитура отключена")
+            if (!destroyed && removed.any { it.id == headset?.id }) finish("Гарнитура отключена")
         }
     }
     private val communicationListener = AudioManager.OnCommunicationDeviceChangedListener { device ->
-        if (session.state == AudioSession.State.Capturing && device?.id != headset?.id) {
+        if (!destroyed && session.state == AudioSession.State.Capturing && device?.id != headset?.id) {
             finish("Аудиомаршрут изменился")
         }
     }
     private val poll = object : Runnable {
         override fun run() {
+            if (destroyed) return
             try {
                 val selected = headset ?: return
                 val active = recorder ?: return
@@ -104,8 +111,6 @@ class AudioDiagnosticService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        worker.start()
-        handler = Handler(worker.looper)
         audio = getSystemService(AudioManager::class.java)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("audio", "Проверка микрофона", NotificationManager.IMPORTANCE_LOW))
@@ -116,7 +121,7 @@ class AudioDiagnosticService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val stopIntent = PendingIntent.getService(this, 0, Intent(this, javaClass).setAction(STOP),
+        val stopIntent = PendingIntent.getService(this, notificationId, Intent(this, javaClass).setAction(STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(this, "audio")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
@@ -126,14 +131,15 @@ class AudioDiagnosticService : Service() {
             .addAction(Notification.Action.Builder(null, "Остановить", stopIntent).build())
             .build()
         try {
-            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } catch (_: SecurityException) {
-            snapshot = Snapshot("Нет разрешения для службы микрофона")
+            handler.post { snapshot = Snapshot("Нет разрешения для службы микрофона") }
             stopSelf()
             return START_NOT_STICKY
         }
         val id = intent.getIntExtra(DEVICE_ID, -1)
         handler.post {
+            if (destroyed) return@post
             serviceStartId = startId
             if (session.state != AudioSession.State.Connecting && session.state != AudioSession.State.Capturing) start(id)
         }
@@ -141,6 +147,7 @@ class AudioDiagnosticService : Service() {
     }
 
     private fun start(id: Int) {
+        if (destroyed) return
         try {
             val granted = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT)
                 .all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
@@ -237,6 +244,7 @@ class AudioDiagnosticService : Service() {
     }
 
     private fun finish(message: String) {
+        if (destroyed) return
         session.fail(message)
         cleanup()
         snapshot = Snapshot(message)
@@ -245,11 +253,12 @@ class AudioDiagnosticService : Service() {
     }
 
     override fun onDestroy() {
+        // Main-thread lifecycle order puts this cleanup before any new instance start.
+        destroyed = true
         handler.post {
             cleanup()
             session.stop()
             if (snapshot.running) snapshot = Snapshot("Остановлено")
-            worker.quitSafely()
         }
         super.onDestroy()
     }
