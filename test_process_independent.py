@@ -265,7 +265,8 @@ class IndependentSchemaTests(ProcessCase):
             with self.subTest(value=repr(value[:20])):
                 request = self.fx.validation()
                 request["bundle"]["spec"]["goal"] = value
-                self.assert_error(self.fx.call("validate_spec", request), "E_SCHEMA")
+                expected_code = "E_LIMIT" if len(value) in (0, 8193) else "E_SCHEMA"
+                self.assert_error(self.fx.call("validate_spec", request), expected_code)
         request = self.fx.validation()
         request["bundle"]["spec"]["goal"] = (
             "touch SHOULD_NOT_EXIST; $(touch SHOULD_NOT_EXIST)\nData only"
@@ -310,6 +311,12 @@ class IndependentSchemaTests(ProcessCase):
         request = self.fx.validation()
         request["bundle"]["spec"]["roles"]["architect"] = "integrator"
         self.assertTrue(self.fx.call("validate_spec", request)["ok"])
+
+    def test_v2_writer_must_be_separate_from_integrator(self) -> None:
+        request = self.fx.validation()
+        roles = request["bundle"]["spec"]["roles"]
+        roles["technical_writer"] = roles["integrator"]
+        self.assert_error(self.fx.call("validate_spec", request), "E_ROLE")
 
     def test_128_acceptance_criteria_and_512_cases_are_supported(self) -> None:
         self.fx.spec["ac"] = [
