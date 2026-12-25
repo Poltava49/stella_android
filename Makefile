@@ -1,17 +1,19 @@
 .PHONY: setup format check
+PYTHON_FILES := checks.py test_checks.py tools test_process*.py
+
 setup:
 	uv sync --locked
 
 format: setup
-	.venv/bin/ruff format checks.py test_checks.py
+	.venv/bin/ruff format $(PYTHON_FILES)
 	.venv/bin/python checks.py --format
 
 check: setup
-	.venv/bin/ruff format --check checks.py test_checks.py
-	.venv/bin/ruff check checks.py test_checks.py
-	.venv/bin/mypy --strict checks.py test_checks.py
+	.venv/bin/ruff format --check $(PYTHON_FILES)
+	.venv/bin/ruff check $(PYTHON_FILES)
+	.venv/bin/mypy --strict $(PYTHON_FILES)
 	.venv/bin/python checks.py
-	.venv/bin/coverage run --branch --source=checks -m unittest -v test_checks
+	.venv/bin/coverage run --branch --source=checks,tools.process -m unittest discover -v
 	.venv/bin/coverage report -m --fail-under=70
 	git diff --check HEAD
 	uv audit --locked
