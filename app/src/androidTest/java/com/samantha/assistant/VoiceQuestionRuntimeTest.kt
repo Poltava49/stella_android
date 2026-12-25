@@ -34,6 +34,9 @@ class VoiceQuestionRuntimeTest {
     fun licensedSpeechPassesRealVoskThenExplicitEditedReviewToRealQwen() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        val diagnostics = VoiceRuntimeDiagnostics()
+        var scenarioEntered = false
+        try {
         val device = UiDevice.getInstance(instrumentation)
         listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT,
             Manifest.permission.POST_NOTIFICATIONS).forEach {
@@ -76,15 +79,39 @@ class VoiceQuestionRuntimeTest {
         }
         val coordinator = LocalLlmCoordinator(context.applicationContext as Application, store, { engine })
         LocalLlmCoordinator.setForTests(coordinator)
+        var retained: com.samantha.core.DictationSession? = null
+        val entered = AtomicInteger()
+        val exited = AtomicInteger()
+        val matches = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+        var liveActivity: VoiceInputActivity? = null
+        fun baseSnapshot(): VoiceRuntimeDiagnostics.Snapshot {
+            val state = retained?.snapshot
+            return VoiceRuntimeDiagnostics.Snapshot(
+                session_present = retained != null, callback_source_matches_retained = matches.get(),
+                phase = state?.phase, error = state?.error, callback_entered = entered.get(), callback_exited = exited.get(),
+                dictation_busy = DictationCoordinator.isBusy(), audio_busy = AudioRuntime.isBusy(),
+                pcm_present = ownedPcm != null, pcm_wiped = ownedPcm?.bytes?.all { it == 0.toByte() },
+                qwen_created = created.get(), qwen_generated = generated.get(),
+            )
+        }
+
         try {
             ActivityScenario.launch<VoiceInputActivity>(Intent(context, VoiceInputActivity::class.java)
                 .putExtra(VoiceInputActivity.EXTRA_LOCAL_QUESTION, true)).use { scenario ->
+                scenarioEntered = true
+                var bodyPassed = false
+                try {
                 instrumentation.waitForIdleSync()
                 lateinit var captured: CapturedPcm
                 scenario.onActivity { activity ->
+                    liveActivity = activity
                     val owner = checkNotNull(DictationCoordinator.reserve { source, proposal ->
-                        activity.showProposal(source, proposal)
+                        entered.incrementAndGet()
+                        matches.set(source === retained)
+                        try { activity.showProposal(source, proposal) }
+                        finally { exited.incrementAndGet() }
                     })
+                    retained = owner
                     activity.bindSession(owner)
                     assertTrue(owner.confirmRoute(owner.token))
                     val samples = ShortArray(fixture.byteCount / 2)
@@ -98,8 +125,12 @@ class VoiceQuestionRuntimeTest {
                     // This synthetic capture bypasses only hardware; decoding uses the real coordinator/Vosk.
                     DictationCoordinator.decode(context, owner, captured)
                 }
-                assertTrue("Real Vosk must publish a review through the production callback", device.wait(
-                    Until.hasObject(By.res(context.packageName, "voice_question_input").text(java.util.regex.Pattern.compile("""(?s).*\S.*"""))), 45_000))
+                val reviewObserved = device.wait(
+                    Until.hasObject(By.res(context.packageName, "voice_question_input").text(java.util.regex.Pattern.compile("""(?s).*\S.*"""))), 45_000)
+                diagnostics.report(VoiceRuntimeDiagnostics.Point.review_wait,
+                    if (reviewObserved) VoiceRuntimeDiagnostics.Outcome.pass else VoiceRuntimeDiagnostics.Outcome.fail,
+                    ::baseSnapshot, { diagnostics.sampleViews(liveActivity) })
+                assertTrue("Real Vosk must publish a review through the production callback", reviewObserved)
                 scenario.onActivity { activity ->
                     val input = activity.findViewById<EditText>(R.id.voice_question_input)
                     val recognized = input.text.toString()
@@ -133,13 +164,27 @@ class VoiceQuestionRuntimeTest {
                 assertFalse("Question mode must not create memory storage", File(context.noBackupFilesDir,
                     AndroidMemoryStorage.FILE_NAME).exists())
                 assertFalse(AudioRuntime.isBusy())
+                bodyPassed = true
+                } finally {
+                    diagnostics.report(VoiceRuntimeDiagnostics.Point.test_exit,
+                        if (bodyPassed) VoiceRuntimeDiagnostics.Outcome.pass else VoiceRuntimeDiagnostics.Outcome.fail,
+                        ::baseSnapshot, { diagnostics.sampleViews(liveActivity) })
+                    diagnostics.close()
+                    liveActivity = null
+                }
             }
         } finally {
+            diagnostics.close()
             DictationCoordinator.cancelActive()
             LocalLlmCoordinator.setForTests(null)
             coordinator.shutdownForTests()
             fixture.bytes.fill(0)
             store.delete()
+        }
+        } finally {
+            if (!scenarioEntered) diagnostics.report(VoiceRuntimeDiagnostics.Point.setup,
+                VoiceRuntimeDiagnostics.Outcome.unknown, { VoiceRuntimeDiagnostics.Snapshot() })
+            diagnostics.close()
         }
     }
 
