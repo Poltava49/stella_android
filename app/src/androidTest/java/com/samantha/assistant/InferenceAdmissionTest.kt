@@ -59,6 +59,22 @@ class InferenceAdmissionTest {
         finally { coordinator.unsubscribe(observer) }
     }
 
+    @Test fun existingAudioOwnershipRejectsLlmWithoutAcquiringInferenceLease() {
+        val coordinator = coordinator()
+        val observer = coordinator.subscribe { _, _ -> }
+        val audioOwner = AudioRuntime.nextOwner()
+        check(AudioRuntime.ownership.acquire(audioOwner, com.samantha.core.AudioKind.DIAGNOSTIC))
+        try {
+            assertFalse(coordinator.answer(observer, "Привет"))
+            assertFalse(coordinator.delete(observer))
+            assertFalse(InferenceRuntime.isBusy())
+            assertTrue(AudioRuntime.ownership.owns(audioOwner))
+        } finally {
+            AudioRuntime.ownership.completeCleanup(audioOwner, true)
+            coordinator.unsubscribe(observer); coordinator.shutdownForTests()
+        }
+    }
+
     @Test fun cancelBeforeQueueReleasesAdmissionAndAssociationAloneDoesNotPinIt() {
         val session = reserve()
         try {
@@ -121,7 +137,9 @@ class InferenceAdmissionTest {
             assertTrue(InferenceRuntime.isBusy())
             DictationCoordinator.decode(context, session, capture)
             assertTrue(entered.await(5, TimeUnit.SECONDS))
-            DictationCoordinator.cancelActive()
+            instrumentation.runOnMainSync {
+                (context.applicationContext as SamanthaApplication).onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+            }
             assertFalse(session.canPresent(session.token))
             assertTrue(InferenceRuntime.isBusy())
             assertFalse(coordinator.delete(observer))

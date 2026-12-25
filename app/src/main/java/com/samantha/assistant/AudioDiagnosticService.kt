@@ -433,11 +433,12 @@ class AudioDiagnosticService : Service() {
         destroyed = true
         if (activeInstance === this) activeInstance = null
         if (!handedOff) voice?.let { DictationCoordinator.cancel(it) }
-        handler.post {
+        val posted = handler.post {
             cleanupAndAcknowledge()
             session.stop()
             if (snapshot.running) snapshot = Snapshot("Остановлено")
         }
+        if (!posted) acknowledgeCaptureCleanup(!captureResourcesAcquired)
         super.onDestroy()
     }
 

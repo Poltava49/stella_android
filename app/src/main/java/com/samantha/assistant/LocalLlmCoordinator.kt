@@ -224,23 +224,39 @@ internal class LocalLlmCoordinator internal constructor(
             if (epoch.global != cancellationEpoch || epoch.owner != ownerEpochs[owner]) return false
             if (job != null || !subscribers.containsKey(owner) || AudioRuntime.isBusy()) return false
             val lease = inference.acquire(InferenceKind.LLM) ?: return false
-            Job(owner, lease).also { job = it; latestJob = it; status = Status.BUSY }
+            try {
+                Job(owner, lease).also { job = it; latestJob = it; status = Status.BUSY }
+            } catch (_: OutOfMemoryError) {
+                inference.complete(lease, true)
+                return false
+            }
         }
         publish()
         val timeout = Runnable { synchronized(lock) { if (job !== current) return@Runnable }; cancel(current.owner) }
         main.postDelayed(timeout, deadlineMillis)
-        worker.execute {
-            val result = try { operation(current) } catch (_: CancellationException) { Status.CANCELLED }
-                catch (_: Exception) { if (current.cancelled.get()) Status.CANCELLED else Status.ERROR }
-                catch (_: LinkageError) { Status.ERROR }
-                catch (_: OutOfMemoryError) { Status.ERROR }
+        try {
+            worker.execute {
+                val result = try { operation(current) } catch (_: CancellationException) { Status.CANCELLED }
+                    catch (_: Exception) { if (current.cancelled.get()) Status.CANCELLED else Status.ERROR }
+                    catch (_: LinkageError) { Status.ERROR }
+                    catch (_: OutOfMemoryError) { Status.ERROR }
+                main.removeCallbacks(timeout)
+                synchronized(lock) {
+                    current.result = result
+                    current.workerDone = true
+                    completeIfSettled(current)
+                }
+                publish()
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
             main.removeCallbacks(timeout)
             synchronized(lock) {
-                current.result = result
+                current.result = Status.ERROR
                 current.workerDone = true
                 completeIfSettled(current)
             }
             publish()
+            return false
         }
         return true
     }
