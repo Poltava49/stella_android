@@ -243,4 +243,41 @@ class VoiceRuntimeDiagnosticsIndependentTest {
         assertEquals("read_failed", json.getString("diagnostic_error"))
         assertEquals("fail", json.getString("outcome")); assertFalse(output.single().contains(secret))
     }
+
+    @Test fun missingActivityAfterScenarioEntryIsUnavailableAndPreservesOriginalFailure() {
+        val original = AssertionError("synthetic-partial-setup")
+        val output = mutableListOf<String>()
+        val trace = mutableListOf<String>()
+        val reporter = VoiceRuntimeDiagnostics(clock = { 0 }, sink = { output.add(it) },
+            dispatch = { it.run(); true }, remove = {}, await = { _, _ -> true })
+        var caught: Throwable? = null
+        try {
+            trace.add("scenario_entered")
+            try {
+                // Controlled setup failure before the Activity reference is retained. The collector
+                // below is the actual extracted runtime collector, not a copied stand-in.
+                throw original
+            } finally {
+                trace.add("test_exit")
+                reporter.report(VoiceRuntimeDiagnostics.Point.test_exit, VoiceRuntimeDiagnostics.Outcome.fail,
+                    { VoiceRuntimeDiagnostics.Snapshot() },
+                    { reporter.sampleViews(null, Lifecycle.State.RESUMED) })
+                reporter.close()
+                trace.add("scenario_close")
+            }
+        } catch (failure: Throwable) { caught = failure }
+        assertSame(original, caught)
+        assertEquals(listOf("scenario_entered", "test_exit", "scenario_close"), trace)
+        val json = schema(output.single())
+        assertEquals("test_exit", json.getString("point"))
+        assertEquals("fail", json.getString("outcome"))
+        assertEquals("missing Activity cannot be reported as a successful view observation", "unavailable", json.getString("sample"))
+        assertEquals("RESUMED", json.getString("activity_state"))
+        val unobserved = dimensionKeys + coordinateKeys + setOf(
+            "permissions_ready", "unlocked", "input_present", "input_nonblank", "input_visibility",
+            "input_is_shown", "global_rect_available", "ask_present", "ask_visibility", "ask_enabled", "font_scale",
+        )
+        unobserved.forEach { assertTrue("$it must remain unobserved", json.isNull(it)) }
+    }
+
 }
