@@ -55,7 +55,9 @@ def directory(path: Path, create: bool = False, budget: Budget | None = None) ->
         raise
 
 
-def read_file(fd: int, name: str, maximum: int, budget: Budget) -> bytes:
+def read_file(
+    fd: int, name: str, maximum: int, budget: Budget, *, count_entry: bool = False
+) -> bytes:
     budget.check()
     try:
         file_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
@@ -80,6 +82,8 @@ def read_file(fd: int, name: str, maximum: int, budget: Budget) -> bytes:
             data = os.read(file_fd, min(65536, maximum + 1 - total))
             if not data:
                 break
+            if count_entry:
+                budget.read_entry(len(data))
             total += len(data)
             if total > maximum:
                 raise Failure("E_STORAGE_LIMIT" if maximum > 1_048_576 else "E_LIMIT")
