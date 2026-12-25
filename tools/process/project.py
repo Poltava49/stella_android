@@ -288,6 +288,22 @@ def validate_project(root: Path) -> list[str]:
             )
             if text != normalized:
                 errors.add(f"{relative}: noncanonical Markdown")
+            role = Path(relative).parent.name
+            if relative == f"agents/{role}/TOOLS.md" and role in ROLES:
+                prefix = "Операции роли по [реестру](../tools.json): "
+                declarations = [
+                    line for line in text.splitlines() if line.startswith(prefix)
+                ]
+                manifest = declarations[0] if len(declarations) == 1 else ""
+                if (
+                    re.fullmatch(
+                        re.escape(prefix) + r"`[a-z_]+`(?:, `[a-z_]+`)*\.", manifest
+                    )
+                    is None
+                ):
+                    errors.add(f"{relative}: invalid operation manifest")
+                elif not _operations(re.findall(r"`([a-z_]+)`", manifest), ROLES[role]):
+                    errors.add(f"{relative}: invalid operation manifest")
             for link in re.findall(r"\]\(([^)]+)\)", text):
                 if link.startswith(("https://", "http://", "#")):
                     continue
