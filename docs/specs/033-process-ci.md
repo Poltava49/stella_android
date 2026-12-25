@@ -107,7 +107,10 @@ Make check обязан вызывать отдельной безусловно
 `$(MAKE) process-check`. Комментарий или упоминание вне recipe check не засчитывается.
 Структурный parser распознаёт targets/recipe/comments/blank lines; продолжения строк,
 include/conditional/eval/define и непонятные директивы в контрольной части отклоняются,
-а не исполняются. Recipe process-check запускает project checker и единый coverage
+а не исполняются. Разрешены только статические присваивания `.PHONY`-списка и
+`PYTHON_FILES := checks.py test_checks.py tools test_process*.py`; значение PYTHON_FILES
+не содержит подстановок, shell, переноса или управляющих символов. Другие присваивания,
+включая MAKE/SHELL, отклоняются. Recipe process-check запускает project checker и единый coverage
 run всех старых/новых unittest. Check выполняет формат/линт/types/docs, затем этот
 submake и coverage report≥70/diff/audit. Повторного полного test run в check нет.
 Setup сохраняет `uv sync --locked`. Применимые дополнительные Android-targets не
@@ -259,6 +262,20 @@ sha256:str, canonical_bytes:bytes проверенной CI projection. Ника
 задачи содержит issue, ветку, базовый/итоговый SHA, принятую версию, назначения,
 результаты AC, CI, ревью и слияние. Откат — новый коммит, сохраняющий доказательства;
 никаких force-push, очистки телефона или переписывания пользовательских веток.
+
+## Фазы приёмки до и после слияния
+
+Для candidate обязательны CI-01–07 и premerge-часть CI-08: независимое ревью,
+совпадение candidate/PR/CI SHA и разрешение слияния. Postmerge-часть CI-08 —
+фактический merge/main SHA, main CI, результат issue и итоговое состояние — не
+может быть выполнена раньше самого слияния и не считается пройденной заранее.
+
+В Bundle #31 список required AC для допуска candidate описывает только premerge
+условия. Postmerge-часть остаётся обязательной для перехода integrated: trusted
+merge_report, main_ci и итоговый отчёт/проверка issue. Это фазовое разделение, а не
+исключение обязательного результата. До проверки после слияния CI-08 целиком имеет
+статус «не проверено: postmerge ожидается»; задача не закрывается преждевременно.
+Прежняя successful проверка candidate не подменяет main CI.
 
 ## Критерии приёмки
 
