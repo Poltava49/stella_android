@@ -8,6 +8,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import com.samantha.core.LocalAnswerPolicy
+import com.samantha.core.InferenceKind
+import com.samantha.core.InferenceLease
+import com.samantha.core.InferenceOwnership
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.CancellationException
@@ -21,6 +24,8 @@ internal class LocalLlmCoordinator internal constructor(
     private val engineFactory: () -> Engine = { NativeEngine() },
     private val deadlineMillis: Long = LocalAnswerPolicy.DEADLINE_MILLIS,
     private val source: (Uri) -> Pair<java.io.InputStream, Long?> = { uri -> openModelSource(application, uri) },
+    private val inference: InferenceOwnership = InferenceRuntime.ownership,
+    private val promptBuilder: (String) -> ByteArray = LocalAnswerPolicy::prompt,
 ) {
     internal interface Engine {
         fun create(): Long
@@ -42,34 +47,46 @@ internal class LocalLlmCoordinator internal constructor(
     }
     internal enum class Status { IDLE, BUSY, STOPPING, DONE, LIMIT, CANCELLED, OVERFLOW, ERROR, INSTALLED, DELETED, INVALID }
     internal data class State(val busy: Boolean, val installed: Boolean, val status: Status)
-    private class Job(val owner: Long) {
+    private class Job(val owner: Long, val lease: InferenceLease) {
         val cancelled = AtomicBoolean(false)
         var engine: Engine? = null
         var handle = 0L
         var stream: Closeable? = null
         var committed = false
+        var closeRequested = false
+        var pendingCloses = 0
+        var workerDone = false
+        var result = Status.ERROR
+        var cleanupSucceeded = true
     }
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val closer = Executors.newSingleThreadExecutor()
     private val lock = Any()
     private var sequence = 0L
+    private data class Epoch(val global: Long, val owner: Long)
+    private var cancellationEpoch = 0L
+    private val ownerEpochs = mutableMapOf<Long, Long>()
     private var job: Job? = null
     private var latestJob: Job? = null
     private var status = Status.IDLE
     private val subscribers = mutableMapOf<Long, (State, String?) -> Unit>()
     fun subscribe(listener: (State, String?) -> Unit): Long {
-        val token = synchronized(lock) { (++sequence).also { subscribers[it] = listener } }
+        val token = synchronized(lock) { (++sequence).also { subscribers[it] = listener; ownerEpochs[it] = 0L } }
         publish()
         return token
     }
-    fun unsubscribe(token: Long) { synchronized(lock) { subscribers.remove(token) }; cancel(token) }
+    fun unsubscribe(token: Long) { synchronized(lock) { subscribers.remove(token); ownerEpochs.remove(token) }; cancel(token) }
     fun snapshot(): State = synchronized(lock) { State(job != null, store.exists(), status) }
+    private fun epochFor(owner: Long): Epoch? = synchronized(lock) {
+        ownerEpochs[owner]?.let { Epoch(cancellationEpoch, it) }
+    }
     fun answer(owner: Long, question: String): Boolean {
-        val prompt = try { LocalAnswerPolicy.prompt(question) } catch (_: Exception) {
+        val epoch = epochFor(owner) ?: return false
+        val prompt = try { promptBuilder(question) } catch (_: Exception) {
             synchronized(lock) { if (job == null) status = Status.INVALID }; publish(); return false
         }
-        val accepted = start(owner) { current ->
+        val accepted = start(owner, epoch) { current ->
             var engine: Engine? = null
             var handle = 0L
             try {
@@ -94,61 +111,152 @@ internal class LocalLlmCoordinator internal constructor(
                     current.handle = 0
                     current.engine = null
                 }
-                if (handle != 0L) engine?.close(handle)
-                prompt.fill(0)
+                try {
+                    if (handle != 0L) engine?.close(handle)
+                } catch (failure: Throwable) {
+                    synchronized(lock) { current.cleanupSucceeded = false }
+                    throw failure
+                } finally { prompt.fill(0) }
             }
         }
         if (!accepted) prompt.fill(0)
         return accepted
     }
-    fun install(owner: Long, uri: Uri): Boolean = start(owner) { current ->
+    fun install(owner: Long, uri: Uri): Boolean {
+        val epoch = epochFor(owner) ?: return false
+        return start(owner, epoch) { current ->
         checkCancellation(current)
         val (input, size) = source(uri)
         synchronized(lock) { current.stream = input }
-        try { input.use {
-            store.install(it, size, commitGate = { commit ->
+        try {
+            store.install(input, size, commitGate = { commit ->
                 synchronized(lock) {
                     checkCancellation(current)
                     commit()
                     current.committed = true
                 }
             }) { current.cancelled.get() }
-        } } catch (failure: Exception) {
-            // Commit is the linearization point. A provider close failure cannot undo it.
-            if (!current.committed) throw failure
-        } finally { synchronized(lock) { current.stream = null } }
+        } finally {
+            // Exactly one closer owns close(), including normal post-commit cleanup.
+            // Worker completion alone cannot release admission while the provider still closes.
+            scheduleSourceClose(current)
+        }
         Status.INSTALLED
+        }
     }
-    fun delete(owner: Long): Boolean = start(owner) { current -> checkCancellation(current); store.delete(); Status.DELETED }
+    fun delete(owner: Long): Boolean {
+        val epoch = epochFor(owner) ?: return false
+        return start(owner, epoch) { current -> checkCancellation(current); store.delete(); Status.DELETED }
+    }
     fun cancel(owner: Long? = null) {
-        val stream = synchronized(lock) {
+        val target = synchronized(lock) {
+            // Cancel also invalidates requests still preparing their prompt, before job publication.
+            if (owner == null) cancellationEpoch++
+            else ownerEpochs[owner]?.let { ownerEpochs[owner] = it + 1 }
             val current = job ?: return
             if (owner != null && current.owner != owner) return
             if (current.committed) return
             current.cancelled.set(true)
             status = Status.STOPPING
-            if (current.handle != 0L) current.engine?.cancel(current.handle)
-            current.stream
+            Triple(current, current.engine, current.handle)
         }
-        if (stream != null) closer.execute { try { stream.close() } catch (_: Exception) { } }
+        // Native handle lookup is race-safe; it is harmless if worker-owned close already won.
+        try {
+            if (target.third != 0L) target.second?.cancel(target.third)
+        } catch (_: Exception) {
+            // Cancellation is advisory; the worker still owns mandatory close and admission.
+        } catch (_: LinkageError) {
+            // A missing cancel symbol does not authorize concurrent free or a replacement job.
+        }
+        scheduleSourceClose(target.first)
         publish()
     }
-    private fun start(owner: Long, operation: (Job) -> Status): Boolean {
+    private fun scheduleSourceClose(current: Job) {
+        val stream = synchronized(lock) {
+            if (current.closeRequested) return
+            val source = current.stream ?: return
+            current.closeRequested = true
+            current.pendingCloses++
+            source
+        }
+        try {
+            closer.execute {
+                try {
+                    stream.close()
+                } catch (_: Exception) {
+                    // A completed provider close exception cannot undo the model's committed install.
+                    // It is not a native engine cleanup failure; retain the established v0.4 contract.
+                } catch (_: LinkageError) {
+                    synchronized(lock) { current.cleanupSucceeded = false }
+                } catch (_: OutOfMemoryError) {
+                    synchronized(lock) { current.cleanupSucceeded = false }
+                } finally {
+                    synchronized(lock) {
+                        current.stream = null
+                        current.pendingCloses--
+                        completeIfSettled(current)
+                    }
+                    publish()
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            synchronized(lock) {
+                current.pendingCloses--
+                current.cleanupSucceeded = false
+                completeIfSettled(current)
+            }
+            publish()
+        }
+    }
+    // Called only under lock. Core admission is a leaf monitor with no callbacks.
+    private fun completeIfSettled(current: Job) {
+        if (job !== current || !current.workerDone || current.pendingCloses != 0) return
+        job = null
+        status = when {
+            !current.cleanupSucceeded -> Status.ERROR
+            current.cancelled.get() && !current.committed -> Status.CANCELLED
+            else -> current.result
+        }
+        inference.complete(current.lease, current.cleanupSucceeded)
+    }
+    private fun start(owner: Long, epoch: Epoch, operation: (Job) -> Status): Boolean {
         val current = synchronized(lock) {
-            if (job != null || !subscribers.containsKey(owner)) return false
-            Job(owner).also { job = it; latestJob = it; status = Status.BUSY }
+            if (epoch.global != cancellationEpoch || epoch.owner != ownerEpochs[owner]) return false
+            if (job != null || !subscribers.containsKey(owner) || AudioRuntime.isBusy()) return false
+            val lease = inference.acquire(InferenceKind.LLM) ?: return false
+            try {
+                Job(owner, lease).also { job = it; latestJob = it; status = Status.BUSY }
+            } catch (_: OutOfMemoryError) {
+                inference.complete(lease, true)
+                return false
+            }
         }
         publish()
         val timeout = Runnable { synchronized(lock) { if (job !== current) return@Runnable }; cancel(current.owner) }
         main.postDelayed(timeout, deadlineMillis)
-        worker.execute {
-            val result = try { operation(current) } catch (_: CancellationException) { Status.CANCELLED }
-                catch (_: Exception) { if (current.cancelled.get()) Status.CANCELLED else Status.ERROR }
-                catch (_: LinkageError) { Status.ERROR }
-                catch (_: OutOfMemoryError) { Status.ERROR }
+        try {
+            worker.execute {
+                val result = try { operation(current) } catch (_: CancellationException) { Status.CANCELLED }
+                    catch (_: Exception) { if (current.cancelled.get()) Status.CANCELLED else Status.ERROR }
+                    catch (_: LinkageError) { Status.ERROR }
+                    catch (_: OutOfMemoryError) { Status.ERROR }
+                main.removeCallbacks(timeout)
+                synchronized(lock) {
+                    current.result = result
+                    current.workerDone = true
+                    completeIfSettled(current)
+                }
+                publish()
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
             main.removeCallbacks(timeout)
-            synchronized(lock) { if (job === current) { job = null; status = if (current.cancelled.get() && !current.committed) Status.CANCELLED else result } }
+            synchronized(lock) {
+                current.result = Status.ERROR
+                current.workerDone = true
+                completeIfSettled(current)
+            }
             publish()
+            return false
         }
         return true
     }
@@ -163,17 +271,18 @@ internal class LocalLlmCoordinator internal constructor(
             delivery.forEach { (listener, state, answer) -> listener(state, answer) }
         }
     }
+    internal fun workerBarrierForTests() { worker.submit {}.get(5, java.util.concurrent.TimeUnit.SECONDS) }
     internal fun shutdownForTests() {
         cancel()
         worker.shutdown()
         check(worker.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS))
         closer.shutdown()
         check(closer.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS))
-        synchronized(lock) { subscribers.clear(); latestJob = null }
+        synchronized(lock) { subscribers.clear(); ownerEpochs.clear(); latestJob = null }
         main.removeCallbacksAndMessages(null)
     }
     companion object {
-        /** Ownership transfers to install(), whose input.use closes it on every outcome. */
+        /** Ownership transfers to install(), whose once-only closer handles every outcome. */
         @SuppressLint("Recycle")
         private fun openModelSource(application: Application, uri: Uri): Pair<java.io.InputStream, Long?> {
             val resolver = application.contentResolver

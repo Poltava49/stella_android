@@ -29,7 +29,9 @@ class VoiceInputActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     @Volatile private var active = false
     @Volatile private var session: DictationSession? = null
-    private lateinit var memoryActions: VoiceMemoryActions
+    private var memoryActions: VoiceMemoryActions? = null
+    private var questionActions: VoiceQuestionActions? = null
+    private var questionMode = false
     private var available = emptyList<AudioDeviceInfo>()
     private lateinit var devices: Spinner
     private lateinit var status: TextView
@@ -60,19 +62,21 @@ class VoiceInputActivity : Activity() {
             if (phase == DictationPhase.CANCELLED || phase == DictationPhase.FAILED) {
                 transcript.text = ""
                 intentLabel.text = ""
-                memoryActions.clear()
+                memoryActions?.clear()
+                questionActions?.clear()
             }
             start.isEnabled = hasPermissions() && unlocked() && available.isNotEmpty() &&
                 !AudioDiagnosticService.snapshot.running && !DictationCoordinator.isBusy() &&
-                !VoiceMemoryActions.isWorkerBusy() && !AudioRuntime.isBusy()
+                !VoiceMemoryActions.isWorkerBusy() && !AudioRuntime.isBusy() && !InferenceRuntime.isBusy()
             devices.isEnabled = !DictationCoordinator.isBusy() && !AudioRuntime.isBusy()
             finish.isEnabled = phase == DictationPhase.CAPTURING
             cancel.isEnabled = current != null
             status.setText(when {
+                InferenceRuntime.isQuarantined() -> R.string.inference_cleanup_error
                 AudioRuntime.ownership.snapshot.quarantined -> R.string.speech_cleanup_error
                 !unlocked() -> R.string.voice_locked
                 !hasPermissions() -> R.string.permissions_required
-                current == null && (DictationCoordinator.isBusy() || AudioRuntime.isBusy()) -> R.string.voice_busy
+                current == null && (DictationCoordinator.isBusy() || AudioRuntime.isBusy() || InferenceRuntime.isBusy()) -> R.string.voice_busy
                 current == null && available.isEmpty() -> R.string.voice_no_headset
                 current == null -> R.string.voice_ready
                 phase == DictationPhase.CONNECTING -> R.string.voice_connecting
@@ -84,24 +88,30 @@ class VoiceInputActivity : Activity() {
                 phase == DictationPhase.CANCELLED -> R.string.voice_cancelled
                 else -> voiceError(current.snapshot.error)
             })
-            memoryActions.refreshSpeechControls()
+            memoryActions?.refreshSpeechControls()
+            questionActions?.refresh()
             handler.postDelayed(this, 100)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) {
+        questionMode = intent.getBooleanExtra(EXTRA_LOCAL_QUESTION, false)
+        super.onCreate(if (questionMode) null else savedInstanceState)
+        if (questionMode || applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            if (questionMode) {
+                isSaveEnabled = false
+                importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            }
             val padding = (20 * resources.displayMetrics.density).toInt()
             setPadding(padding, padding, padding, padding)
         }
         UiStyle.card(layout)
-        layout.addView(UiStyle.heading(TextView(this).apply { setText(R.string.voice_title) }))
-        layout.addView(UiStyle.text(TextView(this).apply { setText(R.string.voice_intro) }))
+        layout.addView(UiStyle.heading(TextView(this).apply { setText(if (questionMode) R.string.voice_question_title else R.string.voice_title) }))
+        layout.addView(UiStyle.text(TextView(this).apply { setText(if (questionMode) R.string.voice_question_intro else R.string.voice_intro) }))
         status = UiStyle.text(TextView(this).apply { id = R.id.voice_status; isSaveEnabled = false }, 14f, Palette.MUTED)
         layout.addView(status)
         devices = Spinner(this).apply {
@@ -146,14 +156,20 @@ class VoiceInputActivity : Activity() {
         intentLabel = UiStyle.text(TextView(this).apply { id = R.id.voice_intent; isSaveEnabled = false })
         layout.addView(transcript)
         layout.addView(intentLabel)
-        memoryActions = VoiceMemoryActions(this, layout, ::authorized,
-            { speechHeadsetReader() }, { speechFactory() })
+        if (questionMode) {
+            transcript.visibility = android.view.View.GONE
+            intentLabel.visibility = android.view.View.GONE
+            questionActions = VoiceQuestionActions(this, layout, ::authorized, ::cancelAndClear)
+        } else {
+            memoryActions = VoiceMemoryActions(this, layout, ::authorized,
+                { speechHeadsetReader() }, { speechFactory() })
+        }
         UiStyle.install(this, layout)
     }
 
     private fun begin() {
         if (!active || !hasPermissions() || !unlocked() || AudioDiagnosticService.snapshot.running ||
-            VoiceMemoryActions.isWorkerBusy() || AudioRuntime.isBusy()) return
+            VoiceMemoryActions.isWorkerBusy() || AudioRuntime.isBusy() || InferenceRuntime.isBusy()) return
         val selected = available.getOrNull(devices.selectedItemPosition) ?: return
         cancelAndClear()
         val next = DictationCoordinator.reserve { owner, proposal -> showProposal(owner, proposal) } ?: return
@@ -185,10 +201,14 @@ class VoiceInputActivity : Activity() {
             if (session === owner) cancelAndClear()
             return
         }
-        if (memoryActions.hasPresented(owner)) return
+        if (memoryActions?.hasPresented(owner) == true || questionActions?.hasPresented(owner) == true) return
         val parsed = CommandParser.parse(proposal.text)
         if (parsed == CommandIntent.Stop) {
             cancelAndClear()
+            return
+        }
+        if (questionMode) {
+            questionActions?.present(owner, proposal.text)
             return
         }
         transcript.text = proposal.text
@@ -200,13 +220,14 @@ class VoiceInputActivity : Activity() {
             CommandIntent.Unknown -> R.string.voice_intent_unknown
             is CommandIntent.Invalid -> R.string.voice_intent_invalid
         })
-        memoryActions.present(owner, proposal.text)
+        memoryActions?.present(owner, proposal.text)
     }
 
     private fun cancelAndClear() {
         session?.let { DictationCoordinator.cancel(it) }
         session = null
-        memoryActions.clear()
+        memoryActions?.clear()
+        questionActions?.clear()
         transcript.text = ""
         intentLabel.text = ""
     }
@@ -229,6 +250,7 @@ class VoiceInputActivity : Activity() {
     override fun onStart() {
         super.onStart()
         active = true
+        questionActions?.start()
         refreshDevices()
         handler.post(update)
     }
@@ -237,7 +259,31 @@ class VoiceInputActivity : Activity() {
         active = false
         handler.removeCallbacks(update)
         cancelAndClear()
+        questionActions?.stop()
         super.onStop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (questionMode && !hasFocus && !unlocked() && ::transcript.isInitialized) cancelAndClear()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (!questionMode) super.onSaveInstanceState(outState)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (questionMode && level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) cancelAndClear()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (questionMode) cancelAndClear()
+    }
+
+    companion object {
+        const val EXTRA_LOCAL_QUESTION = "com.samantha.assistant.LOCAL_QUESTION"
     }
 
     private fun voiceError(error: DictationError?): Int = when (error) {
