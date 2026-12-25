@@ -118,7 +118,7 @@ class Git:
                 or kind != b"blob"
             ):
                 raise Failure("E_DOCUMENT", "/bundle")
-            data = self.run(["show", sha + ":" + path])
+            data = self.run(["show", sha + ":" + path, "--"])
             if len(data) > 1_048_576:
                 raise Failure("E_LIMIT", "/bundle")
             self._documents[key] = data
