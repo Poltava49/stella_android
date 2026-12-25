@@ -47,6 +47,7 @@ class VoiceQuestionRuntimeTest {
         val fixture = fixture()
         val created = AtomicInteger()
         val generated = AtomicInteger()
+        val nativeResult = AtomicInteger(-1)
         val closed = CountDownLatch(1)
         val native = NativeLlm()
         var confirmedText = ""
@@ -64,9 +65,11 @@ class VoiceQuestionRuntimeTest {
                 assertArrayEquals("The explicit button must use the edited review", LocalAnswerPolicy.prompt(confirmedText), prompt)
                 generated.incrementAndGet()
                 // The runtime and production review are real; CI bounds only the output token budget.
-                return native.generate(handle, prompt, 32, object : NativeLlm.Callback {
+                val result = native.generate(handle, prompt, 32, object : NativeLlm.Callback {
                     override fun onBytes(bytes: ByteArray) = callback(bytes)
                 })
+                nativeResult.set(result)
+                return result
             }
             override fun cancel(handle: Long) = native.cancel(handle)
             override fun close(handle: Long) { try { native.close(handle) } finally { closed.countDown() } }
@@ -114,6 +117,9 @@ class VoiceQuestionRuntimeTest {
                     ask.performClick()
                 }
                 assertTrue("Actual Qwen must finish and close after explicit confirmation", closed.await(120, TimeUnit.SECONDS))
+                coordinator.workerBarrierForTests()
+                assertTrue("A partial answer followed by a native error is not successful decode", nativeResult.get() == 0 || nativeResult.get() == 1)
+                assertTrue(coordinator.snapshot().status in setOf(LocalLlmCoordinator.Status.DONE, LocalLlmCoordinator.Status.LIMIT))
                 instrumentation.waitForIdleSync()
                 scenario.onActivity { activity ->
                     val answer = activity.findViewById<TextView>(R.id.voice_question_answer).text.toString()
