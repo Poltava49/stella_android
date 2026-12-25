@@ -118,6 +118,41 @@ internal class VoiceRuntimeDiagnostics(
         try { sink(encoded) } catch (_: Throwable) { /* One sink attempt; keep original oracle. */ }
     }
 
+    fun sampleViews(activity: android.app.Activity?, state: Lifecycle.State): Snapshot {
+        val target = activity ?: return VoiceRuntimeDiagnostics.Snapshot(activity_state = state)
+        val input = target.findViewById<android.widget.EditText>(R.id.voice_question_input)
+        val ask = target.findViewById<android.widget.Button>(R.id.voice_question_ask)
+        val rectangle = android.graphics.Rect()
+        val visible = input?.getGlobalVisibleRect(rectangle)
+        val content = target.findViewById<android.view.View>(android.R.id.content)
+        var parent: android.view.ViewParent? = input?.parent
+        var scroll: android.widget.ScrollView? = null
+        while (parent is android.view.View) {
+            if (parent is android.widget.ScrollView) { scroll = parent; break }
+            parent = parent.parent
+        }
+        fun visibility(value: Int?) = when (value) {
+            android.view.View.VISIBLE -> VoiceRuntimeDiagnostics.Visibility.visible
+            android.view.View.INVISIBLE -> VoiceRuntimeDiagnostics.Visibility.invisible
+            android.view.View.GONE -> VoiceRuntimeDiagnostics.Visibility.gone
+            else -> null
+        }
+        return VoiceRuntimeDiagnostics.Snapshot(
+            activity_state = state,
+            permissions_ready = listOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.BLUETOOTH_CONNECT,
+                android.Manifest.permission.POST_NOTIFICATIONS).all { target.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED },
+            unlocked = !target.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked,
+            input_present = input != null, input_nonblank = input?.text?.isNotBlank(),
+            input_visibility = visibility(input?.visibility), input_is_shown = input?.isShown,
+            input_width = input?.width, input_height = input?.height, global_rect_available = visible,
+            global_left = if (visible == true) rectangle.left else null, global_top = if (visible == true) rectangle.top else null,
+            global_right = if (visible == true) rectangle.right else null, global_bottom = if (visible == true) rectangle.bottom else null,
+            ask_present = ask != null, ask_visibility = visibility(ask?.visibility), ask_enabled = ask?.isEnabled,
+            scroll_y = scroll?.scrollY, viewport_width = (scroll ?: content)?.width,
+            viewport_height = (scroll ?: content)?.height, font_scale = target.resources.configuration.fontScale.toDouble(),
+        )
+    }
+
     private fun mergeViews(base: Snapshot, view: Snapshot) = base.copy(
         activity_state = view.activity_state,
         permissions_ready = view.permissions_ready,
