@@ -1,10 +1,16 @@
 package com.samantha.assistant
 
+import android.content.Intent
+import android.os.Looper
 import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.samantha.core.DictationError
 import com.samantha.core.DictationPhase
 import java.math.BigDecimal
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -278,6 +284,44 @@ class VoiceRuntimeDiagnosticsIndependentTest {
             "input_is_shown", "global_rect_available", "ask_present", "ask_visibility", "ask_enabled", "font_scale",
         )
         unobserved.forEach { assertTrue("$it must remain unobserved", json.isNull(it)) }
+    }
+
+
+    @Test fun actualActivityObservationUsesDefaultMainReporterWithoutIdleWaitFailure() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val intent = Intent(instrumentation.targetContext, VoiceInputActivity::class.java)
+            .putExtra(VoiceInputActivity.EXTRA_LOCAL_QUESTION, true)
+        ActivityScenario.launch<VoiceInputActivity>(intent).use { scenario ->
+            val activity = AtomicReference<VoiceInputActivity?>()
+            // Existing ActivityScenario fixture setup only. The diagnostic observer below must
+            // use its actual default main dispatch and never call scenario.state/onActivity.
+            scenario.onActivity { activity.set(it) }
+            val output = mutableListOf<String>()
+            val observedOnMain = AtomicBoolean(false)
+            val reporter = VoiceRuntimeDiagnostics(sink = { output.add(it) })
+            try {
+                reporter.report(VoiceRuntimeDiagnostics.Point.review_wait, VoiceRuntimeDiagnostics.Outcome.unknown,
+                    { VoiceRuntimeDiagnostics.Snapshot() }, {
+                        observedOnMain.set(Looper.myLooper() == Looper.getMainLooper())
+                        reporter.sampleViews(checkNotNull(activity.get()))
+                    })
+                assertTrue("actual observer must run on the platform main thread", observedOnMain.get())
+                val json = schema(output.single())
+                assertEquals("review_wait", json.getString("point"))
+                assertEquals("unknown", json.getString("outcome"))
+                assertEquals("actual Activity metadata must be available", "ok", json.getString("sample"))
+                assertEquals("none", json.getString("diagnostic_error"))
+                assertEquals("RESUMED", json.getString("activity_state"))
+                assertTrue(json.getBoolean("input_present"))
+                assertTrue(json.getBoolean("ask_present"))
+                for (key in listOf("permissions_ready", "unlocked", "input_nonblank", "input_is_shown", "ask_enabled")) {
+                    assertFalse("$key must be an actual observation", json.isNull(key))
+                }
+            } finally {
+                reporter.close()
+                activity.set(null)
+            }
+        }
     }
 
 }
