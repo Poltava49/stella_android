@@ -250,10 +250,11 @@ def _scan(
             if current_name not in immutable or current_name in seen_files:
                 raise Failure("E_CORRUPT")
             seen_files.add(current_name)
-            size = _regular(entries_fd, current_name, MAX_ENTRY).st_size
-            budget.read_entry(size)
+            _regular(entries_fd, current_name, MAX_ENTRY)
             entry = _entry(
-                files.read_file(entries_fd, current_name, MAX_ENTRY, budget),
+                files.read_file(
+                    entries_fd, current_name, MAX_ENTRY, budget, count_entry=True
+                ),
                 current_name,
                 task_id,
             )
@@ -289,9 +290,10 @@ def _scan(
             if len(leftovers) != 1:
                 raise Failure("E_CORRUPT")
             orphan_name = next(iter(leftovers))
-            size = _regular(entries_fd, orphan_name, MAX_ENTRY).st_size
-            budget.read_entry(size)
-            raw = files.read_file(entries_fd, orphan_name, MAX_ENTRY, budget)
+            _regular(entries_fd, orphan_name, MAX_ENTRY)
+            raw = files.read_file(
+                entries_fd, orphan_name, MAX_ENTRY, budget, count_entry=True
+            )
             value = _entry(raw, orphan_name, task_id)
             if (
                 value["revision"] != latest_state["revision"] + 1
