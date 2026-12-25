@@ -68,13 +68,13 @@ MCP. Свободные текстовые поля никогда не стан
 | AC-31-03 | TRANS-01–08 и полная таблица пар ниже | не проверено |
 | AC-31-04 | GIT-01–04, TRANS-04, CAND-02 | не проверено |
 | AC-31-05 | CAND-01–04, default CLI и lookup origin/hash | не проверено |
-| AC-31-06 | WRITE-01–10, FS-01–02 | не проверено |
+| AC-31-06 | WRITE-01–11, FS-01–03 | не проверено |
 | AC-31-07 | JSON-02–08, SPEC-03, GIT-02–04, WRITE-03–04 | не проверено |
 | AC-31-08 | Полный make check, отчёт exact SHA и сохранённые ограничения #33 | не проверено |
 
 | ID | Сценарий | Ожидаемый результат |
 | --- | --- | --- |
-| JSON-01 | Валидный запрос каждой из пяти операций через API и CLI | Совпадающий нормализованный результат; CLI0 |
+| JSON-01 | Все пять операций через API и CLI при одинаковом контексте provider=None; отдельно privileged API с явно внедрённым fake provider | Валидация и допустимые подготовительные переходы/record дают CLI0. Authorize/mark_tested/accept/integrate без provider дают E_UNVERIFIED/CLI1; корректно записанный record-отказ может увеличить revision при ok=false/transition_allowed=false. API↔CLI сравниваются только при одинаковом provider=None; fake-provider API успех не приписывается default CLI |
 | JSON-02 | Для каждого закрытого объекта удалить обязательное поле и добавить неизвестное | Отказ схемы по точному пути, CLI2, записи нет |
 | JSON-03 | Подставить bool вместо integer, integer вместо bool, null вместо строки, строку вместо массива; вложенные объекты аналогично | Нет неявных преобразований типов; CLI2 |
 | JSON-04 | Повторный JSON-ключ, NaN, Infinity, неверный UTF-8/JSON, несколько JSON-значений, лишние bytes после объекта | Ошибка входа, CLI2; stderr/stdout без traceback и исполнения payload |
@@ -105,17 +105,19 @@ MCP. Свободные текстовые поля никогда не стан
 | GIT-03 | Документ изменён только в рабочем дереве при прежнем document_commit; Git blob mode symlink/submodule; hash bytes не совпал; HEAD отличается candidate; dirty tracked/untracked file | Документы читаются только из выбранного commit; неподходящие mode/hash дают E_DOCUMENT/E_PATH; start и поздние проверки отказывают E_STALE/E_DIRTY; до start dirty tree не заменяет committed bytes |
 | GIT-04 | Контролируемо превысить число Git-вызовов/stdout/timeout/deadline; merge-base exit1 и иной exit, Git недоступен | Exit1 ancestry — E_ANCESTRY/1; timeout/прочая ошибка/лимит — E_ENV/3. Неполная история и неизвестность не дают успех; fetch/сеть/hooks не выполняются |
 | FS-01 | Путь записи/чтения выходит из root через ../, абсолютный путь вне root, symlink наружу, symlink конечного файла или служебного пути | Отказ по контракту путей без чтения/записи за разрешённой границей |
-| FS-02 | Root не существует/не каталог/недоступен, target не обычный файл, невалидные прежние bytes | Ошибка среды/схемы по #31; нет замены неизвестного состояния «пустым» |
-| WRITE-01 | Первая допустимая запись expected_revision=0/head_hash=null; следующая с точными revision/hash; корректно сформированный запрещённый переход | Immutable entry и целый HEAD; каждый безопасно записанный успех/семантический отказ увеличивает revision. Отказ сохраняет stage/bindings и возвращает transition_allowed=false/ok=false с исходной причиной |
+| FS-02 | Fresh repo без process-tools/root/task; действительно пустая task без HEAD; отдельно EACCES, не-directory, неизвестный постоянный файл или невалидные прежние bytes | Read-only read_journal возвращает initial revision0/null без создания каталогов только при отсутствующем/действительно пустом хранилище. EACCES/не-directory — E_ENV; неизвестный формат — E_CORRUPT. Public check/verify при lock дают E_CONFLICT; read-only snapshot для reconciliation доступен |
+| FS-03 | Нет HEAD: ровно одна корректная entry1/null previous/initial before_state; затем несколько entries, revision>1 или иное previous_head_hash | Единственная entry1 рассматривается как orphan: snapshot остаётся initial, её after_state/evidence не выдаются за принятую историю. Только идентичный record revision0/null может переиспользовать её; иная попытка E_CONFLICT. Остальные случаи E_CORRUPT, история не сбрасывается |
+| WRITE-01 | Fresh repo без store: первая prepare_spec запись expected_revision=0/head_hash=null; следующая с точными revision/hash; корректно сформированный запрещённый переход | Только record безопасно создаёт root/task/entries с mode0700 и fsync каталогов/родителей; файлы mode0600, чужие права не расширяются. Immutable entry и целый HEAD. Каждый безопасно записанный успех/семантический отказ увеличивает revision; отказ сохраняет stage/bindings и возвращает transition_allowed=false/ok=false |
 | WRITE-02 | Stale expected hash/revision, повторное применение, конкурентный writer | Отказ без потери истории; один winner при одинаковом старом hash, loser не затирает winner |
 | WRITE-03 | Ошибки os.open/write/fsync/link/replace и checkpoints before_entry_publish/after_entry_publish/before_head_replace | До замены HEAD старый HEAD побайтно прежний; опубликованная orphan entry не считается принятой. Ошибка видна, прежние entry не перезаписываются |
-| WRITE-04 | Replace успешен, затем подтверждение/fsync-directory неизвестно | Возможна новая целая запись; CLI3/unknown; требуется reconcile фактических hashes, слепого повтора нет |
+| WRITE-04 | Replace успешен, затем до подтверждённого fsync task-directory произошла ошибка, в том числе after_head_replace/before_directory_fsync | E_OUTCOME_UNKNOWN/CLI3 с attempt_hash/expected_revision/reconciliation_required=true; lock сохраняется. Read-only snapshot сверяет реальные HEAD/hash chain/attempt, затем доверенный адаптер восстанавливает durability. Слепой повтор и выдача rollback запрещены |
 | WRITE-05 | Несколько последовательных переходов, отмена допусков и ошибочный следующий запрос | История не теряется и не переписывается; ошибка не добавляет принятый переход |
 | WRITE-06 | Добавить в record request готовые state/verdict/transition_allowed либо подать bundle/event с несовместимым журналом | Неизвестные поля E_SCHEMA/2; record перечитывает HEAD и заново проверяет переход. Результат check_transition не является capability на запись |
 | WRITE-07 | Прерванный lock-holder/оставшийся temp/повторный старт после неизвестного результата | Восстановление только по правилам #31; нет автоматического удаления чужого lock или повторного добавления истории |
 | WRITE-08 | Orphan entry той же revision с идентичными рассчитанными bytes; затем orphan с иными bytes | Идентичная может переиспользоваться по контракту; иная даёт E_CONFLICT без удаления/overwrite |
 | WRITE-09 | Подменить hash/previous_hash/revision/task_id/state links/entry_file; оборвать/зациклить цепь; превысить entry/history limits | E_CORRUPT либо E_STORAGE_LIMIT/3; нет автоматического ремонта, непроверенная история не принимается |
-| WRITE-10 | Повтор Evidence.id с тем же canonical объектом и с иным содержимым; конфликтовать с evidence в старой entry, отсутствующим в текущем Bundle | Идентичная запись допустима по контракту; иное содержимое E_EVIDENCE_CONFLICT. Проверяется вся история, старый отказ не заменяется новым pass |
+| WRITE-10 | Повтор Evidence.id с тем же canonical объектом и с иным содержимым; затем сохранить fail evidence, предъявить новый pass с другим id для того же kind/subject/spec_hash/plan_hash и убрать fail из текущего Bundle | Идентичное evidence допустимо, иной объект с прежним id — E_EVIDENCE_CONFLICT. Для нового id сохраняется исторический status-конфликт: record читает реальную цепочку и не позволяет обойти fail удалением его из Bundle. Отказ не стирается и не заменяется новым pass |
+| WRITE-11 | После успешного fsync task-directory checkpoint before_unlock либо unlink собственного lock выбрасывает OSError | Это известный durable commit: E_ENV/CLI3, фактические revision/head_hash/state/transition_allowed и cleanup_required=true. HEAD/entry не откатываются; before_unlock failure оставляет lock, последующий record блокируется. Read-only reconciliation и отдельный cleanup не повторяют публикацию перехода; чужой lock не удаляется |
 
 ## Точные переходы и пределы
 
@@ -149,6 +151,12 @@ merge SHA отдельно существует в repo, имеет verified mer
 accept/integrate/update_candidate/verify требуют clean HEAD; recover — только при
 blocked_from implementation/tested/accepted. block/invalidate не требуют clean HEAD.
 
+Public check_transition/verify_candidate получают реальный JournalSnapshot из store:
+request.state должен целиком совпасть с ним, иначе E_STALE. Поэтому fixtures строят
+предыдущие этапы через настоящий record_evidence с явно внедрённым fake provider,
+а не передают выдуманный поздний State без журнала. Отдельно проверяются неизвестные
+history/history_verified поля как E_SCHEMA и поддельный корректный State как E_STALE.
+
 Независимые fixtures фиксируют State/task/document/spec/plan bindings после каждого
 шага. Recover проверяет только требования восстановляемого этапа и все его
 предпосылки; изменение данных проходит только через явные invalidate/update events.
@@ -171,12 +179,17 @@ production-констант:
 | AC/Case/evidence | 1–128 / 1–512 / 0–64 | покрытие/уникальность и n+1 |
 | Evidence AC IDs/provider observations | 0–128 / до64 | предел и уникальность; test_report покрывает все128 required AC |
 | Git stdout/calls/call timeout/deadline | 2 097 152 bytes / 64 / 5s / 30s | controlled adapters, без длительного sleep |
-| Journal entry/revision count | 4 194 304 bytes / 10 000 | превышение не удаляет историю |
+| Journal entry/revision count | 4 194 304 bytes / 256 | число всех immutable entries включает orphan; превышение не удаляет историю |
+| Total immutable bytes/historical evidence IDs | 67 108 864 bytes / 512 | включая orphan; до следующего чтения/публикации проверяются пределы, E_STORAGE_LIMIT |
+| Physical entry read budget per operation | 67 108 864 bytes | повторное чтение тех же bytes тоже учитывается; однопроходный chain и переиспользование snapshot не дают скрытого удвоения |
 
 Проверки всех nullable/type/pattern ограничений выполняются на каждой закрытой
 форме Artifact/Roles/AC/Spec/Case/Plan/Source/Evidence/Bundle/State/Event/request.
 State revision0/spec_draft сохраняет только task_id/revision; поздние nullable
-ограничения проверяются отдельно, в blocked — по blocked_from.
+ограничения проверяются отдельно, в blocked — по blocked_from. State.revision и
+record.expected_revision строго0–256. Компактный registry берётся из фактической
+проверенной цепочки, не из JSON; его предел512 уникальных evidence.id не заменяет
+лимит64 observations текущего provider.
 
 Классы ошибок фиксированы: E_USAGE/E_LIMIT/E_JSON/E_SCHEMA/E_PATH → CLI2;
 E_ROLE/E_DOCUMENT/E_COVERAGE/E_BINDING/E_STALE/E_ANCESTRY/E_DIRTY/E_TRANSITION/
@@ -200,7 +213,14 @@ lookup не делает I/O; hash каждого ответа обязан со
 OSError/синхронизации, не как oracle. Реальные os.open/link/replace/fsync отказы также
 проверяются отдельно. Синхронизация — Event/Barrier/pipe, не случайные sleeps.
 Read-only read_journal сверяет unknown result с HEAD/hash chain; expected bytes/hash
-и проверка сохранности вычисляются самим тестом. Ни fault seam, ни fake provider
+и проверка сохранности вычисляются самим тестом. Проверяется потоковый обход с
+ограниченным registry, без накопления bytes всей истории. Snapshot может читаться
+под оставшимся lock, но public check/verify не дают допуск до безопасного cleanup.
+Before_unlock fault после durable fsync проверяется отдельно как известный commit
+с cleanup_required, а не E_OUTCOME_UNKNOWN. Resource tests отдельно считают fstat
+sizes всех entries и фактически прочитанные bytes; record переиспользует snapshot,
+не начинает второй неучтённый полный обход. Общий deadline30s проверяется перед/после
+следующей операции; зависший kernel I/O не выдаётся за поддержанное прерывание. Ни fault seam, ни fake provider
 не выбираются JSON/CLI. Журнал immutable entries+atomic HEAD находится в trusted
 Git metadata; работа с dir_fd/O_NOFOLLOW должна закрывать symlink swap, безопасный
 fallback обязателен только как отказ E_ENV, а не как небезопасная запись.

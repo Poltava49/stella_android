@@ -74,8 +74,11 @@ AC ID — `AC-[0-9]{2,3}`, CASE ID — `CASE-[0-9]{3}`.
 - До 64 доверенных observation в provider; каждый lookup без I/O.
 - Git: не более 64 вызовов на операцию; timeout 5 секунд на вызов и общий deadline
   30 секунд. Ошибка/превышение лимита возвращает ошибку среды. Сеть не используется.
-- Размер одной canonical journal entry до 4 194 304 bytes; до 10 000 записей на задачу.
-  Достигнутый лимит требует нового явно согласованного цикла, старые записи не удаляются.
+- Размер одной canonical journal entry до 4 194 304 bytes; до 256 записей на задачу.
+  Суммарно не более 67 108 864 bytes immutable entries, включая orphan. До 512 уникальных
+  исторических evidence.id. Лимиты проверяются до чтения/публикации следующей записи;
+  превышение — E_STORAGE_LIMIT. Достигнутый лимит требует нового явно согласованного
+  цикла, старые записи не удаляются.
 
 ## Закрытые объекты входа
 
@@ -140,7 +143,7 @@ first_implementation_sha/candidate_sha — Git SHA или null; evidence — 0�
 Для остальных операций plan допускается null только до checks_ready.
 
 `State = {revision, stage, blocked_from, task_id, document_commit, spec_hash, plan_hash,
-first_implementation_sha, candidate_sha}`. revision — int 0–10000; stage — одно из
+first_implementation_sha, candidate_sha}`. revision — int 0–256; stage — одно из
 spec_draft/spec_ready/checks_ready/authorized/implementation/tested/accepted/integrated/blocked.
 blocked_from — stage кроме blocked/integrated либо null. SHA/hash nullable.
 Изначально revision=0, stage=spec_draft, task_id задан, остальные поля null.
@@ -160,9 +163,14 @@ reason обязателен непустым для block/recover/invalidate_doc
 Запрос verify_candidate: `{schema_version, bundle, state}`.
 Запрос check_transition: `{schema_version, bundle, state, event}`.
 Запрос record_evidence: `{schema_version, bundle, event, expected_revision, expected_head_hash}`.
-schema_version строго int 1; expected_revision — int 0–10000;
+schema_version строго int 1; expected_revision — int 0–256;
 expected_head_hash — hash, либо null только при expected_revision=0.
 Record не принимает готовый verdict или State: перечитывает журнал и сам повторяет проверку.
+check_transition и verify_candidate также читают фактический журнал этой task_id read-only;
+request.state должен целиком совпасть с его текущим State, иначе E_STALE. Вход не может
+передать выдуманную историю, предыдущий stage или history_verified. Эти операции не
+создают store. Их внутренний чистый предикат получает уже проверенный JournalSnapshot,
+а публичный API всегда получает snapshot от файлового адаптера.
 
 ## Git snapshot и доверенный provider
 
@@ -253,11 +261,34 @@ code_review actor=reviewer; merge_report actor=integrator. Для ci/main_ci act
 это ответственный сборщик evidence, не identity GitHub runner. Для spec_review subject_sha=document_commit, для test_report/code_review/ci —
 candidate_sha, для merge_report/main_ci — один общий merge SHA. Все evidence содержат
 текущие spec_hash/plan_hash; evidence другого subject/hash не используется для допуска.
-Любой status кроме pass не засчитывается. Для одного kind/subject/hash допускается ровно один выбранный pass;
-если также есть fail/pending/unknown/skipped того же kind/subject/hash, переход отказывает
-E_EVIDENCE_CONFLICT. Исторический отказ не удаляется; новый successful retry должен иметь
-новый candidate SHA, кроме независимой повторной проверки ошибки источника с отдельным
-reviewer решением нового task cycle. Слепой rerun для зелёного не поддерживается.
+Любой status кроме pass не засчитывается. Conflict key определяется ровно как
+(kind, subject_sha, spec_hash, plan_hash); evidence.id, actor, source и набор AC не входят
+в этот ключ и не позволяют обойти прошлый отказ. Для выбранного ключа допускается один
+pass; наличие любого другого зарегистрированного evidence с тем же ключом и status
+fail/pending/unknown/skipped даёт E_EVIDENCE_CONFLICT. Повтор того же canonical Evidence
+с прежним id не считается вторым pass. Несколько разных pass-id одного ключа тоже
+E_EVIDENCE_CONFLICT: источник должен быть выбран однозначно.
+
+Источник исторических фактов — только проверенная immutable цепочка entries до текущего
+HEAD. На каждом record/check_transition/verify_candidate она потоково проверяется и
+сворачивается в ограниченный registry. Из каждой entry, включая отклонённую попытку,
+берутся Evidence её request.bundle; для каждого id сохраняются первый canonical hash,
+conflict key и status. Подмена уже известного id в более поздней отклонённой попытке
+остаётся в аудите, но не заменяет и не добавляет вторую версию в registry. Новый id
+регистрируется даже если переход той попытки был отклонён: удаление неуспешного claim из
+следующего Bundle не стирает факт его предъявления. Registry объединяется с текущим
+Bundle; несовпадение canonical bytes прежнего id даёт E_EVIDENCE_CONFLICT. Весь registry
+не берётся из JSON, а строится адаптером и имеет не более 512 уникальных id.
+
+Для допуска проверяются объединённые факты выбранных ключей, поэтому historical fail
+нельзя скрыть другим id, другим source либо отсутствием старого Evidence в текущем Bundle.
+Выбранные обязательные pass всё равно должны присутствовать в текущем Bundle для
+проверки доверенным provider. Evidence другого subject/hash остаётся в аудите, но не
+блокирует новый candidate. Исторический отказ не удаляется; successful retry после
+fail требует нового candidate SHA, либо нового task_id для отдельно рассмотренной
+ошибки источника. Внутри этого task_id нет операции отмены или удаления evidence.
+Орфанная entry без ссылки HEAD не входит в подтверждённый registry и не даёт допуск.
+Слепой rerun для зелёного не поддерживается.
 
 ## Выходы и коды ошибок
 
@@ -266,7 +297,8 @@ operation — одна из пяти операций либо null для не�
 errors — массив `{code, path, message}`. path — JSON Pointer или `/environment`;
 message — стабильная несекретная строка. Ошибки сортируются по path, затем code.
 При ошибке result=null, кроме отрицательного verify, корректно записанного отказа record
-и record с неизвестным post-replace outcome, описанных ниже.
+record с неизвестным post-replace outcome и record с известной durable записью,
+но неуспешным снятием lock, описанных ниже.
 
 Успех validate_spec: `{task_id, spec_hash, document_sha256}`.
 Успех validate_test_plan: `{task_id, spec_hash, plan_hash, ac_count, case_count}`. Все count/revision — int с пределами соответствующего входа,
@@ -276,7 +308,8 @@ from_stage/to_stage — enum stage; attempt_hash/head_hash — hash; task_id —
 Bundle не позволил их вычислить; ошибка схемы возвращает result=null.
 Успех check_transition: `{from_stage, to_stage, next_state}`; revision next_state
 равна входной, поскольку запись ещё не сделана. Успех record_evidence:
-`{revision, head_hash, transition_allowed, state, attempt_hash}`; transition_allowed=false
+`{revision, head_hash, transition_allowed, state, attempt_hash, cleanup_required}`;
+cleanup_required — bool, false при обычном завершении; transition_allowed=false
 означает записанный отказ, ok=false, errors содержат исходный отказ. Успех verify_candidate:
 `{candidate_sha, spec_hash, plan_hash, formal_ready, externally_verified, verdict}`;
 оба bool строго true, verdict=`eligible`. Нельзя вернуть eligible при unverified.
@@ -337,10 +370,47 @@ Store root берётся только из `git rev-parse --git-path process-to
 операцию, возвращается E_ENV; fallback на небезопасную запись запрещён.
 
 В root/task-ID хранятся `HEAD.json`, `lock`, `entries/0000000001-HASH.json`.
-ID — десятичный task_id из схемы. Lock создаётся O_CREAT|O_EXCL|O_NOFOLLOW с mode0600;
-существующий lock даёт E_CONFLICT сразу. Автоматический stale lock removal запрещён.
-Ручное восстановление выполняет интегратор после проверки отсутствия writer, с
-сохранением причины и копии lock вне журнала. Неизвестная запись не перезаписывается.
+ID — десятичный task_id из схемы. Только record может создать отсутствующие каталоги.
+Для первой записи expected_revision=0 и expected_head_hash=null: адаптер безопасно
+открывает существующий git-dir/common-dir, через dir_fd создаёт отсутствующие root,
+task-ID, entries посредством mkdir(mode=0700), отвергает symlink/не-directory,
+открывает созданное с O_DIRECTORY|O_NOFOLLOW и fsync каждого нового каталога и его
+родителя. Существующие каталоги принимаются только если это реальные директории;
+их права не расширяются и чужие содержимые не удаляются. Ошибка создания/fsync — E_ENV,
+до первой durable HEAD допустимы только оставшиеся пустые каталоги или orphan.
+
+read_journal никогда не создаёт каталоги. ENOENT для root/task-ID либо отсутствие HEAD
+при действительно пустой задаче возвращает initial State revision=0/head_hash=null.
+Пустая задача: нет HEAD, entries отсутствует или пуст, нет immutable entries; может
+существовать собственный lock или распознанные временные файлы текущего writer. Их имена строго `.entry-HASH.tmp`
+или `.head-HASH.tmp` (HASH — 64 hex); не более двух, regular file до 4 MiB каждый.
+Они допустимы только при существующем lock, не входят в принятую историю и не
+переиспользуются другим writer. Найденный temp без lock даёт E_CORRUPT; интегратор
+расследует и сохраняет его отдельно, автоматической очистки чужого temp нет.
+Наличие lock отражается lock_present=true; public check_transition/verify_candidate
+отказывают E_CONFLICT до его безопасного удаления. Snapshot для reconciliation читать
+можно и при lock; writer под своим lock читает тем же адаптером с проверенным owned fd.
+Отсутствие каталога из-за EACCES/не-directory не приравнивается к пустому: E_ENV.
+Неизвестный постоянный файл или неизвестный формат каталога — E_CORRUPT.
+
+Если HEAD отсутствует, но entries содержит ровно одну корректную entry revision1,
+previous_head_hash=null и before_state=initial, она рассматривается как first-entry
+orphan. read_journal возвращает initial и метаданные orphan, но не её after_state и
+не её evidence как принятую историю. Только повтор record с revision0/null может
+переиспользовать её при полностью идентичных рассчитанных bytes. Иная попытка —
+E_CONFLICT, без удаления orphan. Несколько entry, любая entry revision>1 или иной
+previous_head_hash без HEAD означают потерянную/повреждённую историю: E_CORRUPT, а не
+новую задачу. Корректная entry сама по себе не доказывает, что HEAD когда-либо был
+опубликован. Если единственный первый HEAD был внешне удалён и осталась ровно entry1,
+адаптер не отличает это от first-entry orphan и не даёт допуск чтением; интегратор
+расследует источник. Принятие только на основании найденного файла запрещено. Явный
+record с идентичным запросом заново проверяет все условия и выполняет новую публикацию
+HEAD; это не является доказательством того, что первая публикация когда-либо состоялась.
+
+Lock создаётся O_CREAT|O_EXCL|O_NOFOLLOW с mode0600; существующий lock даёт E_CONFLICT
+сразу. Автоматический stale lock removal запрещён. Ручное восстановление выполняет
+интегратор после проверки отсутствия writer, с сохранением причины и копии lock вне
+журнала. Неизвестная запись не перезаписывается.
 
 Entry закрытого формата:
 `{schema_version, task_id, revision, previous_head_hash, request, before_state,
@@ -353,7 +423,14 @@ Entry hash — SHA-256 canonical entry bytes. before_state берётся из H
 HEAD закрытого формата: `{schema_version, task_id, revision, entry_hash, entry_file}`.
 entry_file — только basename соответствующей immutable entry. При чтении проверяются
 хеши всей цепочки до revision1, последовательность revision, task_id и связь состояний;
-пределы проверяются до чтения файлов. Chain обходится потоково, без накопления bytes
+пределы проверяются до чтения файлов. Лимит 256 относится ко всем immutable entries,
+включая orphan; общий лимит 64 MiB — к сумме их fstat sizes. До открытия следующего
+entry учитываются размер и общий счётчик. Физически прочитанные entry bytes за одну
+операцию также ограничены 67 108 864: chain читается однопроходно, уже разобранные
+данные текущего шага переиспользуются, повторное чтение того же entry входит в budget.
+Registry при обходе от HEAD к revision1 отдаёт приоритет более раннему появлению id,
+то есть его первая запись в хронологическом порядке остаётся канонической.
+Chain обходится потоково, без накопления bytes
 всех entries в памяти; открываются только regular files с O_NOFOLLOW. Общий deadline
 30 секунд проверяется перед каждой следующей файловой/Git операцией и после неё.
 Python не обещает прерывание зависшего системного файлового вызова; такой сбой среды
@@ -361,18 +438,33 @@ Python не обещает прерывание зависшего систем�
 Нет partial success или автоматического ремонта истории.
 
 Под lock перечитывается HEAD и сверяются expected_revision/expected_head_hash.
-Затем заново выполняется check_transition относительно фактического состояния; для
+Затем заново выполняется внутренний предикат check_transition на уже проверенном
+JournalSnapshot, без второго чтения chain и без рекурсивного вызова публичной функции; для
 успешного перехода after_state.revision увеличивается на1. Для отказа увеличивается
 только revision, остальные поля состояния сохраняются. Entry публикуется без overwrite
 через временный файл того же каталога + fsync + link с O_EXCL-семантикой; bytes уже
 имеющейся entry не меняются. После fsync entries directory новый HEAD пишется в temp,
-fsync, os.replace, fsync task directory. Lock снимается в finally только собственным writer.
+fsync, os.replace, fsync task directory. Успешный fsync task directory после replace
+фиксирует состояние `durable_committed`; затем вызывается before_unlock и снимается
+собственный lock. Файлы entries/HEAD/temp создаются mode0600, не через permissive umask.
+
+До replace при обычной ошибке собственный lock снимается в finally; прежний HEAD
+сохраняется. После replace с неизвестной durability lock сохраняется для reconciliation.
+Если durable_committed уже подтверждён, но before_unlock выбросил OSError либо unlink
+lock не удался, новый HEAD и entry остаются принятыми и не откатываются. Возвращаются
+ok=false, E_ENV/3 и обычный record result с фактическими revision/head_hash/state,
+transition_allowed и cleanup_required=true. Это известный committed исход с ошибкой
+cleanup, не E_OUTCOME_UNKNOWN. При before_unlock failure unlink не выполняется и lock
+остаётся; при реальном unlink failure существование lock проверяется, но его отсутствие
+не скрывает ошибку cleanup. fd закрываются, lock другого writer не удаляется. Следующий
+record блокируется оставшимся lock. Интегратор сверяет journal read-only и отдельно
+завершает cleanup; повтор публикации того же перехода не требуется и не разрешается.
 
 Сбой до замены HEAD сохраняет прежний HEAD. Уже опубликованная, но не referenced entry
 остаётся orphan и не считается принятой. Retry сначала обнаруживает orphan для той же
 revision: если bytes полностью совпадают с текущей рассчитанной попыткой, использует её;
 при иных bytes возвращает E_CONFLICT, ничего не удаляя. Интегратор расследует конфликт.
-Сбой после replace либо ошибка fsync task dir даёт E_OUTCOME_UNKNOWN и result
+Сбой после replace до подтверждённого fsync task dir даёт E_OUTCOME_UNKNOWN и result
 `{attempt_hash, expected_revision, reconciliation_required:true}`. Повторять запись
 вслепую запрещено. Интегратор читает HEAD/цепочку read-only, сравнивает attempt_hash и
 revision: совпадение подтверждает опубликованное состояние, но ошибка durability требует
@@ -390,7 +482,9 @@ revision: совпадение подтверждает опубликованн
 полученное E_OUTCOME_UNKNOWN, а не засчитывать исключение как обычный rollback.
 Для read-only сверки модуль store предоставляет внутренний helper
 `read_journal(repo: Path, task_id: int) -> JournalSnapshot` с теми же path/hash/chain
-проверками; это не шестая команда CLI и не обходит record. Интегратор использует его
+проверками. Snapshot содержит state, head_hash, lock_present, компактный registry,
+суммарный entry_bytes и метаданные единственного допустимого orphan. Он не содержит
+неограниченный список всех entry bytes; это не шестая команда CLI и не обходит record. Интегратор использует его
 для reconciliation. После E_OUTCOME_UNKNOWN вызывающий обязан получить и сохранить
 такой snapshot до нового record; этот запрет автоматического повтора является
 контрактом вызывающего, а не способом аутентификации разных shell-процессов.
