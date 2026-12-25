@@ -338,6 +338,11 @@ class IndependentProjectPolicyTests(unittest.TestCase):
             shutil.copytree(ROOT / name, self.root / name)
         for name in ("AGENTS.md", "README.md", "Makefile"):
             shutil.copyfile(ROOT / name, self.root / name)
+        if (ROOT / "gradlew").is_file():
+            for marker in ("app/build.gradle.kts", "settings.gradle.kts", "gradlew"):
+                target = self.root / marker
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / marker, target)
 
     def test_valid_project_is_nonmutating(self) -> None:
         before = {
