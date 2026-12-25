@@ -438,7 +438,8 @@ class AudioDiagnosticService : Service() {
             session.stop()
             if (snapshot.running) snapshot = Snapshot("Остановлено")
         }
-        if (!posted) acknowledgeCaptureCleanup(!captureResourcesAcquired)
+        // A rejected queue cannot prove cleanup, including acquire-to-flag publication races.
+        if (!posted) acknowledgeCaptureCleanup(false)
         super.onDestroy()
     }
 
