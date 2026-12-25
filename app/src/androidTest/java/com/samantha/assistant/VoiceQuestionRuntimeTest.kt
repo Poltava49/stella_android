@@ -76,15 +76,74 @@ class VoiceQuestionRuntimeTest {
         }
         val coordinator = LocalLlmCoordinator(context.applicationContext as Application, store, { engine })
         LocalLlmCoordinator.setForTests(coordinator)
+        val diagnostics = VoiceRuntimeDiagnostics()
+        var retained: com.samantha.core.DictationSession? = null
+        val entered = AtomicInteger()
+        val exited = AtomicInteger()
+        val matches = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+        var liveActivity: VoiceInputActivity? = null
+        var scenarioEntered = false
+        fun baseSnapshot(): VoiceRuntimeDiagnostics.Snapshot {
+            val state = retained?.snapshot
+            return VoiceRuntimeDiagnostics.Snapshot(
+                session_present = retained != null, callback_source_matches_retained = matches.get(),
+                phase = state?.phase, error = state?.error, callback_entered = entered.get(), callback_exited = exited.get(),
+                dictation_busy = DictationCoordinator.isBusy(), audio_busy = AudioRuntime.isBusy(),
+                pcm_present = ownedPcm != null, pcm_wiped = ownedPcm?.bytes?.all { it == 0.toByte() },
+                qwen_created = created.get(), qwen_generated = generated.get(),
+            )
+        }
+        fun views(state: androidx.lifecycle.Lifecycle.State): VoiceRuntimeDiagnostics.Snapshot {
+            val activity = liveActivity ?: return VoiceRuntimeDiagnostics.Snapshot(activity_state = state)
+            val input = activity.findViewById<EditText>(R.id.voice_question_input)
+            val ask = activity.findViewById<Button>(R.id.voice_question_ask)
+            val rectangle = android.graphics.Rect()
+            val visible = input?.getGlobalVisibleRect(rectangle)
+            val content = activity.findViewById<android.view.View>(android.R.id.content)
+            var parent: android.view.ViewParent? = input?.parent
+            var scroll: android.widget.ScrollView? = null
+            while (parent is android.view.View) {
+                if (parent is android.widget.ScrollView) { scroll = parent; break }
+                parent = parent.parent
+            }
+            fun visibility(value: Int?) = when (value) {
+                android.view.View.VISIBLE -> VoiceRuntimeDiagnostics.Visibility.visible
+                android.view.View.INVISIBLE -> VoiceRuntimeDiagnostics.Visibility.invisible
+                android.view.View.GONE -> VoiceRuntimeDiagnostics.Visibility.gone
+                else -> null
+            }
+            return VoiceRuntimeDiagnostics.Snapshot(
+                activity_state = state,
+                permissions_ready = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.POST_NOTIFICATIONS).all { activity.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED },
+                unlocked = !activity.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked,
+                input_present = input != null, input_nonblank = input?.text?.isNotBlank(),
+                input_visibility = visibility(input?.visibility), input_is_shown = input?.isShown,
+                input_width = input?.width, input_height = input?.height, global_rect_available = visible,
+                global_left = if (visible == true) rectangle.left else null, global_top = if (visible == true) rectangle.top else null,
+                global_right = if (visible == true) rectangle.right else null, global_bottom = if (visible == true) rectangle.bottom else null,
+                ask_present = ask != null, ask_visibility = visibility(ask?.visibility), ask_enabled = ask?.isEnabled,
+                scroll_y = scroll?.scrollY, viewport_width = (scroll ?: content)?.width,
+                viewport_height = (scroll ?: content)?.height, font_scale = activity.resources.configuration.fontScale.toDouble(),
+            )
+        }
         try {
             ActivityScenario.launch<VoiceInputActivity>(Intent(context, VoiceInputActivity::class.java)
                 .putExtra(VoiceInputActivity.EXTRA_LOCAL_QUESTION, true)).use { scenario ->
+                scenarioEntered = true
+                var bodyPassed = false
+                try {
                 instrumentation.waitForIdleSync()
                 lateinit var captured: CapturedPcm
                 scenario.onActivity { activity ->
+                    liveActivity = activity
                     val owner = checkNotNull(DictationCoordinator.reserve { source, proposal ->
-                        activity.showProposal(source, proposal)
+                        entered.incrementAndGet()
+                        matches.set(source === retained)
+                        try { activity.showProposal(source, proposal) }
+                        finally { exited.incrementAndGet() }
                     })
+                    retained = owner
                     activity.bindSession(owner)
                     assertTrue(owner.confirmRoute(owner.token))
                     val samples = ShortArray(fixture.byteCount / 2)
@@ -98,8 +157,12 @@ class VoiceQuestionRuntimeTest {
                     // This synthetic capture bypasses only hardware; decoding uses the real coordinator/Vosk.
                     DictationCoordinator.decode(context, owner, captured)
                 }
-                assertTrue("Real Vosk must publish a review through the production callback", device.wait(
-                    Until.hasObject(By.res(context.packageName, "voice_question_input").text(java.util.regex.Pattern.compile("""(?s).*\S.*"""))), 45_000))
+                val reviewObserved = device.wait(
+                    Until.hasObject(By.res(context.packageName, "voice_question_input").text(java.util.regex.Pattern.compile("""(?s).*\S.*"""))), 45_000)
+                diagnostics.report(VoiceRuntimeDiagnostics.Point.review_wait,
+                    if (reviewObserved) VoiceRuntimeDiagnostics.Outcome.pass else VoiceRuntimeDiagnostics.Outcome.fail,
+                    ::baseSnapshot, { views(scenario.state) })
+                assertTrue("Real Vosk must publish a review through the production callback", reviewObserved)
                 scenario.onActivity { activity ->
                     val input = activity.findViewById<EditText>(R.id.voice_question_input)
                     val recognized = input.text.toString()
@@ -133,8 +196,19 @@ class VoiceQuestionRuntimeTest {
                 assertFalse("Question mode must not create memory storage", File(context.noBackupFilesDir,
                     AndroidMemoryStorage.FILE_NAME).exists())
                 assertFalse(AudioRuntime.isBusy())
+                bodyPassed = true
+                } finally {
+                    diagnostics.report(VoiceRuntimeDiagnostics.Point.test_exit,
+                        if (bodyPassed) VoiceRuntimeDiagnostics.Outcome.pass else VoiceRuntimeDiagnostics.Outcome.fail,
+                        ::baseSnapshot, { views(scenario.state) })
+                    diagnostics.close()
+                    liveActivity = null
+                }
             }
         } finally {
+            if (!scenarioEntered) diagnostics.report(VoiceRuntimeDiagnostics.Point.setup,
+                VoiceRuntimeDiagnostics.Outcome.unknown, ::baseSnapshot)
+            diagnostics.close()
             DictationCoordinator.cancelActive()
             LocalLlmCoordinator.setForTests(null)
             coordinator.shutdownForTests()
