@@ -27,6 +27,8 @@ internal class VoiceRuntimeDiagnostics(
     enum class Error { none, main_unavailable, timeout, read_failed, size_limit }
     enum class Visibility { visible, invisible, gone }
     data class Snapshot(
+        // Sampler control metadata only; never included in the closed JSON fields.
+        val view_observer_available: Boolean = true,
         val session_present: Boolean=false,
         val callback_source_matches_retained: Boolean?=null,
         val phase: DictationPhase?=null,
@@ -104,8 +106,14 @@ internal class VoiceRuntimeDiagnostics(
                         sample = Sample.partial
                         error = Error.read_failed
                     } else {
-                        snapshot = mergeViews(snapshot, checkNotNull(result))
-                        sample = Sample.ok
+                        val observed = checkNotNull(result)
+                        snapshot = mergeViews(snapshot, observed)
+                        if (observed.view_observer_available) {
+                            sample = Sample.ok
+                        } else {
+                            sample = Sample.unavailable
+                            error = Error.main_unavailable
+                        }
                     }
                 } finally {
                     cancelled.set(true)
@@ -119,7 +127,7 @@ internal class VoiceRuntimeDiagnostics(
     }
 
     fun sampleViews(activity: android.app.Activity?, state: Lifecycle.State): Snapshot {
-        val target = activity ?: return VoiceRuntimeDiagnostics.Snapshot(activity_state = state)
+        val target = activity ?: return Snapshot(view_observer_available = false, activity_state = state)
         val input = target.findViewById<android.widget.EditText>(R.id.voice_question_input)
         val ask = target.findViewById<android.widget.Button>(R.id.voice_question_ask)
         val rectangle = android.graphics.Rect()

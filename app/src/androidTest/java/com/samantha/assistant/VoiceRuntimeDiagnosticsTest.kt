@@ -124,4 +124,22 @@ class VoiceRuntimeDiagnosticsTest {
         assertEquals("read_failed", json.getString("diagnostic_error"))
     }
 
+    @Test fun missingActivityIsUnavailableAndRetainsKnownLifecycle() {
+        val output = mutableListOf<String>()
+        val reporter = VoiceRuntimeDiagnostics(clock = { 0 }, sink = { output.add(it) },
+            dispatch = { it.run(); true }, remove = {}, await = { _, _ -> true })
+        reporter.report(VoiceRuntimeDiagnostics.Point.review_wait, VoiceRuntimeDiagnostics.Outcome.fail,
+            { VoiceRuntimeDiagnostics.Snapshot(session_present = true) },
+            { reporter.sampleViews(null, androidx.lifecycle.Lifecycle.State.RESUMED) })
+        val json = JSONObject(output.single())
+        assertEquals("unavailable", json.getString("sample"))
+        assertEquals("main_unavailable", json.getString("diagnostic_error"))
+        assertEquals("RESUMED", json.getString("activity_state"))
+        assertEquals("fail", json.getString("outcome"))
+        assertTrue(json.getBoolean("session_present"))
+        assertTrue(json.isNull("input_present"))
+        assertTrue(json.isNull("input_nonblank"))
+        assertFalse(json.has("view_observer_available"))
+    }
+
 }
