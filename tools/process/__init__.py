@@ -27,6 +27,7 @@ def _call(
     provider: EvidenceProvider | None,
 ) -> dict[str, object]:
     bound: dict[str, Any] | None = None
+    formal_ready = False
     try:
         bound = schema.validate(request, operation)
         bundle = bound["bundle"]
@@ -69,6 +70,8 @@ def _call(
         engine.bindings(bundle, snapshot.state, "verify_candidate")
         if snapshot.state["stage"] not in ("tested", "accepted"):
             raise Failure("E_TRANSITION", "/state/stage")
+        engine.requirements(bundle, "accepted", git, registry, None, verify=False)
+        formal_ready = True
         engine.requirements(bundle, "accepted", git, registry, provider)
         spec_hash, plan_hash = engine.hashes(bundle)
         return envelope(
@@ -88,12 +91,11 @@ def _call(
         if operation == "verify_candidate" and bound is not None:
             bundle = bound["bundle"]
             spec_hash, plan_hash = engine.hashes(bundle)
-            # Unverified observations do not erase otherwise valid formal predicates.
             negative = {
                 "candidate_sha": bundle["candidate_sha"],
                 "spec_hash": spec_hash,
                 "plan_hash": plan_hash,
-                "formal_ready": failure.code == "E_UNVERIFIED",
+                "formal_ready": formal_ready,
                 "externally_verified": False,
                 "verdict": "blocked",
             }
