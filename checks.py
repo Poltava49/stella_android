@@ -17,7 +17,7 @@ WORKFLOW = ".github/workflows/check.yml"
 def documents(root: Path) -> set[Path]:
     return {
         path
-        for pattern in ("*.md", "docs/**/*.md", ".github/**/*.md")
+        for pattern in ("*.md", "docs/**/*.md", ".github/**/*.md", "agents/**/*.md")
         for path in root.glob(pattern)
         if not path.is_symlink()
     }
