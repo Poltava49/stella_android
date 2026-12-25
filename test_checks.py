@@ -12,7 +12,7 @@ class DocumentationTests(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         for name in ("AGENTS.md", "README.md"):
             shutil.copyfile(source / name, self.root / name)
-        for name in ("docs", ".github"):
+        for name in ("docs", ".github", "agents"):
             shutil.copytree(source / name, self.root / name)
 
     def assert_rejected(self, target: Path) -> None:
