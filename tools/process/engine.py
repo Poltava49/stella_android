@@ -234,14 +234,6 @@ def transition(
 ) -> dict[str, Any]:
     bundle, state, event = request["bundle"], snapshot.state, request["event"]
     name, stage = event["name"], state["stage"]
-    if name in ("prepare_spec", "prepare_checks"):
-        if bundle["first_implementation_sha"] is not None or bundle["evidence"]:
-            raise Failure("E_SCHEMA", "/bundle")
-        if (name == "prepare_spec") != (bundle["plan"] is None):
-            raise Failure("E_SCHEMA", "/bundle/plan")
-    validate_documents(bundle, git, state["plan_hash"] is not None)
-    registry = registry_for(bundle, snapshot.registry)
-    bindings(bundle, state, name)
     roles = bundle["spec"]["roles"]
     target: str | None = None
     actors: list[str] = []
@@ -286,6 +278,14 @@ def transition(
         target, actors = "implementation", roles["developers"]
     if target is None:
         raise Failure("E_TRANSITION", "/event/name")
+    if name in ("prepare_spec", "prepare_checks"):
+        if bundle["first_implementation_sha"] is not None or bundle["evidence"]:
+            raise Failure("E_SCHEMA", "/bundle")
+        if (name == "prepare_spec") != (bundle["plan"] is None):
+            raise Failure("E_SCHEMA", "/bundle/plan")
+    validate_documents(bundle, git, state["plan_hash"] is not None)
+    registry = registry_for(bundle, snapshot.registry)
+    bindings(bundle, state, name)
     if event["actor"] not in actors:
         raise Failure("E_ROLE", "/event/actor")
     next_state = cast(dict[str, Any], deepcopy(state))
