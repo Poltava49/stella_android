@@ -1,6 +1,7 @@
 # Ограниченная диагностика голосового runtime-теста
 
-Задача: #42. Версия: v1, проект до принятия. Отдельный PR в integration/android-process.
+Задача: #42. Версия: v2, проект совместимого уточнения, НЕ ПРИНЯТ.
+Историческая v1 сохраняется; revision не меняет разрешение реализации F задним числом. Отдельный PR в integration/android-process.
 Пути документов: docs/specs/042-runtime-diagnostics.md и
 docs/process/042/test-plan.md.
 Автор документа: migration-writer; архитектор/интегратор: root.
@@ -40,6 +41,9 @@ accessibility-поле. Эта задача добавляет наблюден�
 если нужны для изоляции formatter/sink/main-sample. Новая диагностическая подсистема,
 реестр, service, generic recorder или переиспользуемое production API не создаются.
 Документы спецификации, плана и итоговых доказательств допустимы в отдельной задаче.
+Для будущего G допускается дополнительно только принятый D0: C spec/план и
+собственная042 revision/план по точной compatibility карте ниже. Никаких новых
+изменений уже реализованного test diff относительно F эта revision не разрешает.
 Новые production hooks, зависимости, ресурсы, разрешения, telemetry, APK версии,
 модели, runtime/native код, workflow, timeout и Make-профили не меняются.
 Не выполняются действия на ASUS или другом пользовательском устройстве.
@@ -203,10 +207,12 @@ tester. Тестовые faulty observer/clock/sink не включаются в
   установленной или production дефект исправленным.
 - AC-07. До merge отдельный tester проверил код, reporter tests и logs; независимый
   reviewer принял тот же exact candidate, что обязательный завершённый успешный CI.
-  Target/expected head/base/разрешение сверены. Неуспех original runtimecase
+  Для нового G все042 candidate проверки, tester/reviewer/CI receipts выполняются
+  заново; F evidence не переносится. Target/expected head G/base M/разрешение сверены. Неуспех original runtimecase
   блокирует принятие candidate и merge, даже если диагностика полезна.
 - AC-08. После разрешённого merge отдельно сверены actual parents/tree/targetref и
-  dispatch CI точного merge SHA, snapshots/исходные oracle. Вся диагностическая
+  dispatch CI точного T, snapshots/исходные oracle и отдельный042 postreport
+  с собственной AC-картой по compatibility разделу ниже. Вся диагностическая
   задача остаётся открытой до postintegrationreport. Это не main_ci/integrated,
   не аппаратная приёмка и само по себе не закрывает #39 или не разрешает код #40.
 
@@ -239,3 +245,138 @@ blocked, диагностика может быть сохранена как п
 успешной диагностике. Откат — новый revert-коммит только диагностики в отдельной
 ветке с review/diff/проверками, без reset/forcepush, изменений телефона или удаления
 исходных artifacts/journal. Исторический root cause остаётся unknown до доказательств.
+
+## Совместимость с новым corrective предметом C (#45)
+
+Эта v2 — точное ограниченное расширение документов и интеграционного subject,
+не runtime fix и не признание старого039 завершённым. До принятия v2, её полного
+пересмотренного плана, нормализованных metadata042 и C spec/плана/metadata прежний
+hold действует. F остаётся условным компонентом до actual completed exact CI,
+отдельных tester/reviewer и принятия. Документы можно готовить параллельно;
+зависимые merge/G/T операции до actual F и D0 acceptance запрещены.
+
+Единственный граф: D0 создаётся отдельным docs-коммитом от exact M
+`32d60736315ada0f5eee6d669b5b7e1c1a15cbec`; после независимого принятия обычный
+merge D0 в exact F `f6768cd9c0c2c30a809ffab09d135c3fd5868097` образует G с
+родителями [F,D0]. PR43 получает head G/base integration/android-process с
+ожидаемым actual targetref M. После полной новой042 candidate приёмки G и отдельной
+candidate C приёмки тот же PR43 обычным merge образует T с родителями [M,G],
+tree(T)=tree(G), actual targetref=T. Иной граф/parent/subject требует новой revision
+до действия; никакого squash/rebase/cherry-pick/reset/force или выбора T43.
+
+Разрешённый diff G против F — ровно четыре файла принятого D0:
+docs/specs/045-corrective-integration.md,
+docs/process/045/test-plan.md,
+docs/specs/042-runtime-diagnostics.md,
+docs/process/042/test-plan.md. Собственные строгие metadata042 и C хранятся вне
+проверяемого дерева в private Git artifacts, связаны с document_commit D0 и
+actual G после его появления. Самоссылочный committed SHA не конструируется.
+Test diff M..G побайтно равен M..F. Production, workflow/Make, engines/models/assets,
+dependencies/permissions, deadlines/guards и все reporter privacy/schema лимиты
+этого полного документа неизменны. Другие файлы/новый test fix запрещены.
+
+D0 не выдаётся за предкодовое разрешение F: F имел принятые v1 spec/план и
+собственную историю. При новом G все042 candidateAC01..07, code/test/CI receipts и
+provider bindings относятся заново к exact G, не наследуются от F. Совместимость
+не принимает F или G одним наличием документа или чужим accepted boolean.
+
+На G обязательны полные три jobs check/android/ui, Python/process/asset checks,
+core/JaCoCo/lint/APKs, coverage thresholds, настоящий Vosk→productioncallback→
+explicit editedreview→реальный Qwen,103 прежних Android tests плюс22 reporter
+(всего125 выбранного F),25PNG и две полноценные runtime записи review_wait/test_exit:
+sample=ok, diagnostic_error=none, outcome=pass, остальные поля проверены042 plan.
+Синтетические snapshots error-path тестов не заменяют эти real записи. Инвентарь
+сверяется по именам/assertions; несоответствие F требует уточнения до интеграции.
+Никакие skips/mocks или рост timeout не допускаются. Полная CI/review G проводится
+после actual принятия F и D0; старый CI F не доказательство G.
+
+Затем один workflow_dispatch exact T на integration/android-process проверяет тот
+же полный набор и runtime записи. Один actual T/run разрешено использовать в ДВУХ
+раздельных postintegrationreport:042AC08 и C postconditions. Их subject и gates
+заранее одинаковы; отдельные AC-карты, tester observations и reviewer decisions
+обязательны. Никакого общего bool PASS вместо двух отчётов. До successful actual T
+и собственного postreport #42 остаётся OPEN; журнал042 после G accepted, без
+core integrate/main_ci на промежуточной ветке. Успех G не заменяет dispatch T.
+
+Предел будущих запусков C: один предусмотренный candidate G и один обязательный
+postmerge T. Это новый заранее принятый предмет интеграции, не повтор failed M
+или F ради GREEN. Первый failure/unknown/missing останавливает следующий этап,
+логи сохраняются; изменение docs/SHA само по себе не разрешает следующий retry.
+Дополнительный запуск требует нового конкретного обоснования и независимого
+решения. Эти действия не стирают лимиты прежних диагностических попыток042.
+
+Исторический M/run51779763334 остаётся failed, причина UNKNOWN. Старый039AC08 не
+PASS; #39 и #44 остаются OPEN, journal39 BLOCKED rev8
+без recover/смены истории. Репортёрские дефекты042 не являются установленной
+причиной старого ASR-отказа. Reviewer до D0 integration отдельно принимает границу
+нового software предмета при сохранённом риске; advisory о принципе не заменяет
+его решение по точным документам. Main/PR28/issue27, hardware и данные неизменны.
+Код40 остаётся blocked по действующей040; эта revision не обновляет её зависимость
+и не готовит её новый контракт. Успешные F/G/T не доказывают историческую причину,
+устранение production дефекта или аппаратную приёмку.
+
+## Поддерживаемый путь журналов #31 для revision042 и C45
+
+Этот порядок использует только существующие операции/переходы #31. Он не
+обходит document binding, E_ANCESTRY или проверки candidate. До любых переходов
+нужен фактически принятый exact F по v1 #42: actual completed CI и независимые
+tester/reviewer receipts. Интегратор архивирует полные v1 Bundle, evidence и
+receipt bytes/pins, journal entries/HEAD/state/revision и фактические Git SHA.
+Архив и прежние hashes сверяются; история v1/F не удаляется и не перепривязывается.
+Условный F в проекте документа не является выполнением этого барьера.
+
+После реальной приёмки F создаётся отдельный новый v2 Bundle042,
+document_commit=D0, с hashes принятой042 v2 spec/plan и проверенными metadata.
+В нём first_implementation_sha=null, candidate_sha=null, evidence=[]: прежние
+v1/F evidence не копируются как доказательства новой revision. Append-only
+invalidate_documents получает этот NEW v2 D0-bound Bundle и прежний actual state
+accepted F с актуальными expected_revision/head. Старый v1 Bundle нельзя подавать
+для этой операции: неизменные document/spec/plan bindings вызывают E_BINDING.
+Полный новый plan допустим на invalidate_documents; затем prepare_spec использует
+новый Bundle с plan=null, а prepare_checks — с полным новым plan. Таким образом
+переход в spec_draft не подменяется повторным принятием старых документов.
+Сначала сверяются actual state и результат операции; unknown outcome не повторяется
+вслепую. Далее prepare_spec → prepare_checks → authorize привязаны к точным
+D0/doc/plan/metadata и новым действительным независимым решениям. Документы
+принимаются до зависимой операции. update_candidate сам по себе не используется
+для замены document binding.
+
+Append-only registry сохраняет все прежние evidence IDs. Для новых042 v2 evidence
+используются только новые уникальные IDs с prefix issue42-v2-; старые issue42-*
+не переиспользуются даже после invalidate_documents: это E_EVIDENCE_CONFLICT,
+а не основание чистить registry/history или менять API. Prefix — правило новых
+ID этой revision, не способ аутентификации. C45 использует отдельный task и свои
+уникальные IDs. После каждого принятого шага сохраняются реальные revisions/heads.
+
+Все042 v2 переходы выполняются в ТОМ ЖЕ существующем journal42 в worktree
+`/Users/trofimchukden/Desktop/projects/samantha-runtime-diagnostics-worktree`,
+где реально принят v1/F. Git metadata paths в linked worktree являются
+worktree-private. Интегратор получает путь штатным Git-resolved metadata_path
+действующего инструмента и Git rev-parse --git-path для его фактического имени,
+сверяет task42/state/revision/HEAD с сохранённым v1 head и immutable entries.
+Абсолютный внутренний subpath не угадывается. D0 docs-worktree не получает пустой
+journal42 вместо существующей истории. Нельзя копировать, сбрасывать или очищать
+journal ради новой привязки. Git commit objects D0 доступны в общем repository;
+доступность D0 проверяется без смены места журнала. Отдельный task journal45
+может находиться в том же runtime worktree, не заменяя task42 или task39.
+
+Только после actual F acceptance и принятия/authorize точного D0 допускается
+обычный merge D0 в F, образующий G. Для v2 #42 start получает
+first_implementation_sha=G и candidate_sha=G. Это первая зависимая ИНТЕГРАЦИОННАЯ
+операция новой revision, а не первый код диагностического компонента F.
+D0 является предком G; это проверяется настоящим Git. Ни D0, ни новый журнал не
+объявляют разрешение реализации F задним числом. Отдельный journal45 проходит
+свои prepare_spec/prepare_checks/authorize по C45 Bundle D0-bound, затем start
+с first_implementation_sha=G и candidate_sha=G как первой операции C45.
+
+Результаты переходов, actors/provider observations и Git bindings сверяет
+интегратор действующими функциями #31; строки этого документа не являются готовым
+запросом API или подтверждением исполнения. Если реальный state/schema/ancestry
+не допускает названный переход, зависимые действия останавливаются для разбора
+root и независимого reviewer; не подменять IDs, hashes, expected head, документы
+или API ради успеха. Изменений публичных функций/схем/provider не допускается.
+
+После новых exact G checks/CI/review каждый собственный журнал042 v2 и45 может
+достигнуть accepted. Postintegration T подтверждается двумя отдельными отчётами,
+не core integrate/main_ci промежуточной ветки. Journal39 BLOCKED revision8 не
+затрагивается: никакого recover, invalidate или принятия старого M по потомку.
