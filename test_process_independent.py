@@ -831,7 +831,7 @@ class IndependentTransitionTests(ProcessCase):
         self.fx.advance_to("tested")
         self.fx.add_evidence("code_review")
         self.fx.add_evidence("ci")
-        request = {
+        request: JsonObject = {
             "schema_version": 1,
             "bundle": self.fx.bundle(code=True),
             "state": self.fx.state,

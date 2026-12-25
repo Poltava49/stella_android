@@ -83,3 +83,11 @@ GitHub в этой задаче не затрагиваются.
 validate_spec вернул ok=true. Отдельный RED: git-common-dir/tests-32-artifacts/
 role-v2-first-red.log, 1 тест/1 отказ,0,414с. Контроль architect=integrator
 остаётся допустимым в прежнем тесте. Production тестировщиком не изменялся.
+
+
+После production guards fix0dc9779 полный QA6b0b6fb прогон58 тестов завершился
+ровно одним ожидаемым отказом роли v2 (199,473с). Все прежние57 прошли, пропусков
+нет. Лог after-guards-role-still-red-6b0b6fb.log в том же git-common-dir хранилище.
+Отдельно mypy обнаружил только недостающую локальную аннотацию JsonObject в тесте
+проверки formal/external readiness. Добавлена аннотация без изменения runtime или
+ожиданий. Ролевое production-исправление5bd89c7 принимается после этого RED.
