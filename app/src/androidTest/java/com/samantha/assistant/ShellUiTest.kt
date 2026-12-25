@@ -362,9 +362,17 @@ class ShellUiTest {
             val activity = checkNotNull(monitor.getActivitiesInStage(Stage.RESUMED).firstOrNull())
             val view = activity.findViewById<View>(id)
             val visible = Rect()
-            assertTrue("The entire control must be visible", view.getGlobalVisibleRect(visible))
-            assertTrue("The control must not be clipped horizontally", visible.width() >= view.width - 1)
-            assertTrue("The control must not be clipped vertically", visible.height() >= view.height - 1)
+            val shown = view.getGlobalVisibleRect(visible)
+            val scroll = activity.findViewById<android.widget.ScrollView>(R.id.os1_scroll)
+            val config = activity.resources.configuration
+            val geometry = "id=${activity.resources.getResourceEntryName(id)} " +
+                "measured=${view.width}x${view.height} visible=$visible " +
+                "root=${view.rootView.width}x${view.rootView.height} " +
+                "scrollHeight=${scroll?.height} scrollY=${scroll?.scrollY} " +
+                "windowDp=${config.screenWidthDp}x${config.screenHeightDp} font=${config.fontScale}"
+            assertTrue("The entire control must be visible: $geometry", shown)
+            assertTrue("The control must not be clipped horizontally: $geometry", visible.width() >= view.width - 1)
+            assertTrue("The control must not be clipped vertically: $geometry", visible.height() >= view.height - 1)
             val minimum = UiStyle.dp(activity, 48)
             assertTrue("Touch width must be at least48dp", view.width >= minimum)
             assertTrue("Touch height must be at least48dp", view.height >= minimum)

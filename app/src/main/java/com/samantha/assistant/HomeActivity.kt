@@ -32,30 +32,37 @@ class HomeActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Short windows reserve their first viewport for actions rather than decoration.
+        val compactHeight = resources.configuration.screenHeightDp < 480
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val padding = UiStyle.dp(context, 24)
+            val padding = UiStyle.dp(context, if (compactHeight) 16 else 24)
             setPadding(padding, padding, padding, padding)
         }
-        content.addView(UiStyle.heading(TextView(this).apply {
+        val title = UiStyle.heading(TextView(this).apply {
             id = R.id.shell_home_title
             setText(R.string.app_name)
             textAlignment = android.view.View.TEXT_ALIGNMENT_CENTER
-        }, onCoral = true))
-        content.addView(PresenceView(this).apply {
+        }, onCoral = true)
+        val presence = PresenceView(this).apply {
             id = R.id.shell_presence
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, UiStyle.dp(context, 128))
-        })
+        }
+        if (!compactHeight) {
+            content.addView(title)
+            content.addView(presence)
+        }
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         UiStyle.card(panel)
-        panel.addView(UiStyle.heading(TextView(this).apply { setText(R.string.shell_home_greeting) }))
+        val greeting = UiStyle.heading(TextView(this).apply { setText(R.string.shell_home_greeting) })
+        if (!compactHeight) panel.addView(greeting)
         status = UiStyle.text(TextView(this).apply {
             id = R.id.shell_home_status
             accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
             setPadding(0, 0, 0, UiStyle.dp(context, 16))
         }, color = Palette.MUTED)
-        panel.addView(status)
+        if (!compactHeight) panel.addView(status)
         panel.addView(UiStyle.button(Button(this).apply {
             id = R.id.shell_say_button
             setText(R.string.shell_say)
@@ -66,12 +73,22 @@ class HomeActivity : Activity() {
             setText(R.string.llm_title)
             setOnClickListener { startActivity(Intent(this@HomeActivity, LocalAnswerActivity::class.java)) }
         }))
+        if (compactHeight) {
+            panel.addView(greeting)
+            panel.addView(status)
+        }
         panel.addView(UiStyle.text(TextView(this).apply {
             setText(R.string.shell_manual_start)
             setPadding(0, UiStyle.dp(context, 12), 0, 0)
         }, color = Palette.MUTED))
         content.addView(panel)
+        if (compactHeight) {
+            content.addView(title)
+            content.addView(presence)
+        }
         UiStyle.install(this, content, Destination.HOME)
+        // A recreated Home starts with its actions; portrait offsets do not fit a short window.
+        findViewById<android.widget.ScrollView>(R.id.os1_scroll).isSaveEnabled = false
     }
 
     override fun onResume() {
