@@ -17,8 +17,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class VoiceRuntimeDiagnostics(
     private val clock: () -> Long = SystemClock::elapsedRealtime,
     private val sink: (String) -> Unit = { Log.i("SamanthaVoiceRuntimeDiag", it); Unit },
-    private val dispatch: (Runnable) -> Boolean = { Handler(Looper.getMainLooper()).post(it) },
-    private val remove: (Runnable) -> Unit = { Handler(Looper.getMainLooper()).removeCallbacks(it) },
+    private val dispatch: ((Runnable) -> Boolean)? = null,
+    private val remove: ((Runnable) -> Unit)? = null,
     private val await: (CountDownLatch, Long) -> Boolean = { latch, budget -> latch.await(budget, TimeUnit.MILLISECONDS) },
 ) {
     enum class Point { review_wait, test_exit, setup }
@@ -61,7 +61,15 @@ internal class VoiceRuntimeDiagnostics(
         val viewport_height: Int?=null,
         val font_scale: Double?=null,
     )
-    private val started = clock()
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val clockFailed = AtomicBoolean(false)
+    private val started = readClock()
+    private val pid = Process.myPid()
+
+    private fun readClock(): Long? {
+        if (clockFailed.get()) return null
+        return try { clock() } catch (_: Throwable) { clockFailed.set(true); null }
+    }
     private val closing = AtomicBoolean(false)
     private var records = 0
 
@@ -86,10 +94,10 @@ internal class VoiceRuntimeDiagnostics(
                     try { result = views() } catch (_: Throwable) { failed = true }
                     finally { done.countDown() }
                 }
-                val requestStart = clock()
+                val requestStart = checkNotNull(readClock())
                 try {
-                    if (!dispatch(task)) { error = Error.main_unavailable }
-                    else if (!await(done, (2000L - (clock() - requestStart)).coerceIn(0, 2000))) {
+                    if (!(dispatch?.invoke(task) ?: mainHandler.post(task))) { error = Error.main_unavailable }
+                    else if (!await(done, (2000L - (checkNotNull(readClock()) - requestStart)).coerceIn(0, 2000))) {
                         sample = Sample.timeout
                         error = Error.timeout
                     } else if (failed || result == null) {
@@ -101,11 +109,13 @@ internal class VoiceRuntimeDiagnostics(
                     }
                 } finally {
                     cancelled.set(true)
-                    try { remove(task) } catch (_: Throwable) { /* No diagnostic retry. */ }
+                    try { if (remove != null) remove.invoke(task) else if (dispatch == null) mainHandler.removeCallbacks(task) } catch (_: Throwable) { /* No diagnostic retry. */ }
                 }
             }
         } catch (_: Throwable) { sample = Sample.partial; error = Error.read_failed }
-        try { sink(format(snapshot, point, outcome, sample, error)) } catch (_: Throwable) { /* Keep original oracle. */ }
+        val encoded = try { format(snapshot, point, outcome, sample, error) }
+            catch (_: Throwable) { fallback(point, outcome, snapshot.session_present, Error.read_failed) }
+        try { sink(encoded) } catch (_: Throwable) { /* One sink attempt; keep original oracle. */ }
     }
 
     private fun mergeViews(base: Snapshot, view: Snapshot) = base.copy(
@@ -133,6 +143,8 @@ internal class VoiceRuntimeDiagnostics(
     )
 
     fun format(value: Snapshot, point: Point, outcome: Outcome, sample: Sample = Sample.ok, error: Error = Error.none): String {
+        val start = started ?: return fallback(point, outcome, value.session_present, Error.read_failed)
+        val now = readClock() ?: return fallback(point, outcome, value.session_present, Error.read_failed)
         var partial = false
         fun dimension(value: Int?): Int? = value?.takeIf { it in 0..16384 }.also { if (value != null && it == null) partial = true }
         fun coordinate(value: Int?): Int? = value?.takeIf { it in -65536..65536 }.also { if (value != null && it == null) partial = true }
@@ -141,8 +153,8 @@ internal class VoiceRuntimeDiagnostics(
         json.put("case", "voice-question-runtime")
         json.put("point", point.name)
         json.put("outcome", outcome.name)
-        json.put("pid", Process.myPid())
-        json.put("elapsed_ms", (clock() - started).coerceIn(0, 300000))
+        json.put("pid", pid)
+        json.put("elapsed_ms", (now - start).coerceIn(0, 300000))
         json.put("session_present", value.session_present)
         json.put("callback_source_matches_retained", value.callback_source_matches_retained ?: JSONObject.NULL)
         json.put("phase", value.phase?.name ?: JSONObject.NULL)
@@ -180,6 +192,9 @@ internal class VoiceRuntimeDiagnostics(
         json.put("diagnostic_error", error.name)
         val encoded = json.toString()
         return if (encoded.toByteArray(Charsets.UTF_8).size <= 2048) encoded
-        else format(Snapshot(), point, outcome, Sample.unavailable, Error.size_limit)
+        else fallback(point, outcome, value.session_present, Error.size_limit)
     }
+    /** Closed fallback: no serializer/clock recursion and no exception payload. */
+    private fun fallback(point: Point, outcome: Outcome, sessionPresent: Boolean, error: Error): String =
+        """{"schema_version":1,"case":"voice-question-runtime","point":"${point.name}","outcome":"${outcome.name}","pid":$pid,"elapsed_ms":0,"session_present":$sessionPresent,"callback_source_matches_retained":null,"phase":null,"error":null,"callback_entered":0,"callback_exited":0,"dictation_busy":null,"audio_busy":null,"pcm_present":null,"pcm_wiped":null,"qwen_created":0,"qwen_generated":0,"activity_state":null,"permissions_ready":null,"unlocked":null,"input_present":null,"input_nonblank":null,"input_visibility":null,"input_is_shown":null,"input_width":null,"input_height":null,"global_rect_available":null,"global_left":null,"global_top":null,"global_right":null,"global_bottom":null,"ask_present":null,"ask_visibility":null,"ask_enabled":null,"scroll_y":null,"viewport_width":null,"viewport_height":null,"font_scale":null,"sample":"unavailable","diagnostic_error":"${error.name}"}"""
 }

@@ -87,4 +87,41 @@ class VoiceRuntimeDiagnosticsTest {
         assertEquals("fail", json.getString("outcome"))
         assertEquals(1, json.getInt("callback_entered"))
     }
+    @Test fun failedConstructorClockIsNotRetriedAndEmitsClosedFallback() {
+        var calls = 0
+        val output = mutableListOf<String>()
+        val reporter = VoiceRuntimeDiagnostics(clock = { calls++; error("synthetic-private-clock") },
+            sink = { output.add(it) })
+        reporter.report(VoiceRuntimeDiagnostics.Point.setup, VoiceRuntimeDiagnostics.Outcome.unknown,
+            { VoiceRuntimeDiagnostics.Snapshot() })
+        assertEquals(1, calls)
+        assertEquals(1, output.size)
+        val json = JSONObject(output.single())
+        assertEquals("unavailable", json.getString("sample"))
+        assertEquals("read_failed", json.getString("diagnostic_error"))
+        assertEquals("setup", json.getString("point"))
+        assertEquals("unknown", json.getString("outcome"))
+        assertTrue(json.isNull("input_nonblank"))
+        assertFalse(output.single().contains("synthetic-private-clock"))
+    }
+
+    @Test fun laterClockFailureDoesNotRetryFormatterOrSink() {
+        var calls = 0
+        var writes = 0
+        var encoded: String? = null
+        val reporter = VoiceRuntimeDiagnostics(clock = {
+            calls++
+            if (calls == 1) 0L else error("synthetic-private-clock")
+        }, sink = { writes++; encoded = it; error("synthetic-private-sink") })
+        reporter.report(VoiceRuntimeDiagnostics.Point.review_wait, VoiceRuntimeDiagnostics.Outcome.fail,
+            { VoiceRuntimeDiagnostics.Snapshot(session_present = true) })
+        assertEquals(2, calls)
+        assertEquals(1, writes)
+        val json = JSONObject(checkNotNull(encoded))
+        assertEquals("fail", json.getString("outcome"))
+        assertTrue(json.getBoolean("session_present"))
+        assertEquals("unavailable", json.getString("sample"))
+        assertEquals("read_failed", json.getString("diagnostic_error"))
+    }
+
 }
