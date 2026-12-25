@@ -28,10 +28,11 @@ def validate_documents(bundle: dict[str, Any], git: Git, need_plan: bool) -> Non
         roles["tester"],
         roles["integrator"],
     ]
-    if roles["reviewer"] in others or roles["tester"] in [
-        roles["technical_writer"],
-        *roles["developers"],
-    ]:
+    if (
+        roles["reviewer"] in others
+        or roles["technical_writer"] == roles["integrator"]
+        or roles["tester"] in [roles["technical_writer"], *roles["developers"]]
+    ):
         raise Failure("E_ROLE", "/bundle/spec/roles")
     artifact = spec["document"]
     git.document(bundle["document_commit"], artifact["path"], artifact["sha256"])
