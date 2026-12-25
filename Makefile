@@ -1,20 +1,26 @@
-.PHONY: setup format check
+.PHONY: setup format check process-check
+PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_llm_assets.py
+
 setup:
 	uv sync --locked
 
 format: setup
-	.venv/bin/ruff format checks.py test_checks.py tools/prepare_asr_assets.py test_prepare_asr_assets.py tools/prepare_llm_assets.py test_prepare_llm_assets.py
+	.venv/bin/ruff format $(PYTHON_FILES)
 	.venv/bin/python checks.py --format
 
 check: setup
-	.venv/bin/ruff format --check checks.py test_checks.py tools/prepare_asr_assets.py test_prepare_asr_assets.py tools/prepare_llm_assets.py test_prepare_llm_assets.py
-	.venv/bin/ruff check checks.py test_checks.py tools/prepare_asr_assets.py test_prepare_asr_assets.py tools/prepare_llm_assets.py test_prepare_llm_assets.py
-	.venv/bin/mypy --strict checks.py test_checks.py tools/prepare_asr_assets.py test_prepare_asr_assets.py tools/prepare_llm_assets.py test_prepare_llm_assets.py
+	.venv/bin/ruff format --check $(PYTHON_FILES)
+	.venv/bin/ruff check $(PYTHON_FILES)
+	.venv/bin/mypy --strict $(PYTHON_FILES)
 	.venv/bin/python checks.py
-	.venv/bin/coverage run --branch --source=checks,tools.prepare_asr_assets,tools.prepare_llm_assets -m unittest -v test_checks test_prepare_asr_assets test_prepare_llm_assets
+	$(MAKE) process-check
 	.venv/bin/coverage report -m --fail-under=70
 	git diff --check HEAD
 	uv audit --locked
+
+process-check:
+	.venv/bin/python -m tools.process.project --repo .
+	.venv/bin/coverage run --branch --source=checks,tools.process,tools.prepare_asr_assets,tools.prepare_llm_assets -m unittest discover -v
 
 .PHONY: android-check
 android-check:
