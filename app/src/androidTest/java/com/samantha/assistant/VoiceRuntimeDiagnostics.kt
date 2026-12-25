@@ -6,6 +6,8 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.Lifecycle
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.samantha.core.DictationError
 import com.samantha.core.DictationPhase
 import org.json.JSONObject
@@ -126,8 +128,20 @@ internal class VoiceRuntimeDiagnostics(
         try { sink(encoded) } catch (_: Throwable) { /* One sink attempt; keep original oracle. */ }
     }
 
-    fun sampleViews(activity: android.app.Activity?, state: Lifecycle.State): Snapshot {
+    /** Pure mapping of the instrumentation monitor's stage to the closed lifecycle vocabulary. */
+    fun lifecycleState(stage: Stage): Lifecycle.State = when (stage) {
+        Stage.PRE_ON_CREATE -> Lifecycle.State.INITIALIZED
+        Stage.CREATED, Stage.STOPPED, Stage.RESTARTED -> Lifecycle.State.CREATED
+        Stage.STARTED, Stage.PAUSED -> Lifecycle.State.STARTED
+        Stage.RESUMED -> Lifecycle.State.RESUMED
+        Stage.DESTROYED -> Lifecycle.State.DESTROYED
+    }
+
+    fun sampleViews(activity: android.app.Activity?, state: Lifecycle.State? = null): Snapshot {
         val target = activity ?: return Snapshot(view_observer_available = false, activity_state = state)
+        // Unlike ActivityScenario.state, this existing main-thread lookup never waits for idle.
+        // The optional state is only useful for missing-observer tests, never a real Activity override.
+        val observedState = lifecycleState(ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(target))
         val input = target.findViewById<android.widget.EditText>(R.id.voice_question_input)
         val ask = target.findViewById<android.widget.Button>(R.id.voice_question_ask)
         val rectangle = android.graphics.Rect()
@@ -146,7 +160,7 @@ internal class VoiceRuntimeDiagnostics(
             else -> null
         }
         return VoiceRuntimeDiagnostics.Snapshot(
-            activity_state = state,
+            activity_state = observedState,
             permissions_ready = listOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.BLUETOOTH_CONNECT,
                 android.Manifest.permission.POST_NOTIFICATIONS).all { target.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED },
             unlocked = !target.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked,

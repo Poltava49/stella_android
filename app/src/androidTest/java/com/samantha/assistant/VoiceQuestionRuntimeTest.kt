@@ -129,7 +129,7 @@ class VoiceQuestionRuntimeTest {
                     Until.hasObject(By.res(context.packageName, "voice_question_input").text(java.util.regex.Pattern.compile("""(?s).*\S.*"""))), 45_000)
                 diagnostics.report(VoiceRuntimeDiagnostics.Point.review_wait,
                     if (reviewObserved) VoiceRuntimeDiagnostics.Outcome.pass else VoiceRuntimeDiagnostics.Outcome.fail,
-                    ::baseSnapshot, { diagnostics.sampleViews(liveActivity, scenario.state) })
+                    ::baseSnapshot, { diagnostics.sampleViews(liveActivity) })
                 assertTrue("Real Vosk must publish a review through the production callback", reviewObserved)
                 scenario.onActivity { activity ->
                     val input = activity.findViewById<EditText>(R.id.voice_question_input)
@@ -168,7 +168,7 @@ class VoiceQuestionRuntimeTest {
                 } finally {
                     diagnostics.report(VoiceRuntimeDiagnostics.Point.test_exit,
                         if (bodyPassed) VoiceRuntimeDiagnostics.Outcome.pass else VoiceRuntimeDiagnostics.Outcome.fail,
-                        ::baseSnapshot, { diagnostics.sampleViews(liveActivity, scenario.state) })
+                        ::baseSnapshot, { diagnostics.sampleViews(liveActivity) })
                     diagnostics.close()
                     liveActivity = null
                 }

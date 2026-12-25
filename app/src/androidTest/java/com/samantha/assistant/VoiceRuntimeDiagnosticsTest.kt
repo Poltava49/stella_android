@@ -142,4 +142,20 @@ class VoiceRuntimeDiagnosticsTest {
         assertFalse(json.has("view_observer_available"))
     }
 
+    @Test fun allMonitorStagesMapToClosedLifecycleStates() {
+        val reporter = VoiceRuntimeDiagnostics(clock = { 0 })
+        val expected = mapOf(
+            androidx.test.runner.lifecycle.Stage.PRE_ON_CREATE to androidx.lifecycle.Lifecycle.State.INITIALIZED,
+            androidx.test.runner.lifecycle.Stage.CREATED to androidx.lifecycle.Lifecycle.State.CREATED,
+            androidx.test.runner.lifecycle.Stage.STARTED to androidx.lifecycle.Lifecycle.State.STARTED,
+            androidx.test.runner.lifecycle.Stage.RESUMED to androidx.lifecycle.Lifecycle.State.RESUMED,
+            androidx.test.runner.lifecycle.Stage.PAUSED to androidx.lifecycle.Lifecycle.State.STARTED,
+            androidx.test.runner.lifecycle.Stage.STOPPED to androidx.lifecycle.Lifecycle.State.CREATED,
+            androidx.test.runner.lifecycle.Stage.RESTARTED to androidx.lifecycle.Lifecycle.State.CREATED,
+            androidx.test.runner.lifecycle.Stage.DESTROYED to androidx.lifecycle.Lifecycle.State.DESTROYED,
+        )
+        assertEquals(androidx.test.runner.lifecycle.Stage.values().toSet(), expected.keys)
+        expected.forEach { (stage, state) -> assertEquals(state, reporter.lifecycleState(stage)) }
+    }
+
 }
