@@ -52,16 +52,21 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Build APKs before starting emulator
         run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Prepare pinned Qwen only for real JNI test
+        run: CI=true python3 tools/prepare_llm_assets.py --qwen-output .llm-cache/qwen-ci.gguf
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 33
-          disk-size: 2048M
+          disk-size: 4096M
           emulator-boot-timeout: 300
           arch: x86_64
           target: google_apis
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: make ui-check
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4096
+          script: |
+            adb push .llm-cache/qwen-ci.gguf /data/local/tmp/samantha-qwen-ci.gguf
+            adb shell chmod 644 /data/local/tmp/samantha-qwen-ci.gguf
+            make ui-check
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

@@ -60,7 +60,13 @@ class SettingsActivity : Activity() {
         val about = card(content, R.string.shell_design_title)
         about.addView(UiStyle.text(TextView(this).apply { setText(R.string.shell_design_credit) }))
         action(about, R.id.shell_license_button, R.string.shell_license) {
-            val notice = resources.openRawResource(R.raw.os1_license).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val notice = listOf(
+                "OS1 interface" to R.raw.os1_license,
+                "llama.cpp" to R.raw.llama_license,
+                "Qwen3" to R.raw.qwen_license,
+            ).joinToString("\n\n") { (name, resource) ->
+                name + "\n\n" + resources.openRawResource(resource).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            }
             dialog?.dismiss()
             dialog = AlertDialog.Builder(this)
                 .setTitle(R.string.shell_license)

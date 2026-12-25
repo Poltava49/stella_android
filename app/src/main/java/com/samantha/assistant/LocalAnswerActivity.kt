@@ -1,0 +1,149 @@
+package com.samantha.assistant
+
+import android.app.Activity
+import android.app.KeyguardManager
+import android.content.Intent
+import android.os.Bundle
+import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/** Text-only local inference; no access to notes, audio, network or command execution. */
+class LocalAnswerActivity : Activity() {
+    private lateinit var question: EditText
+    private lateinit var answer: TextView
+    private lateinit var status: TextView
+    private lateinit var ask: Button
+    private lateinit var install: Button
+    private lateinit var delete: Button
+    private lateinit var stop: Button
+    private val coordinator by lazy { LocalLlmCoordinator.get(applicationContext) }
+    private var subscription: Long? = null
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(null)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
+        UiStyle.card(layout)
+        layout.addView(UiStyle.heading(TextView(this).apply { setText(R.string.llm_title) }))
+        layout.addView(UiStyle.text(TextView(this).apply { setText(R.string.llm_intro) }))
+        layout.addView(UiStyle.text(TextView(this).apply { setText(R.string.llm_model_instruction) }, 14f))
+        install = button(R.id.llm_install, R.string.llm_install) {
+            if (unlocked() && !coordinator.snapshot().busy) {
+                try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }, DOCUMENT) } catch (_: android.content.ActivityNotFoundException) {
+                    status.setText(R.string.llm_error)
+                }
+            }
+        }
+        layout.addView(install)
+        delete = button(R.id.llm_delete, R.string.llm_delete) { subscription?.let { coordinator.delete(it) } }
+        layout.addView(delete)
+        question = EditText(this).apply {
+            id = R.id.llm_question
+            setHint(R.string.llm_question_hint)
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 2
+            maxLines = 5
+            UiStyle.field(this)
+        }
+        layout.addView(question)
+        ask = button(R.id.llm_ask, R.string.llm_ask) {
+            if (unlocked()) subscription?.let {
+                answer.text = ""
+                coordinator.answer(it, question.text.toString())
+            }
+        }
+        UiStyle.button(ask, primary = true)
+        layout.addView(ask)
+        stop = button(R.id.llm_stop, R.string.llm_stop) { coordinator.cancel() }
+        layout.addView(stop)
+        status = UiStyle.text(TextView(this).apply {
+            id = R.id.llm_status
+            isSaveEnabled = false
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }, 14f, Palette.MUTED)
+        layout.addView(status)
+        answer = UiStyle.text(TextView(this).apply {
+            id = R.id.llm_answer
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            setTextIsSelectable(false)
+        }, 18f)
+        layout.addView(answer)
+        UiStyle.install(this, layout)
+    }
+    override fun onStart() {
+        super.onStart()
+        subscription = coordinator.subscribe { state, text ->
+            if (subscription == null || !unlocked()) return@subscribe
+            ask.isEnabled = !state.busy && state.installed
+            install.isEnabled = !state.busy
+            delete.isEnabled = !state.busy && state.installed
+            stop.isEnabled = state.busy && state.status != LocalLlmCoordinator.Status.STOPPING
+            question.isEnabled = !state.busy
+            status.setText(when (state.status) {
+                LocalLlmCoordinator.Status.IDLE -> if (state.installed) R.string.llm_ready else R.string.llm_missing
+                LocalLlmCoordinator.Status.BUSY -> R.string.llm_busy
+                LocalLlmCoordinator.Status.STOPPING -> R.string.llm_stopping
+                LocalLlmCoordinator.Status.DONE -> R.string.llm_done
+                LocalLlmCoordinator.Status.LIMIT -> R.string.llm_limit
+                LocalLlmCoordinator.Status.CANCELLED -> R.string.llm_cancelled
+                LocalLlmCoordinator.Status.OVERFLOW -> R.string.llm_overflow
+                LocalLlmCoordinator.Status.ERROR -> R.string.llm_error
+                LocalLlmCoordinator.Status.INSTALLED -> R.string.llm_installed
+                LocalLlmCoordinator.Status.DELETED -> R.string.llm_deleted
+                LocalLlmCoordinator.Status.INVALID -> R.string.llm_invalid
+            })
+            if (text != null) answer.text = text
+        }
+    }
+    override fun onStop() {
+        subscription?.let { coordinator.unsubscribe(it) }
+        subscription = null
+        question.text.clear()
+        answer.text = ""
+        super.onStop()
+    }
+    override fun onSaveInstanceState(outState: Bundle) { /* Deliberately save no private screen state. */ }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus && !unlocked() && ::question.isInitialized) {
+            subscription?.let { coordinator.cancel(it) }
+            question.text.clear()
+            answer.text = ""
+        }
+    }
+    @Deprecated("Platform document picker compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == DOCUMENT) {
+            val uri = data?.data
+            // Result may arrive before onStart; defer only this explicit selection, never inference.
+            if (resultCode == RESULT_OK && uri != null && unlocked()) window.decorView.post {
+                if (!isFinishing && unlocked()) subscription?.let { coordinator.install(it, uri) }
+            }
+        }
+    }
+    private fun unlocked() = !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    private fun button(viewId: Int, title: Int, action: () -> Unit) = Button(this).apply {
+        id = viewId
+        setText(title)
+        isSaveEnabled = false
+        setOnClickListener { if (unlocked()) action() }
+        UiStyle.button(this)
+    }
+    companion object { private const val DOCUMENT = 2501 }
+}
