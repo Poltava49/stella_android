@@ -149,6 +149,25 @@ production в самом expected oracle. Receipt не включает собс
 PROJECT-01–07 дополняют CI-01/02/03 и выполняются отдельным тестировщиком после
 интеграции #33; они не заменяют фактический completed run и независимое ревью.
 
+## Точная workflow policy: отрицательные образцы
+
+WF-01–10 дополняют FLOW-01 и CI-01/02/04. Каждый образец меняет одно условие
+валидного workflow в временной копии. Ожидается непустая ошибка validate_project
+с путём .github/workflows/check.yml, CLI1; YAML не исполняется.
+
+| ID | Единственное изменение | Ожидаемый результат |
+| --- | --- | --- |
+| WF-01 | run: make check заменить на run: true или оставить make check только комментарием | Отказ; комментарий не считается запуском |
+| WF-02 | Добавить if/continue-on-error на job либо step, needs/defaults/отдельный shell | Отказ неизвестного обходного поля закрытого job/step |
+| WF-03 | make check дополнить `|| true`, multiline shell или дополнительной командой | Отказ точного run policy |
+| WF-04 | Checkout ref заменить main/merge SHA/иным выражением | Отказ; принимается только явный PR head SHA expression |
+| WF-05 | fetch-depth убрать/дать1/датьfalse либо persist-credentials сделатьtrue | Отказ; depth0 — integer, false не int; credentials=false |
+| WF-06 | Root permissions расширить до write; дополнительному job дать write | Отказ расширения полномочий |
+| WF-07 | Использовать floating action tag/не40hex pin в check либо дополнительном Android job | Отказ; для check нужен точный accepted checkout SHA |
+| WF-08 | Удалить/изменить timeout-minutes или runs-on; изменить uv pin, число/порядок трёх steps | Отказ точной policy |
+| WF-09 | Duplicate YAML key, malformed YAML, неизвестный корневой ключ или изменённые triggers | Отказ безопасного loader/policy; дубликат не перекрывает первый ключ |
+| WF-10 | Добавить допустимый Android job с contents:read и uses40hex при прежнем точном check | Положительный образец принимается; policy не запрещает существующие Android-проверки |
+
 ## Реальная интеграционная проверка
 
 ACTUAL-01 выполняется интегратором после завершения CI и независимого ревью.

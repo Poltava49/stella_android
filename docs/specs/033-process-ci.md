@@ -113,6 +113,36 @@ submake и coverage report≥70/diff/audit. Повторного полного 
 Setup сохраняет `uv sync --locked`. Применимые дополнительные Android-targets не
 требуют выполнения для инфраструктурной задачи и не отключаются этим изменением.
 
+## Проверка workflow
+
+`validate_project` также разбирает `.github/workflows/check.yml` безопасным YAML loader
+без duplicate keys и проверяет policy ниже. Невалидный YAML, неизвестный обходной
+ключ в контрольном job/step или несовпадение policy — ошибка с путём workflow.
+Это дополняет прежнюю checks.valid_workflow, не отменяя её условий.
+
+Корневые поля — name/on/permissions/jobs, без defaults/условных обходов. Триггеры
+сохраняются точно: pull_request без фильтров, push.branches=[main], workflow_dispatch.
+Permissions строго `{contents: read}`. Jobs содержит check; дополнительные Android
+jobs допустимы, но не расширяют permissions, все их uses закреплены40hexSHA.
+Job check имеет ровно runs-on=ubuntu-24.04, timeout-minutes=5 и steps; нет if,
+continue-on-error, needs, defaults, отдельного shell или переопределения permissions.
+
+Steps check — ровно три записи и в следующем порядке:
+
+1. `{uses, with}`: uses=`actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683`;
+   with содержит ровно ref=`${{ github.event.pull_request.head.sha || github.sha }}`,
+   persist-credentials=false и fetch-depth=0 (int, неbool).
+2. `{run}` с точным `pipx install uv==0.11.13`.
+3. `{run}` с точным `make check`.
+
+Никакие if/continue-on-error/другиеполя шага, `|| true`, multiline shell, `run: true`,
+другая ветка checkout, shallow fetch, write permissions, плавающие actions и снятый
+лимит не засчитываются. Комментарий с make check не является вызовом. Для дополнительных
+jobs разрешены существующие Android-проверки; их явные permissions, если указаны,
+не могут расширять root contents:read; каждой uses требуется immutable40hexpin.
+Проверка конкретного policy не доказывает смысловую корректность произвольного
+скрипта Make или независимость reviewer — это остаётся предметом ревью и тестов.
+
 ## Доверенные доказательства
 
 Пять операций #31 не доверяют полю JSON `verified` или `ci=success`. API-провайдер
