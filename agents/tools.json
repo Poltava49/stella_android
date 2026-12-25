@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "operations": [
+    "validate_spec",
+    "validate_test_plan",
+    "check_transition",
+    "record_evidence",
+    "verify_candidate"
+  ],
+  "roles": {
+    "technical-writer": {
+      "instructions": "agents/technical-writer/INSTRUCTIONS.md",
+      "tools_doc": "agents/technical-writer/TOOLS.md",
+      "operations": [
+        "validate_spec",
+        "check_transition",
+        "record_evidence"
+      ]
+    },
+    "architect": {
+      "instructions": "agents/architect/INSTRUCTIONS.md",
+      "tools_doc": "agents/architect/TOOLS.md",
+      "operations": [
+        "validate_spec",
+        "validate_test_plan",
+        "check_transition",
+        "record_evidence"
+      ]
+    },
+    "developer": {
+      "instructions": "agents/developer/INSTRUCTIONS.md",
+      "tools_doc": "agents/developer/TOOLS.md",
+      "operations": [
+        "validate_spec",
+        "validate_test_plan",
+        "check_transition",
+        "record_evidence"
+      ]
+    },
+    "tester": {
+      "instructions": "agents/tester/INSTRUCTIONS.md",
+      "tools_doc": "agents/tester/TOOLS.md",
+      "operations": [
+        "validate_spec",
+        "validate_test_plan",
+        "check_transition",
+        "record_evidence",
+        "verify_candidate"
+      ]
+    },
+    "reviewer": {
+      "instructions": "agents/reviewer/INSTRUCTIONS.md",
+      "tools_doc": "agents/reviewer/TOOLS.md",
+      "operations": [
+        "validate_spec",
+        "validate_test_plan",
+        "check_transition",
+        "record_evidence",
+        "verify_candidate"
+      ]
+    },
+    "integrator": {
+      "instructions": "agents/integrator/INSTRUCTIONS.md",
+      "tools_doc": "agents/integrator/TOOLS.md",
+      "operations": [
+        "validate_spec",
+        "validate_test_plan",
+        "check_transition",
+        "record_evidence",
+        "verify_candidate"
+      ]
+    }
+  }
+}

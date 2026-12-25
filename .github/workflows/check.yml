@@ -15,5 +15,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - run: pipx install uv==0.11.13
       - run: make check
