@@ -87,7 +87,8 @@ locks и не запускать worker barriers или дополнительн
 
 Для main-thread sample post используется общий лимит2000мс на одну попытку,
 без бесконечного runOnMainSync/onActivity ожидания. При отказе/таймауте остаются
-безопасные non-view поля и viewSample=unavailable/timeout. Поздний task после
+безопасные non-view поля; существующие sample/diagnostic_error отражают
+unavailable/timeout, все ненаблюдённые view-поля равны null. Поля viewSample нет. Поздний task после
 таймаута/начала close проверяет test-local отмену и не читает Activity. Не ждать
 его повторно. Эти2000мс не продлевают45000/30000/300000мс deadlines и не разрешают
 перезапуск операции. Diagnostic path не меняет production state и scheduling gates.
@@ -100,6 +101,11 @@ snapshot и6144 bytes/case. Никаких files/screenshots/view hierarchy dump
 
 - schema_version=1, case="voice-question-runtime", point=review_wait/test_exit/setup;
 - sample=ok/partial/unavailable/timeout, outcome=pass/fail/unknown;
+  outcome для review_wait — сохранённый результат исходного wait: true→pass,
+  false→fail. Для test_exit — исходный исход тела до close: нормальное завершение
+  всех assertions→pass, выход с исходным Throwable→fail. Для setup или
+  ненаблюдаемого исхода — unknown. Это не итог suite, не диагноз и не вывод о
+  первопричине; reporter не меняет данный результат.
 - pid; elapsed_ms относительно старта case; все времена0..300000;
 - session_present, callback_source_matches_retained, phase, error;
 - callback_entered, callback_exited; целые saturating counters0..1000;

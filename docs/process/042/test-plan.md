@@ -4,15 +4,15 @@
 Тестировщик: process_tester, отдельно от разработчика diagnostic helper и runtime-теста.
 Исходная база: 32d60736315ada0f5eee6d669b5b7e1c1a15cbec (M), target integration/android-process.
 Дерево M равно 15f2586c18435088f905854135f8a84f91c7d0bc, но результат CI не наследуется.
-Спецификация: docs/specs/042-runtime-diagnostics.md v1, точные draft bytes
-SHA-256 863fdf0604da178088a8e8f6db8d8d66822c0e6651c513c946db91acb63c565b.
+Спецификация: docs/specs/042-runtime-diagnostics.md v2, точные draft bytes
+SHA-256 88799709bb7c85ec48bd65cfc2348e3414e8cf7f80f516065b553a76b6cfca24.
 Канонический план: docs/process/042/test-plan.md. Полный doccommit SHA обоих
 документов фиксирует интегратор до кода; изменение spec требует пересверки плана.
 Прочитаны AGENTS.md, фактические agents/tester/INSTRUCTIONS.md и agents/tester/TOOLS.md
 в samantha-android-process-worktree (пути найдены rg --files agents), шаблон плана.
-Источник причинного анализа: /tmp/samantha-39-runtime-cause-tester.md.
+Источник причинного анализа: независимый tester-отчёт об отказе #39 в private Git artifacts.
 Независимый reviewer должен принять точные spec+plan до реализации; автор плана
-не принимает ни свой план, ни реализацию единолично. Сейчас разрешён только этот /tmp-файл.
+не принимает ни свой план, ни реализацию единолично. Сейчас разрешён только проект плана.
 
 ## Что план доказывает
 
@@ -77,14 +77,14 @@ Fake dispatcher/clock/sink/observer применяются только к test-
 | AC-01 | KEEP01: независимый diff и baseline inventory | Только разрешённые test/doc paths; все исходные assertions и порядок semantic boundaries сохранены |
 | AC-01 | KEEP02: проверить исходный UiDevice.wait selector resource voice_question_input/nonblank TEXT, ровно 45000ms, затем исходный assert | Результат исходного wait используется неизменным один раз. Прямой view/counter не заменяет oracle; false падает даже при nonblank direct view |
 | AC-01 | KEEP03: real WAV/Vosk/coordinator/showProposal, edit→explicit ask→real Qwen/JNI; decode30s/test300s/Qwen120s; guards/cancel/owner | Нет fake runtime, sleeps/retries/второго decode/wait/новой прокрутки, tick/canPresent из reporter, ослабления cancellation или скрытия ошибок |
-| AC-02 | SNAP01: controlled wait=true и wait=false, зафиксировать trace event order; затем late assertion failure | review_wait попытка сразу после wait до исходного assert; test_exit попытка до scenario.close и внешних cancel/shutdown/wipe; success и failure обе наблюдаемы |
+| AC-02 | SNAP01: controlled wait=true и wait=false, зафиксировать trace event order; затем late assertion failure | review_wait попытка сразу после wait до исходного assert: outcome=pass только при original wait=true, fail при false. test_exit до scenario.close и внешнего cleanup: normal body→pass, исходный Throwable→fail. setup/ненаблюдаемое→unknown; это не итог suite/rootcause |
 | AC-02 | SNAP02: callback entered/exited trace: normal, original showProposal throws, snapshot-reader throws | entered перед исходным вызовом, exited в finally; ровно один showProposal; исходное callback exception не проглатывается; reporter не вызывает callback |
 | AC-02 | SNAP03: два разных session references/token association и свежие counters двух case | Snapshot относится к удержанному owner реального reserve/bind/decode. Same reference=true, foreign=false; отсутствующая session_present=false, ненаблюдаемая association=null; owner token не публикуется. Между case нет накопления |
 | AC-02 | SNAP04: setup fails до scenario/session; partial setup после scenario до session; success/full failure | Не более 3 записей/case; setup запись unavailable не притворяется activity snapshot. Если scenario жив, finally пытается test_exit. Места наблюдения не переносятся за cleanup |
 | AC-03 | FAIL01: original AssertionError A и RuntimeException B; observer/main/sink/serializer бросают отдельный E | Исходный A/B по identity остаётся первичным; reporter E не заменяет, не поглощает и не превращает fail в pass. При отсутствии исходной ошибки reporter не бросает E в callback/test |
 | AC-03 | FAIL02: controlled main dispatcher выполняет sample сейчас, не выполняет до budget, выполняет запоздало после timeout/close | Одна попытка ≤2000ms общего budget; non-view часть доступна, sample/diagnostic_error отражают unavailable/timeout, view поля null по закрытой схеме; поздний task не читает Activity. Нет второго ожидания, idle wait, barrier, production lock |
 | AC-03 | FAIL03: отмена test-local task на close; view accessor считает чтения; sink/read failure в обоих snapshot points | Чтения только main thread и только до разрешённой живой границы; pending task отменён; no view writes/scroll/requests/permissions callback. Original operation не перезапускается |
-| AC-03 | FAIL04: original wait=false при completed session, callback_entered/exited=1, nonblank=true | Исходный assertion всё равно FAIL; snapshot помогает различить boundary, но не чинит исторический дефект. Детерминированный reporter test не выдаётся за causal runtime reproduction |
+| AC-03 | FAIL04: original wait=false при completed session, callback_entered/exited=1, nonblank=true | Исходный assertion всё равно FAIL и review_wait.outcome=fail независимо от completed/nonblank/counters. test_exit с этим Throwable→fail; setup/ненаблюдаемое→unknown. Никакой outcome не означает suite PASS или установленную historicalcause; synthetic test не causal runtime reproduction |
 | AC-04 | SAFE01: независимый JSON parser/type oracle и static audit типизированного DTO/serializer | DTO принимает только enums/bounded primitives/null; нет API String/Map/Any/Throwable/View/Session/buffers. Все закрытые ключи ровно один раз, фиксированный tag SamanthaVoiceRuntimeDiag, schema_version1/case constant; нет arrays/nested objects/extra keys |
 | AC-04 | SAFE02: synthetic view/exception observer с sentinel text/path/message; formatter получает только разрешённые typed metadata | Ни sentinel, его length/hash, raw buffer, путь, message/stack или token не содержатся в любом diagnostic value/log. Проверяется точный tag output, включая fallback; тест не логирует сам sentinel |
 | AC-04 | SAFE03: numeric boundaries: counters0/1000/1001/negative; dimensions0/16384/outside; coords−65536/65536/outside; finite font0.1/10/NaN/Inf/outside; elapsed0/300000/outside; PID | Saturation counters; invalid geometry→null/partial, unknown enum не toString; font≤2decimals, finite; времена ограничены, positive PID. Неизвестное не заменяется false/0/success |
