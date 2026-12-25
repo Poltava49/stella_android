@@ -24,7 +24,7 @@
     <string name="shell_diagnostics">Открыть диагностику</string>
     <string name="shell_design_title">Оформление</string>
     <string name="shell_design_credit">На основе OS1 · Nicholas Vasilescu. Адаптация для Саманты.</string>
-    <string name="shell_license">Лицензия MIT</string>
+    <string name="shell_license">Лицензии</string>
     <string name="shell_close">Закрыть</string>
     <string name="shell_settings_unavailable">Не удалось открыть настройки. Откройте настройки Android вручную.</string>
 </resources>

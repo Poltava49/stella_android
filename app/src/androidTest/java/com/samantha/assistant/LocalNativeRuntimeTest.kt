@@ -55,13 +55,21 @@ class LocalNativeRuntimeTest {
         val next = native.create()
         try {
             assertTrue(native.load(next, tiny().absolutePath))
-            val callback = object : NativeLlm.Callback { override fun onBytes(bytes: ByteArray) { fail("Invalid call emitted output") } }
+            // JNI deliberately converts Java callback exceptions into error code 4.
+            // Count outside that exception boundary so an unwanted callback cannot pass as rejection.
+            var unexpectedCallbacks = 0
+            val callback = object : NativeLlm.Callback { override fun onBytes(bytes: ByteArray) { unexpectedCallbacks++ } }
             assertEquals(4, native.generate(next, byteArrayOf(65), 0, callback))
+            assertEquals("Rejected requests must emit no output", 0, unexpectedCallbacks)
             assertEquals(4, native.generate(next, byteArrayOf(65), 257, callback))
+            assertEquals("Rejected requests must emit no output", 0, unexpectedCallbacks)
             assertEquals(4, native.generate(next, byteArrayOf(0xFF.toByte()), 32, callback))
+            assertEquals("Rejected requests must emit no output", 0, unexpectedCallbacks)
             assertEquals(3, native.generate(next, "Once ".repeat(3000).toByteArray(), 32, callback))
+            assertEquals("Rejected requests must emit no output", 0, unexpectedCallbacks)
             native.cancel(next)
             assertEquals(2, native.generate(next, byteArrayOf(65), 32, callback))
+            assertEquals("Rejected requests must emit no output", 0, unexpectedCallbacks)
         } finally { native.close(next) }
         native.cancel(next)
         native.close(next)
