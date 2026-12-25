@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -21,6 +23,15 @@ class LocalAnswerActivity : Activity() {
     private lateinit var install: Button
     private lateinit var delete: Button
     private lateinit var stop: Button
+    private lateinit var voiceQuestion: Button
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val refresh = object : Runnable {
+        override fun run() {
+            if (subscription == null) return
+            render(coordinator.snapshot(), null)
+            uiHandler.postDelayed(this, 100)
+        }
+    }
     private val coordinator by lazy { LocalLlmCoordinator.get(applicationContext) }
     private var subscription: Long? = null
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,8 +46,13 @@ class LocalAnswerActivity : Activity() {
         layout.addView(UiStyle.heading(TextView(this).apply { setText(R.string.llm_title) }))
         layout.addView(UiStyle.text(TextView(this).apply { setText(R.string.llm_intro) }))
         layout.addView(UiStyle.text(TextView(this).apply { setText(R.string.llm_model_instruction) }, 14f))
+        voiceQuestion = button(R.id.llm_voice_question, R.string.voice_question_title) {
+            if (canStart()) startActivity(Intent(this, VoiceInputActivity::class.java)
+                .putExtra(VoiceInputActivity.EXTRA_LOCAL_QUESTION, true))
+        }
+        layout.addView(voiceQuestion)
         install = button(R.id.llm_install, R.string.llm_install) {
-            if (unlocked() && !coordinator.snapshot().busy) {
+            if (canStart()) {
                 try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
@@ -46,7 +62,7 @@ class LocalAnswerActivity : Activity() {
             }
         }
         layout.addView(install)
-        delete = button(R.id.llm_delete, R.string.llm_delete) { subscription?.let { coordinator.delete(it) } }
+        delete = button(R.id.llm_delete, R.string.llm_delete) { if (canStart()) subscription?.let { coordinator.delete(it) } }
         layout.addView(delete)
         question = EditText(this).apply {
             id = R.id.llm_question
@@ -61,7 +77,7 @@ class LocalAnswerActivity : Activity() {
         }
         layout.addView(question)
         ask = button(R.id.llm_ask, R.string.llm_ask) {
-            if (unlocked()) subscription?.let {
+            if (canStart()) subscription?.let {
                 answer.text = ""
                 coordinator.answer(it, question.text.toString())
             }
@@ -87,14 +103,23 @@ class LocalAnswerActivity : Activity() {
     }
     override fun onStart() {
         super.onStart()
-        subscription = coordinator.subscribe { state, text ->
-            if (subscription == null || !unlocked()) return@subscribe
-            ask.isEnabled = !state.busy && state.installed
-            install.isEnabled = !state.busy
-            delete.isEnabled = !state.busy && state.installed
-            stop.isEnabled = state.busy && state.status != LocalLlmCoordinator.Status.STOPPING
-            question.isEnabled = !state.busy
-            status.setText(when (state.status) {
+        subscription = coordinator.subscribe { state, text -> render(state, text) }
+        uiHandler.post(refresh)
+    }
+    private fun render(state: LocalLlmCoordinator.State, text: String?) {
+        if (subscription == null || !unlocked()) return
+        val idle = canStart()
+        ask.isEnabled = idle && state.installed
+        install.isEnabled = idle
+        delete.isEnabled = idle && state.installed
+        voiceQuestion.isEnabled = idle
+        stop.isEnabled = state.busy && state.status != LocalLlmCoordinator.Status.STOPPING
+        question.isEnabled = !state.busy
+        status.setText(when {
+            InferenceRuntime.isQuarantined() -> R.string.inference_cleanup_error
+            AudioRuntime.ownership.snapshot.quarantined -> R.string.speech_cleanup_error
+            !state.busy && (InferenceRuntime.isBusy() || AudioRuntime.isBusy()) -> R.string.voice_busy
+            else -> when (state.status) {
                 LocalLlmCoordinator.Status.IDLE -> if (state.installed) R.string.llm_ready else R.string.llm_missing
                 LocalLlmCoordinator.Status.BUSY -> R.string.llm_busy
                 LocalLlmCoordinator.Status.STOPPING -> R.string.llm_stopping
@@ -106,11 +131,14 @@ class LocalAnswerActivity : Activity() {
                 LocalLlmCoordinator.Status.INSTALLED -> R.string.llm_installed
                 LocalLlmCoordinator.Status.DELETED -> R.string.llm_deleted
                 LocalLlmCoordinator.Status.INVALID -> R.string.llm_invalid
-            })
-            if (text != null) answer.text = text
-        }
+            }
+        })
+        if (text != null) answer.text = text
     }
+    private fun canStart(): Boolean = unlocked() && !coordinator.snapshot().busy &&
+        !InferenceRuntime.isBusy() && !AudioRuntime.isBusy() && !AudioRuntime.ownership.snapshot.quarantined
     override fun onStop() {
+        uiHandler.removeCallbacks(refresh)
         subscription?.let { coordinator.unsubscribe(it) }
         subscription = null
         question.text.clear()
@@ -133,7 +161,7 @@ class LocalAnswerActivity : Activity() {
             val uri = data?.data
             // Result may arrive before onStart; defer only this explicit selection, never inference.
             if (resultCode == RESULT_OK && uri != null && unlocked()) window.decorView.post {
-                if (!isFinishing && unlocked()) subscription?.let { coordinator.install(it, uri) }
+                if (!isFinishing && canStart()) subscription?.let { coordinator.install(it, uri) }
             }
         }
     }

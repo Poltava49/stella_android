@@ -80,6 +80,10 @@ class AudioDiagnosticService : Service() {
     private val dispatcher = CaptureRequestDispatcher(ownerToken)
     @Volatile private var handedOff = false
     @Volatile private var voice: DictationSession? = null
+    @Volatile private var captureQueued = false
+    @Volatile private var captureAcknowledged = false
+    // Only the audio looper acquires resources; an ownership rejection has nothing of ours to release.
+    @Volatile private var captureResourcesAcquired = false
     private val samples = ShortArray(1600)
     private val devicesCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
@@ -210,18 +214,34 @@ class AudioDiagnosticService : Service() {
                     .build()
                 // Foreground promotion must not wait behind any old native audio cleanup.
                 startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-            }, enqueueCapture = {
-                handler.post {
+            }, enqueueCapture = enqueue@ {
+                if (request != null) {
+                    if (!DictationCoordinator.captureEnqueued(request, ownerToken)) {
+                        stopSelf()
+                        return@enqueue
+                    }
+                    captureQueued = true
+                }
+                val posted = handler.post {
                     if (destroyed) {
                         if (token != null) DictationCoordinator.reject(token, DictationError.CAPTURE_ERROR)
+                        acknowledgeCaptureCleanup(true)
+                        return@post
+                    }
+                    // A queued request may be cancelled before the audio looper sees it.
+                    if (request != null && DictationCoordinator.find(request.token) !== request) {
+                        acknowledgeCaptureCleanup(true)
+                        stopSelf()
                         return@post
                     }
                     val kind = if (request == null) AudioKind.DIAGNOSTIC else AudioKind.DICTATION
                     if (!ownership.acquire(ownerToken, kind)) {
                         if (token != null) DictationCoordinator.reject(token, DictationError.BUSY)
+                        acknowledgeCaptureCleanup(true)
                         stopSelf()
                         return@post
                     }
+                    if (request != null) captureResourcesAcquired = true
                     if (request != null && (DictationCoordinator.find(request.token) !== request ||
                             getSystemService(KeyguardManager::class.java).isDeviceLocked)) {
                         finish("Диктовка отменена")
@@ -229,15 +249,22 @@ class AudioDiagnosticService : Service() {
                     }
                     start(id)
                 }
+                if (!posted) {
+                    if (token != null) DictationCoordinator.reject(token, DictationError.CAPTURE_ERROR)
+                    acknowledgeCaptureCleanup(true)
+                    stopSelf()
+                }
             })
             if (decision == CaptureDispatch.BUSY && token != null) {
                 DictationCoordinator.reject(token, DictationError.BUSY)
             }
         } catch (_: SecurityException) {
             if (token != null) DictationCoordinator.reject(token, DictationError.CAPTURE_ERROR)
+            if (!captureResourcesAcquired) acknowledgeCaptureCleanup(true)
             stopSelf()
         } catch (_: IllegalStateException) {
             if (token != null) DictationCoordinator.reject(token, DictationError.CAPTURE_ERROR)
+            if (!captureResourcesAcquired) acknowledgeCaptureCleanup(true)
             stopSelf()
         }
         return START_NOT_STICKY
@@ -353,6 +380,21 @@ class AudioDiagnosticService : Service() {
         return ownership.completeCleanup(ownerToken, released)
     }
 
+    /** Idempotent and scoped: repeated onDestroy cleanup never changes a prior result. */
+    private fun acknowledgeCaptureCleanup(success: Boolean) {
+        val dictation = voice ?: return
+        if (!captureQueued || captureAcknowledged) return
+        captureAcknowledged = true
+        DictationCoordinator.captureCleanupComplete(dictation.token, ownerToken, success)
+    }
+
+    private fun cleanupAndAcknowledge(): Boolean {
+        val released = cleanup()
+        // completeCleanup is false when ownership was never acquired. That is not our cleanup failure.
+        acknowledgeCaptureCleanup(if (captureResourcesAcquired) released else true)
+        return released
+    }
+
     private fun finishVoiceCapture() {
         val dictation = voice ?: return
         if (dictation.snapshot.phase in setOf(DictationPhase.FAILED, DictationPhase.CANCELLED)) {
@@ -360,7 +402,7 @@ class AudioDiagnosticService : Service() {
             return
         }
         if (dictation.snapshot.phase != DictationPhase.WAITING_FOR_RELEASE) return
-        val released = cleanup()
+        val released = cleanupAndAcknowledge()
         session.stop()
         val pcm = dictation.captureReleased(dictation.token, released)
         snapshot = Snapshot(if (released) "Остановлено" else "Ошибка освобождения аудио")
@@ -381,7 +423,7 @@ class AudioDiagnosticService : Service() {
             DictationCoordinator.discard(it)
         }
         session.fail(message)
-        cleanup()
+        cleanupAndAcknowledge()
         snapshot = Snapshot(message)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -392,7 +434,7 @@ class AudioDiagnosticService : Service() {
         if (activeInstance === this) activeInstance = null
         if (!handedOff) voice?.let { DictationCoordinator.cancel(it) }
         handler.post {
-            cleanup()
+            cleanupAndAcknowledge()
             session.stop()
             if (snapshot.running) snapshot = Snapshot("Остановлено")
         }

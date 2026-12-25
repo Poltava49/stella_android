@@ -1,6 +1,6 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="llm_title">Локальный ответ</string>
-    <string name="llm_intro">Ответ работает на телефоне. Модель может ошибаться. Вопрос и ответ не сохраняются. Заметки и голос модели недоступны.</string>
+    <string name="llm_intro">Ответ работает на телефоне. Модель может ошибаться. Вопрос и ответ не сохраняются. Заметки модели недоступны. Голосовой вопрос можно записать в отдельном режиме и проверить перед отправкой.</string>
     <!-- Qwen3-1.7B and SHA-256 are official identifiers, not numeric ranges. -->
     <string name="llm_model_instruction" tools:ignore="TypographyDashes">Установите Qwen3-1.7B Q4_K_M (1,28 ГБ) из файла. Ссылка, точная версия и SHA-256 указаны в инструкции проекта. Нужен запас места для копии.</string>
     <string name="llm_install">Выбрать файл модели</string>
