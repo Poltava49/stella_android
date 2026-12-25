@@ -34,6 +34,9 @@ class VoiceQuestionRuntimeTest {
     fun licensedSpeechPassesRealVoskThenExplicitEditedReviewToRealQwen() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        val diagnostics = VoiceRuntimeDiagnostics()
+        var scenarioEntered = false
+        try {
         val device = UiDevice.getInstance(instrumentation)
         listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT,
             Manifest.permission.POST_NOTIFICATIONS).forEach {
@@ -76,13 +79,11 @@ class VoiceQuestionRuntimeTest {
         }
         val coordinator = LocalLlmCoordinator(context.applicationContext as Application, store, { engine })
         LocalLlmCoordinator.setForTests(coordinator)
-        val diagnostics = VoiceRuntimeDiagnostics()
         var retained: com.samantha.core.DictationSession? = null
         val entered = AtomicInteger()
         val exited = AtomicInteger()
         val matches = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
         var liveActivity: VoiceInputActivity? = null
-        var scenarioEntered = false
         fun baseSnapshot(): VoiceRuntimeDiagnostics.Snapshot {
             val state = retained?.snapshot
             return VoiceRuntimeDiagnostics.Snapshot(
@@ -206,14 +207,17 @@ class VoiceQuestionRuntimeTest {
                 }
             }
         } finally {
-            if (!scenarioEntered) diagnostics.report(VoiceRuntimeDiagnostics.Point.setup,
-                VoiceRuntimeDiagnostics.Outcome.unknown, ::baseSnapshot)
             diagnostics.close()
             DictationCoordinator.cancelActive()
             LocalLlmCoordinator.setForTests(null)
             coordinator.shutdownForTests()
             fixture.bytes.fill(0)
             store.delete()
+        }
+        } finally {
+            if (!scenarioEntered) diagnostics.report(VoiceRuntimeDiagnostics.Point.setup,
+                VoiceRuntimeDiagnostics.Outcome.unknown, { VoiceRuntimeDiagnostics.Snapshot() })
+            diagnostics.close()
         }
     }
 
