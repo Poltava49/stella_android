@@ -7,8 +7,10 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.TextView
 import android.widget.Spinner
 import android.widget.EditText
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -92,7 +94,7 @@ class FullSpeechUiTest {
                 waitFor { device.hasObject(By.res(context.packageName, "full_speech_note_read")) }
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_note_read).performClick() }
                 read(scenario, factories, "full-speech-memory")
-                assertTrue(driver.spoken.await(5, TimeUnit.SECONDS))
+                assertSpoken(scenario, driver, factories)
                 assertEquals(NOTE, driver.requests.single().first)
                 screenshot(scenario, "full-speech-memory-playing.png")
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_stop).performClick() }
@@ -134,7 +136,7 @@ class FullSpeechUiTest {
                     it.findViewById<Button>(R.id.llm_ask).performClick()
                 }
                 read(scenario, factories, "full-speech-local-answer")
-                assertTrue(driver.spoken.await(5, TimeUnit.SECONDS))
+                assertSpoken(scenario, driver, factories)
                 assertEquals(ANSWER, driver.requests.single().first)
                 screenshot(scenario, "full-speech-local-answer-playing.png")
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_stop).performClick() }
@@ -162,7 +164,7 @@ class FullSpeechUiTest {
                     activity.findViewById<Button>(R.id.voice_question_ask).performClick()
                 }
                 read(scenario, factories, "full-speech-voice-answer")
-                assertTrue(driver.spoken.await(5, TimeUnit.SECONDS))
+                assertSpoken(scenario, driver, factories)
                 assertEquals(ANSWER, driver.requests.single().first)
                 screenshot(scenario, "full-speech-voice-answer-playing.png")
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_stop).performClick() }
@@ -180,7 +182,7 @@ class FullSpeechUiTest {
                 ready(scenario)
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_read).performClick() }
                 device.findObject(By.res("android", "button1")).click()
-                assertTrue(driver.spoken.await(5, TimeUnit.SECONDS))
+                assertSpoken(scenario, driver, factories)
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_stop).performClick() }
                 waitFor { AudioRuntime.ownership.snapshot.quarantined }
                 screenshot(scenario, "full-speech-cleanup-error.png")
@@ -188,6 +190,51 @@ class FullSpeechUiTest {
                 assertEquals(1, factories.get())
             }
         } finally { reset() }
+    }
+    private fun <A : Activity> assertSpoken(scenario: ActivityScenario<A>, driver: Driver, factories: AtomicInteger) {
+        val observed = driver.spoken.await(5, TimeUnit.SECONDS)
+        assertTrue(if (observed) "Explicit positive reached fake speech" else positiveFailureEvidence(scenario, factories), observed)
+    }
+    /** Closed metadata only. Never read or report question, answer, note, headset label or exception text. */
+    private fun <A : Activity> positiveFailureEvidence(scenario: ActivityScenario<A>, factories: AtomicInteger): String {
+        val resumed = scenario.state == Lifecycle.State.RESUMED
+        var host = "host=UNAVAILABLE"
+        try {
+            scenario.onActivity { activity ->
+                val state = when (activity) {
+                    is MemoryActivity -> activity.fullSpeechControls.coordinator.snapshot
+                    is LocalAnswerActivity -> activity.fullSpeechControls.coordinator.snapshot
+                    else -> null
+                }
+                val rendered = activity.findViewById<TextView>(R.id.full_speech_status)?.text?.toString()
+                val statuses = listOf(
+                    R.string.full_speech_headsets_unavailable to "HEADSETS_UNAVAILABLE",
+                    R.string.full_speech_cleanup_error to "CLEANUP_ERROR",
+                    R.string.full_speech_headset_missing to "HEADSET_MISSING",
+                    R.string.full_speech_bluetooth_required to "BLUETOOTH_REQUIRED",
+                    R.string.full_speech_source_missing to "SOURCE_MISSING",
+                    R.string.full_speech_completed to "COMPLETED",
+                    R.string.full_speech_cancelled to "CANCELLED",
+                    R.string.full_speech_ready to "READY",
+                    R.string.full_speech_invalid_text to "INVALID_TEXT",
+                    R.string.full_speech_text_limit to "TEXT_LIMIT",
+                    R.string.full_speech_voice_missing to "VOICE_UNAVAILABLE",
+                    R.string.full_speech_route_rejected to "ROUTE_REJECTED",
+                    R.string.full_speech_route_lost to "ROUTE_LOST",
+                    R.string.full_speech_focus_lost to "FOCUS_LOST",
+                    R.string.full_speech_access_lost to "ACCESS_LOST",
+                    R.string.full_speech_timeout to "TIMEOUT",
+                    R.string.full_speech_engine_limit to "ENGINE_LIMIT",
+                    R.string.full_speech_engine_error to "ENGINE_ERROR",
+                )
+                val status = statuses.firstOrNull { activity.getString(it.first) == rendered }?.second
+                    ?: if (rendered?.matches(Regex("Чтение: [0-9]{1,3} из [0-9]{1,3}\\.")) == true) "PROGRESS" else "UNRECOGNIZED"
+                host = "focus=${activity.hasWindowFocus()},status=$status,phase=${state?.phase?.name ?: "UNAVAILABLE"},error=${state?.error?.name ?: "NONE"}"
+            }
+        } catch (_: RuntimeException) { host = "host=UNAVAILABLE" }
+        val audio = AudioRuntime.ownership.snapshot
+        return "No observed fake speak after positive: factories=${factories.get()},resumed=$resumed,$host," +
+            "audioOwner=${audio.owner},audioKind=${audio.kind?.name ?: "NONE"},quarantined=${audio.quarantined}"
     }
     private fun <A : Activity> screenshot(scenario: ActivityScenario<A>, name: String) {
         UiTestViewport.reveal(R.id.full_speech_stop)
