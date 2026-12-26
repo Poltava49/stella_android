@@ -11,21 +11,21 @@
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
-    <application android:name=".SamanthaApplication" android:label="@string/app_name" android:icon="@drawable/ic_samantha" android:dataExtractionRules="@xml/data_extraction_rules" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false" android:supportsRtl="true">
-        <activity android:name=".HomeActivity" android:exported="true">
+    <application android:enableOnBackInvokedCallback="true" android:name=".SamanthaApplication" android:label="@string/app_name" android:icon="@drawable/ic_samantha" android:dataExtractionRules="@xml/data_extraction_rules" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false" android:supportsRtl="true">
+        <activity android:name=".HomeActivity" android:enableOnBackInvokedCallback="false" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".AssistEntryActivity" android:exported="true" android:noHistory="true" android:theme="@android:style/Theme.NoDisplay">
+        <activity android:name=".AssistEntryActivity" android:enableOnBackInvokedCallback="false" android:exported="true" android:noHistory="true" android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
-        <activity android:name=".MainActivity" android:exported="false" />
-        <activity android:name=".SettingsActivity" android:exported="false" />
+        <activity android:name=".MainActivity" android:enableOnBackInvokedCallback="false" android:exported="false" />
+        <activity android:name=".SettingsActivity" android:enableOnBackInvokedCallback="false" android:exported="false" />
         <activity android:name=".VoiceInputActivity" android:enableOnBackInvokedCallback="true" android:exported="false" />
         <activity android:name=".LocalAnswerActivity" android:enableOnBackInvokedCallback="true" android:exported="false" />
         <activity android:name=".MemoryActivity" android:enableOnBackInvokedCallback="true" android:exported="false" />

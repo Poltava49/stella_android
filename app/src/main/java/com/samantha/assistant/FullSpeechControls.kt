@@ -55,7 +55,18 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         nativeAccess = { val device = selected; device != null && freshAccess(device) },
     )
     private val status = UiStyle.text(TextView(activity).apply { id = R.id.full_speech_status; isSaveEnabled = false }, 14f, Palette.MUTED)
+    private var selectionReady = false
+    private var selectionDepth = 0
+    private var headsetAdapter: ArrayAdapter<String>? = null
     private val selector = object : Spinner(activity) {
+        override fun setSelection(position: Int) {
+            if (!selectionReady) { super.setSelection(position); return }
+            changeSelection(position) { super.setSelection(it) }
+        }
+        override fun setSelection(position: Int, animate: Boolean) {
+            if (!selectionReady) { super.setSelection(position, animate); return }
+            changeSelection(position) { super.setSelection(it, animate) }
+        }
         override fun performClick(): Boolean =
             if (FullSpeechConfirmation.blocksUserActions(activity)) false else super.performClick()
     }.apply { id = R.id.full_speech_headsets; isSaveEnabled = false }
@@ -89,11 +100,27 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         layout.addView(row(read, stop))
         layout.addView(status)
         selector.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) { select(null) }
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) { select(devices.getOrNull(position - 1)) }
+            override fun onNothingSelected(parent: AdapterView<*>?) { syncOutputSelection() }
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) { syncOutputSelection() }
         }
+        selectionReady = true
         reloadHeadsets()
         render()
+    }
+    private fun changeSelection(position: Int, platform: (Int) -> Unit) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        val normalized = if (position in 0..devices.size) position else 0
+        selectionDepth++
+        try { platform(normalized) } finally { selectionDepth-- }
+        if (selectionDepth == 0) syncOutputSelection()
+    }
+    private fun syncOutputSelection() {
+        if (!selectionReady || selectionDepth != 0) return
+        check(Looper.myLooper() == Looper.getMainLooper())
+        // Callback positions may precede an adapter replacement or normalization.
+        val position = selector.selectedItemPosition
+        val consistent = selector.adapter === headsetAdapter && headsetAdapter?.count == devices.size + 1
+        select(if (consistent && position in 1..devices.size) devices[position - 1] else null)
     }
     fun offer(generation: Any, text: String?) {
         if (text == null) { clear(); return }
@@ -135,11 +162,12 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         val previous = selected
         try {
             devices = FullSpeechEnvironment.headsets(activity)
-            selector.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item,
+            val adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item,
                 listOf(activity.getString(R.string.full_speech_choose_headset)) + devices.map { it.label })
+            headsetAdapter = adapter
+            selector.adapter = adapter
             val index = devices.indexOfFirst { it == previous } + 1
             selector.setSelection(index)
-            select(devices.getOrNull(index - 1))
         } catch (_: RuntimeException) {
             devices = emptyList(); select(null)
             status.text = activity.getString(R.string.full_speech_headsets_unavailable)
