@@ -103,7 +103,16 @@ class FullSpeechIndependentUiTest {
         val d = Driver(); val factories = AtomicInteger(); install(d, factories)
         try {
             ActivityScenario.launch(MemoryActivity::class.java).use { s ->
-                until { device.hasObject(By.res(context.packageName, "full_speech_note_read")) }
+                until {
+                    s.onActivity { activity ->
+                        activity.findViewById<Button>(R.id.full_speech_note_read)?.let { view ->
+                            if (view.isLaidOut && view.width > 0 && view.height > 0 && view.isShown) {
+                                view.requestRectangleOnScreen(android.graphics.Rect(0, 0, view.width, view.height), true)
+                            }
+                        }
+                    }
+                    device.hasObject(By.res(context.packageName, "full_speech_note_read"))
+                }
                 s.onActivity { it.findViewById<Button>(R.id.full_speech_note_read).performClick() }
                 openConsent(s)
                 assertEquals(0, factories.get()); assertTrue(d.chunks.isEmpty()); assertFalse(AudioRuntime.isBusy())
@@ -162,7 +171,16 @@ class FullSpeechIndependentUiTest {
         val d = Driver(); val factories = AtomicInteger(); install(d, factories)
         try {
             ActivityScenario.launch(MemoryActivity::class.java).use { s ->
-                until { device.hasObject(By.res(context.packageName, "full_speech_note_read")) }
+                until {
+                    s.onActivity { activity ->
+                        activity.findViewById<Button>(R.id.full_speech_note_read)?.let { view ->
+                            if (view.isLaidOut && view.width > 0 && view.height > 0 && view.isShown) {
+                                view.requestRectangleOnScreen(android.graphics.Rect(0, 0, view.width, view.height), true)
+                            }
+                        }
+                    }
+                    device.hasObject(By.res(context.packageName, "full_speech_note_read"))
+                }
                 s.onActivity { it.findViewById<Button>(R.id.full_speech_note_read).performClick() }
                 openConsent(s)
                 FullSpeechEnvironment.headsetReader = { emptyList() }
@@ -298,7 +316,16 @@ class FullSpeechIndependentUiTest {
         FullSpeechEnvironment.permissionReader = permission
         try {
             ActivityScenario.launch(MemoryActivity::class.java).use { a ->
-                until { device.hasObject(By.res(context.packageName, "full_speech_note_read")) }
+                until {
+                    a.onActivity { activity ->
+                        activity.findViewById<Button>(R.id.full_speech_note_read)?.let { view ->
+                            if (view.isLaidOut && view.width > 0 && view.height > 0 && view.isShown) {
+                                view.requestRectangleOnScreen(android.graphics.Rect(0, 0, view.width, view.height), true)
+                            }
+                        }
+                    }
+                    device.hasObject(By.res(context.packageName, "full_speech_note_read"))
+                }
                 a.onActivity { it.findViewById<Button>(R.id.full_speech_note_read).performClick(); it.findViewById<Spinner>(R.id.full_speech_headsets).setSelection(1) }
                 instrumentation.waitForIdleSync(); body(a, d, factories)
             }
