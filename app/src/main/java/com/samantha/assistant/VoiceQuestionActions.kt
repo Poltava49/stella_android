@@ -39,14 +39,14 @@ internal class VoiceQuestionActions(
         id = R.id.voice_question_ask
         setText(R.string.voice_question_ask)
         isSaveEnabled = false
-        setOnClickListener { send() }
+        setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(activity)) send() }
         UiStyle.button(this, primary = true)
     }
     private val stop = Button(activity).apply {
         id = R.id.voice_question_stop
         setText(R.string.llm_stop)
         isSaveEnabled = false
-        setOnClickListener { revoke() }
+        setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(activity)) revoke() }
         UiStyle.button(this)
     }
     private val status = UiStyle.text(TextView(activity).apply {

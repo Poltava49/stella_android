@@ -73,7 +73,7 @@ class MemoryActivity : Activity() {
         layout.addView(query)
         layout.addView(button(R.id.memory_search_button, R.string.memory_search) {
             hideKeyboard()
-            execute(R.string.memory_count)
+            refreshNotes()
         })
         status = TextView(this).apply {
             id = R.id.memory_status
@@ -105,7 +105,11 @@ class MemoryActivity : Activity() {
         id = viewId
         setText(label)
         isAllCaps = false
-        setOnClickListener { if (unlocked()) action() else showLocked() }
+        setOnClickListener {
+            if (!FullSpeechConfirmation.blocksUserActions(this@MemoryActivity)) {
+                if (unlocked()) action() else showLocked()
+            }
+        }
         UiStyle.button(this, primary = viewId == R.id.memory_save_button)
         controls.add(this)
     }
@@ -123,6 +127,11 @@ class MemoryActivity : Activity() {
         controls.forEach { it.isEnabled = !busy }
         input.isEnabled = !busy
         query.isEnabled = !busy
+    }
+
+    internal fun refreshNotes() {
+        check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+        execute(R.string.memory_count)
     }
 
     /** Each callback belongs to one visible generation, never a later activity session. */
@@ -211,7 +220,7 @@ class MemoryActivity : Activity() {
                     isAllCaps = false
                     UiStyle.button(this)
                     contentDescription = getString(R.string.full_speech_note_description, index + 1)
-                    setOnClickListener { if (active && unlocked()) fullSpeechControls.offer(note, note.text) }
+                    setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(this@MemoryActivity) && active && unlocked()) fullSpeechControls.offer(note, note.text) }
                 })
                 addView(Button(this@MemoryActivity).apply {
                     setText(R.string.memory_delete)
@@ -219,6 +228,7 @@ class MemoryActivity : Activity() {
                     UiStyle.button(this)
                     contentDescription = getString(R.string.memory_delete_description, (index + 1).toString())
                     setOnClickListener {
+                        if (FullSpeechConfirmation.blocksUserActions(this@MemoryActivity)) return@setOnClickListener
                         if (!unlocked()) {
                             showLocked()
                         } else {
@@ -258,7 +268,7 @@ class MemoryActivity : Activity() {
     override fun onStart() {
         super.onStart()
         active = true
-        execute(R.string.memory_count)
+        refreshNotes()
     }
 
     override fun onResume() { super.onResume(); fullSpeechControls.onResume() }

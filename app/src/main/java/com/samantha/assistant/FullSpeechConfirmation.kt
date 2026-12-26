@@ -13,12 +13,14 @@ import android.window.OnBackInvokedDispatcher
 
 /** Same-window modal; detached objects retain current model state, never a saved model snapshot. */
 internal class FullSpeechConfirmation(private val activity: Activity) {
-    private class Child(val view: View, val params: ViewGroup.LayoutParams, val importance: Int)
+    private class Child(val index: Int, val view: View, val params: ViewGroup.LayoutParams, val importance: Int)
+    private class Attempt(var positive: (() -> Unit)?, var negative: (() -> Unit)?) {
+        fun clear() { positive = null; negative = null }
+    }
     private var root: LinearLayout? = null
     private var panel: ScrollView? = null
     private var children: List<Child> = emptyList()
-    private var positive: (() -> Unit)? = null
-    private var negative: (() -> Unit)? = null
+    private var attempt: Attempt? = null
     private var back: OnBackInvokedCallback? = null
     val visible: Boolean get() = panel != null
 
@@ -27,10 +29,11 @@ internal class FullSpeechConfirmation(private val activity: Activity) {
         val host = activity.findViewById<LinearLayout>(R.id.os1_root) ?: return
         activity.getSystemService(InputMethodManager::class.java)
             .hideSoftInputFromWindow(host.windowToken, 0)
-        positive = confirm; negative = cancel; root = host
+        val currentAttempt = Attempt(confirm, cancel)
+        attempt = currentAttempt; root = host
         children = (0 until host.childCount).map { index ->
             val view = host.getChildAt(index)
-            Child(view, view.layoutParams, view.importantForAccessibility)
+            Child(index, view, view.layoutParams, view.importantForAccessibility)
         }
         children.forEach { it.view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
         host.removeAllViews()
@@ -50,10 +53,10 @@ internal class FullSpeechConfirmation(private val activity: Activity) {
         fun action(idValue: Int, label: Int, accept: Boolean) = Button(activity).apply {
             id = idValue; setText(label); UiStyle.button(this, primary = accept)
             setOnClickListener {
-                if (!visible) return@setOnClickListener
-                val callback = if (accept) positive else negative
+                if (!visible || attempt !== currentAttempt) return@setOnClickListener
+                val callback = if (accept) currentAttempt.positive else currentAttempt.negative
                 // Consume before callbacks, including cached double clicks.
-                positive = null; negative = null
+                attempt = null; currentAttempt.clear()
                 callback?.invoke()
             }
         }
@@ -68,7 +71,13 @@ internal class FullSpeechConfirmation(private val activity: Activity) {
         }
         panel = view
         host.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        val callback = OnBackInvokedCallback { negative?.let { action -> positive = null; negative = null; action() } }
+        val callback = OnBackInvokedCallback {
+            if (attempt === currentAttempt) {
+                val action = currentAttempt.negative
+                attempt = null; currentAttempt.clear()
+                action?.invoke()
+            }
+        }
         back = callback
         activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
         content.getChildAt(0).requestFocus()
@@ -76,7 +85,7 @@ internal class FullSpeechConfirmation(private val activity: Activity) {
 
     fun close() {
         back?.let { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
-        back = null; positive = null; negative = null
+        back = null; attempt?.clear(); attempt = null
         val host = root
         val view = panel
         panel = null; root = null
@@ -86,9 +95,9 @@ internal class FullSpeechConfirmation(private val activity: Activity) {
             val current = activity.findViewById<View>(R.id.os1_root) === host && !activity.isDestroyed
             retained.forEach { child ->
                 child.view.importantForAccessibility = child.importance
-                if (current && child.view.parent == null) host.addView(child.view, child.params)
+                if (current && child.view.parent == null) host.addView(child.view, child.index, child.params)
             }
-            if (current) activity.findViewById<View>(R.id.full_speech_read)?.takeIf { it.isShown && it.isEnabled }?.requestFocus()
+            if (current) activity.findViewById<View>(R.id.full_speech_refresh)?.takeIf { it.isShown && it.isEnabled }?.requestFocus()
         }
         view?.removeAllViews()
     }

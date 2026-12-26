@@ -84,16 +84,21 @@ class FullSpeechUiTest {
     }
     private fun <A : Activity> read(scenario: ActivityScenario<A>, factories: AtomicInteger, prefix: String) {
         ready(scenario)
-        scenario.onActivity { it.findViewById<Button>(R.id.full_speech_read).performClick() }
+        var backgroundRead: Button? = null
+        scenario.onActivity {
+            backgroundRead = it.findViewById<Button>(R.id.full_speech_read)
+            backgroundRead!!.performClick()
+        }
         instrumentation.waitForIdleSync()
         assertEquals("Consent must precede any native factory", 0, factories.get())
         assertTrue(device.hasObject(By.text("Прочитать выбранный текст?")))
         scenario.onActivity {
-            assertFalse("Read is unavailable while its own consent dialog owns focus",
-                it.findViewById<Button>(R.id.full_speech_read).isEnabled)
+            assertFalse("Read is unavailable during its same-window confirmation", backgroundRead!!.isEnabled)
+            assertNull("Background is detached during same-window confirmation",
+                it.findViewById<Button>(R.id.full_speech_read))
         }
         screenshot(scenario, "$prefix-consent.png")
-        device.findObject(By.res("android", "button1")).click()
+        device.findObject(By.res(context.packageName, "full_speech_consent_confirm")).click()
     }
     @Test fun noteRequiresEachConsentAndStopPreservesStoredText() {
         val repository = AndroidMemoryStorage(context).repository()
@@ -208,7 +213,7 @@ class FullSpeechUiTest {
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_note_read).performClick() }
                 ready(scenario)
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_read).performClick() }
-                device.findObject(By.res("android", "button1")).click()
+                device.findObject(By.res(context.packageName, "full_speech_consent_confirm")).click()
                 assertSpoken(scenario, driver, factories)
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_stop).performClick() }
                 waitFor { AudioRuntime.ownership.snapshot.quarantined }
@@ -266,7 +271,7 @@ class FullSpeechUiTest {
             "audioOwner=${audio.owner},audioKind=${audio.kind?.name ?: "NONE"},quarantined=${audio.quarantined},$trace"
     }
     private fun <A : Activity> screenshot(scenario: ActivityScenario<A>, name: String) {
-        UiTestViewport.reveal(R.id.full_speech_stop)
+        UiTestViewport.reveal(if (name.endsWith("-consent.png")) R.id.full_speech_consent_confirm else R.id.full_speech_stop)
         var secure = false
         scenario.onActivity {
             check(it.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)

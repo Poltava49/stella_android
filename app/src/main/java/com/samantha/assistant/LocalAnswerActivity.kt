@@ -84,11 +84,7 @@ class LocalAnswerActivity : Activity() {
         }
         layout.addView(question)
         ask = button(R.id.llm_ask, R.string.llm_ask) {
-            if (canStart()) subscription?.let {
-                clearReading()
-                answer.text = ""
-                coordinator.answer(it, question.text.toString())
-            }
+            submitQuestion(question.text.toString())
         }
         UiStyle.button(ask, primary = true)
         layout.addView(ask)
@@ -147,6 +143,14 @@ class LocalAnswerActivity : Activity() {
             fullSpeechControls.offer(answerGeneration, cachedAnswer)
         } else fullSpeechControls.clear()
     }
+    internal fun submitQuestion(text: String) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (canStart()) subscription?.let {
+            clearReading()
+            answer.text = ""
+            coordinator.answer(it, text)
+        }
+    }
     private fun canStart(): Boolean = unlocked() && !coordinator.snapshot().busy &&
         !InferenceRuntime.isBusy() && !AudioRuntime.isBusy() && !AudioRuntime.ownership.snapshot.quarantined
     override fun onResume() { super.onResume(); fullSpeechControls.onResume() }
@@ -186,7 +190,7 @@ class LocalAnswerActivity : Activity() {
         id = viewId
         setText(title)
         isSaveEnabled = false
-        setOnClickListener { if (unlocked()) action() }
+        setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(this@LocalAnswerActivity) && unlocked()) action() }
         UiStyle.button(this)
     }
     companion object { private const val DOCUMENT = 2501 }

@@ -125,28 +125,29 @@ class VoiceInputActivity : Activity() {
             id = R.id.voice_refresh_button
             setText(R.string.refresh_devices)
             isAllCaps = false
-            setOnClickListener { if (hasPermissions()) refreshDevices() else requestPermissions(permissions, 2) }
+            setOnClickListener { if (FullSpeechConfirmation.blocksUserActions(this@VoiceInputActivity)) return@setOnClickListener
+                if (hasPermissions()) refreshDevices() else requestPermissions(permissions, 2) }
             UiStyle.button(this)
         })
         start = Button(this).apply {
             id = R.id.voice_start_button
             setText(R.string.voice_start)
             isAllCaps = false
-            setOnClickListener { begin() }
+            setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(this@VoiceInputActivity)) begin() }
             UiStyle.button(this, primary = true)
         }
         finish = Button(this).apply {
             id = R.id.voice_finish_button
             setText(R.string.voice_finish)
             isAllCaps = false
-            setOnClickListener { session?.let { AudioDiagnosticService.finishDictation(it.token) } }
+            setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(this@VoiceInputActivity)) session?.let { AudioDiagnosticService.finishDictation(it.token) } }
             UiStyle.button(this)
         }
         cancel = Button(this).apply {
             id = R.id.voice_cancel_button
             setText(R.string.memory_cancel)
             isAllCaps = false
-            setOnClickListener { cancelAndClear() }
+            setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(this@VoiceInputActivity)) cancelAndClear() }
             UiStyle.button(this)
         }
         layout.addView(start)

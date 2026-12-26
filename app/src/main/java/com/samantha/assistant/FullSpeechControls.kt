@@ -102,9 +102,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     }
     fun clear() {
         trace(FullSpeechConsentEvent.CLEAR)
-        confirmation.close()
         source = null
-        confirmation.close()
         cancel()
     }
     fun onResume() {
@@ -125,8 +123,6 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     private fun select(device: FullSpeechHeadset?) {
         if (selected != device) {
             trace(FullSpeechConsentEvent.SELECT)
-            confirmation.close()
-            confirmation.close()
             cancel(); selected = device
             accessGranted = device?.let(::freshAccess) == true
         }
