@@ -49,6 +49,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     @Volatile private var ownDialog = false
     @Volatile private var accessGranted = false
     private var dialog: AlertDialog? = null
+    private var positiveDispatch: Runnable? = null
     private var devices: List<FullSpeechHeadset> = emptyList()
     private val handler = Handler(Looper.getMainLooper())
     internal val coordinator = FullSpeechCoordinator(
@@ -102,6 +103,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         render()
     }
     fun clear() {
+        clearPositiveDispatch()
         source = null
         dialog?.dismiss(); dialog = null; ownDialog = false
         cancel()
@@ -120,6 +122,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     }
     private fun select(device: FullSpeechHeadset?) {
         if (selected != device) {
+            clearPositiveDispatch()
             dialog?.dismiss(); dialog = null; ownDialog = false
             cancel(); selected = device
             accessGranted = device?.let(::freshAccess) == true
@@ -156,13 +159,26 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         dialog = prompt
         prompt.setOnDismissListener {
             dialog = null; ownDialog = false
-            if (positive) handler.post {
-                focused = activity.hasWindowFocus()
-                if (freshAuthorized(offer, device)) coordinator.start(offer.text, device.id) { authorized(offer, device) }
-                render()
+            clearPositiveDispatch()
+            if (positive && resumed && source === offer && selected == device) {
+                lateinit var attempt: Runnable
+                attempt = Runnable {
+                    if (positiveDispatch !== attempt) return@Runnable
+                    positiveDispatch = null
+                    focused = activity.hasWindowFocus()
+                    // Exactly one complete check; a failed check never resumes on later focus gain.
+                    if (freshAuthorized(offer, device)) coordinator.start(offer.text, device.id) { authorized(offer, device) }
+                    render()
+                }
+                positiveDispatch = attempt
+                activity.window.decorView.postOnAnimation(attempt)
             }
         }
         prompt.show()
+    }
+    private fun clearPositiveDispatch() {
+        positiveDispatch?.let { activity.window.decorView.removeCallbacks(it) }
+        positiveDispatch = null
     }
     /** Cached boundary guard: identities/flags only, no Android service call. */
     private fun authorized(offer: Offer, device: FullSpeechHeadset): Boolean = resumed && focused &&
@@ -180,7 +196,10 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     private fun permitted(device: FullSpeechHeadset) = !device.bluetooth ||
         FullSpeechEnvironment.permission(activity, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
     private fun unlocked() = FullSpeechEnvironment.unlocked(activity)
-    private fun cancel() { coordinator.currentToken?.let(coordinator::cancel) }
+    private fun cancel() {
+        clearPositiveDispatch()
+        coordinator.currentToken?.let(coordinator::cancel)
+    }
     private fun render() {
         val state = coordinator.snapshot
         val error = state?.error
