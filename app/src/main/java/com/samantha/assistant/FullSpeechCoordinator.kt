@@ -104,8 +104,14 @@ internal class FullSpeechCoordinator(
             if (work.session.fail(work.session.token, id, FullSpeechError.ENGINE_ERROR)) cleanup(work)
         }
         override fun onRouteChanged() = dispatch(work) { poll(work) }
-        override fun onFocusLost() = dispatch(work) { fail(work, FullSpeechError.FOCUS_LOST) }
-        override fun onDeviceRemoved() = dispatch(work) { fail(work, FullSpeechError.ROUTE_LOST) }
+        override fun onFocusLost() = revokeImmediately(work, FullSpeechError.FOCUS_LOST)
+        override fun onDeviceRemoved() = revokeImmediately(work, FullSpeechError.ROUTE_LOST)
+    }
+    /** Loss events arrive independently of the serialized, potentially blocked native worker. */
+    private fun revokeImmediately(work: Work, error: FullSpeechError) {
+        if (current !== work || work.cleaned || work.cleanupQueued.get() ||
+            work.session.snapshot.phase !in setOf(SpeechPhase.INITIALIZING, SpeechPhase.CONNECTING, SpeechPhase.SPEAKING)) return
+        if (work.session.fail(work.session.token, error)) cleanup(work)
     }
     private fun dispatch(work: Work, action: () -> Unit) {
         worker.post {
