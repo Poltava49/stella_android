@@ -60,22 +60,25 @@ class Budget:
     ) -> bytes:
         self.calls += 1
         require(self.calls <= 16, "E_LIMIT", "Subprocess count exceeded")
+        require(len(stdin) <= 4096, "E_LIMIT", "Fixed subprocess request exceeded")
         deadline = time.monotonic() + min(60, self.tick())
         # Fixed argv is constructed by trusted adapters, never from manifest commands.
-        with subprocess.Popen(
+        with subprocess.Popen(  # noqa: S603 - fixed argv adapters only
             args,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=env,
             start_new_session=True,
-        ) as process:  # noqa: S603
-            assert (
+        ) as process:
+            if not (
                 process.stdin is not None
                 and process.stdout is not None
                 and process.stderr is not None
-            )
+            ):
+                raise Failure("E_ENV", "Required subprocess pipe unavailable")
             output = bytearray()
+            errors = bytearray()
             try:
                 process.stdin.write(stdin)
                 process.stdin.close()
@@ -89,12 +92,14 @@ class Budget:
                         )
                         for key, _ in selector.select(min(remaining, 0.1)):
                             block = os.read(
-                                key.fileobj.fileno(), min(65536, MIB + 1 - len(output))
+                                key.fd, min(65536, MIB + 1 - len(output) - len(errors))
                             )
                             if block:
-                                output.extend(block)
+                                (
+                                    output if key.fileobj is process.stdout else errors
+                                ).extend(block)
                                 require(
-                                    len(output) <= MIB,
+                                    len(output) + len(errors) <= MIB,
                                     "E_LIMIT",
                                     "Subprocess output exceeded",
                                 )
@@ -108,10 +113,15 @@ class Budget:
                     "E_ENV",
                     "Required subprocess failed",
                 )
-                return bytes(output) if status == 0 else b"NOT_ANCESTOR"
+                return bytes(output or errors) if status == 0 else b"NOT_ANCESTOR"
+            except subprocess.TimeoutExpired as failure:
+                raise Failure("E_LIMIT", "Subprocess deadline exceeded") from failure
             finally:
                 if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
                     process.wait()
 
 
