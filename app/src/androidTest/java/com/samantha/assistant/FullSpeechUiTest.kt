@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.graphics.Rect
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
@@ -81,6 +82,10 @@ class FullSpeechUiTest {
         instrumentation.waitForIdleSync()
         assertEquals("Consent must precede any native factory", 0, factories.get())
         assertTrue(device.hasObject(By.text("Прочитать выбранный текст?")))
+        scenario.onActivity {
+            assertFalse("Read is unavailable while its own consent dialog owns focus",
+                it.findViewById<Button>(R.id.full_speech_read).isEnabled)
+        }
         screenshot(scenario, "$prefix-consent.png")
         device.findObject(By.res("android", "button1")).click()
     }
@@ -91,7 +96,15 @@ class FullSpeechUiTest {
         val driver = Driver(); val factories = AtomicInteger(); install(driver, factories)
         try {
             ActivityScenario.launch(MemoryActivity::class.java).use { scenario ->
-                waitFor { device.hasObject(By.res(context.packageName, "full_speech_note_read")) }
+                waitFor {
+                    scenario.onActivity { activity ->
+                        val view = activity.findViewById<Button>(R.id.full_speech_note_read)
+                        if (view != null && view.isLaidOut && view.width > 0 && view.height > 0 && view.isShown) {
+                            view.requestRectangleOnScreen(Rect(0, 0, view.width, view.height), true)
+                        }
+                    }
+                    device.hasObject(By.res(context.packageName, "full_speech_note_read"))
+                }
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_note_read).performClick() }
                 read(scenario, factories, "full-speech-memory")
                 assertSpoken(scenario, driver, factories)
@@ -177,7 +190,15 @@ class FullSpeechUiTest {
         AndroidMemoryStorage(context).repository().save(MemoryNote("00000000-0000-0000-0000-000000000050", 1L, NOTE))
         try {
             ActivityScenario.launch(MemoryActivity::class.java).use { scenario ->
-                waitFor { device.hasObject(By.res(context.packageName, "full_speech_note_read")) }
+                waitFor {
+                    scenario.onActivity { activity ->
+                        val view = activity.findViewById<Button>(R.id.full_speech_note_read)
+                        if (view != null && view.isLaidOut && view.width > 0 && view.height > 0 && view.isShown) {
+                            view.requestRectangleOnScreen(Rect(0, 0, view.width, view.height), true)
+                        }
+                    }
+                    device.hasObject(By.res(context.packageName, "full_speech_note_read"))
+                }
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_note_read).performClick() }
                 ready(scenario)
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_read).performClick() }

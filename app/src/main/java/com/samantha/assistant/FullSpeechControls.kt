@@ -119,6 +119,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     fun onFocusChanged(value: Boolean) {
         focused = value
         if (!value && !ownDialog) clear()
+        render()
     }
     private fun select(device: FullSpeechHeadset?) {
         if (selected != device) {
@@ -175,6 +176,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
             }
         }
         prompt.show()
+        render()
     }
     private fun clearPositiveDispatch() {
         positiveDispatch?.let { activity.window.decorView.removeCallbacks(it) }
@@ -205,7 +207,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         val error = state?.error
         val busy = state?.phase in setOf(SpeechPhase.INITIALIZING, SpeechPhase.CONNECTING, SpeechPhase.SPEAKING, SpeechPhase.STOPPING)
         val device = selected
-        read.isEnabled = source != null && resumed && device != null && permitted(device) && !busy &&
+        read.isEnabled = source != null && resumed && focused && !ownDialog && device != null && permitted(device) && !busy &&
             !AudioRuntime.isBusy() && !InferenceRuntime.isBusy() && !InferenceRuntime.isQuarantined() &&
             !AudioRuntime.ownership.snapshot.quarantined
         stop.isEnabled = busy
