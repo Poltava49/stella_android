@@ -26,8 +26,12 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
         .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
+    private val fullSpeechEvents = Handler(Looper.getMainLooper())
     private val executor = Executor { command -> handler.post(command) }
-    private var listener: SpeechDriver.Listener? = null
+    private val fullSpeechExecutor = Executor { command -> fullSpeechEvents.post(command) }
+    private val fullSpeechRevocation = FullSpeechRevocation()
+    @Volatile private var fullSpeechMatchedRoute = false
+    @Volatile private var listener: SpeechDriver.Listener? = null
     private var tts: TextToSpeech? = null
     private var initializationStarted = false
     private var initialized = false
@@ -36,20 +40,28 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
     @Volatile private var fullSpeechMode = false
     @Volatile internal var fullSpeechAuthorized: (() -> Boolean)? = null
         set(value) { if (value != null) fullSpeechMode = true; field = value }
-    private var closed = false
-    private var selected: AudioDeviceInfo? = null
+    @Volatile private var closed = false
+    @Volatile private var selected: AudioDeviceInfo? = null
     private var deviceListenerRegistered = false
     private var routeListenerRegistered = false
     private var communicationRequested = false
     private var previousMode: Int? = null
     private var focus: AudioFocusRequest? = null
-    private val routeListener = AudioManager.OnCommunicationDeviceChangedListener {
-        listener?.onRouteChanged()
+    private val routeListener = AudioManager.OnCommunicationDeviceChangedListener { actual ->
+        val target = selected
+        if (fullSpeechMode && fullSpeechMatchedRoute && target != null &&
+            (actual == null || actual.id != target.id || actual.type != target.type || !actual.isSink)) {
+            fullSpeechRevocation.revoke()
+            listener?.onDeviceRemoved()
+        } else listener?.onRouteChanged()
     }
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
             val target = selected ?: return
-            if (removedDevices.any { it.id == target.id }) listener?.onDeviceRemoved()
+            if (removedDevices.any { it.id == target.id }) {
+                if (fullSpeechMode) fullSpeechRevocation.revoke()
+                listener?.onDeviceRemoved()
+            }
         }
     }
 
@@ -131,17 +143,20 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
             } ?: return false
             selected = target
             deviceListenerRegistered = true
-            audio.registerAudioDeviceCallback(devices, handler)
+            val eventHandler = if (fullSpeechMode) fullSpeechEvents else handler
+            audio.registerAudioDeviceCallback(devices, eventHandler)
             routeListenerRegistered = true
-            audio.addOnCommunicationDeviceChangedListener(executor, routeListener)
+            audio.addOnCommunicationDeviceChangedListener(if (fullSpeechMode) fullSpeechExecutor else executor, routeListener)
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(attributes)
                 .setAcceptsDelayedFocusGain(false)
                 .setOnAudioFocusChangeListener({ change ->
-                    if (change == AudioManager.AUDIOFOCUS_LOSS ||
+                    if (fullSpeechMode) {
+                        if (fullSpeechRevocation.focusChanged(change)) listener?.onFocusLost()
+                    } else if (change == AudioManager.AUDIOFOCUS_LOSS ||
                         change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
                         change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) listener?.onFocusLost()
-                }, handler).build()
+                }, eventHandler).build()
             focus = request
             if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
             previousMode = audio.mode
@@ -163,7 +178,9 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
             }
             // Query the actual route last; no further platform read belongs after this check.
             val actual = audio.communicationDevice
-            available && actual != null && actual.id == target.id && actual.type == target.type && actual.isSink
+            val matches = available && actual != null && actual.id == target.id && actual.type == target.type && actual.isSink
+            if (matches && fullSpeechMode) fullSpeechMatchedRoute = true
+            matches
         } catch (_: RuntimeException) {
             false
         }
@@ -198,17 +215,17 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
             val chosen = chosenVoice ?: return false
             FullSpeechVoiceBoundary.send(
                 chosen,
-                { initialized && !closed && fullSpeechAuthorized?.invoke() == true },
+                { initialized && !closed && fullSpeechRevocation.allows && fullSpeechAuthorized?.invoke() == true },
                 { engine.voice?.let(::describe) },
                 { engine.voices?.map(::describe).orEmpty() },
                 { engine.speak(chunk, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId) == TextToSpeech.SUCCESS },
                 ::routeMatches,
-                { initialized && !closed && fullSpeechCachedAuthorized?.invoke() == true },
+                { initialized && !closed && fullSpeechRevocation.allows && fullSpeechCachedAuthorized?.invoke() == true },
             )
         } catch (_: RuntimeException) { false }
     }
 
-    private fun mayConfigure() = !fullSpeechMode || fullSpeechAuthorized?.invoke() == true
+    private fun mayConfigure() = !fullSpeechMode || (fullSpeechRevocation.allows && fullSpeechAuthorized?.invoke() == true)
 
     private fun validChunk(text: String): Boolean {
         if (text.isEmpty() || text.length > 512) return false
