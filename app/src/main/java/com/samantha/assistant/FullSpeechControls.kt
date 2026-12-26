@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.widget.*
+import com.samantha.core.FullSpeechError
 import com.samantha.core.FullSpeechPolicy
 import com.samantha.core.FullSpeechPreparation
 import com.samantha.core.SpeechPhase
@@ -22,6 +23,10 @@ internal object FullSpeechEnvironment {
     @Volatile var factory: ((Activity) -> SpeechDriver)? = null
     @Volatile var headsetReader: ((Activity) -> List<FullSpeechHeadset>)? = null
     @Volatile var permissionReader: ((Activity, String) -> Int)? = null
+    @Volatile var unlockedReader: ((Activity) -> Boolean)? = null
+    fun unlocked(activity: Activity): Boolean = try {
+        unlockedReader?.invoke(activity) ?: !activity.getSystemService(KeyguardManager::class.java).isDeviceLocked
+    } catch (_: RuntimeException) { false }
     fun permission(activity: Activity, name: String): Int = try {
         permissionReader?.invoke(activity, name) ?: activity.checkSelfPermission(name)
     } catch (_: RuntimeException) { PackageManager.PERMISSION_DENIED }
@@ -52,10 +57,10 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     )
     private val status = UiStyle.text(TextView(activity).apply { id = R.id.full_speech_status; isSaveEnabled = false }, 14f, Palette.MUTED)
     private val selector = Spinner(activity).apply { id = R.id.full_speech_headsets; isSaveEnabled = false }
-    private val read = button(R.id.full_speech_read, "Прочитать") { consent() }
-    private val stop = button(R.id.full_speech_stop, "Остановить") { cancel() }
-    private val refreshDevices = button(R.id.full_speech_refresh, "Обновить наушники") { reloadHeadsets() }
-    private val permission = button(R.id.full_speech_bluetooth, "Разрешить Bluetooth") {
+    private val read = button(R.id.full_speech_read, activity.getString(R.string.full_speech_read)) { consent() }
+    private val stop = button(R.id.full_speech_stop, activity.getString(R.string.full_speech_stop)) { cancel() }
+    private val refreshDevices = button(R.id.full_speech_refresh, activity.getString(R.string.full_speech_refresh)) { reloadHeadsets() }
+    private val permission = button(R.id.full_speech_bluetooth, activity.getString(R.string.full_speech_bluetooth_permission)) {
         clear()
         activity.requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 4901)
     }
@@ -71,7 +76,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         }
     }
     init {
-        layout.addView(UiStyle.text(TextView(activity).apply { text = "Чтение в наушниках" }, 18f))
+        layout.addView(UiStyle.text(TextView(activity).apply { text = activity.getString(R.string.full_speech_heading) }, 18f))
         layout.addView(selector)
         fun row(first: View, second: View) = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -126,13 +131,13 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         try {
             devices = FullSpeechEnvironment.headsets(activity)
             selector.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("Выберите наушники") + devices.map { it.label })
+                listOf(activity.getString(R.string.full_speech_choose_headset)) + devices.map { it.label })
             val index = devices.indexOfFirst { it == previous } + 1
             selector.setSelection(index)
             select(devices.getOrNull(index - 1))
         } catch (_: RuntimeException) {
             devices = emptyList(); select(null)
-            status.text = "Наушники недоступны. Проверьте подключение и разрешение Bluetooth."
+            status.text = activity.getString(R.string.full_speech_headsets_unavailable)
         }
     }
     private fun consent() {
@@ -143,10 +148,10 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         ownDialog = true
         var positive = false
         val prompt = AlertDialog.Builder(activity)
-            .setTitle("Прочитать выбранный текст?")
-            .setMessage("Установленный системный движок озвучивания получит выбранный текст. Локальный голос не изолирует движок от сети. Физический вывод звука не подтверждён: при смене маршрута звук может попасть в динамик.")
-            .setNegativeButton("Отмена", null)
-            .setPositiveButton("Прочитать") { _, _ -> positive = true }
+            .setTitle(activity.getString(R.string.full_speech_consent_title))
+            .setMessage(activity.getString(R.string.full_speech_consent_message))
+            .setNegativeButton(activity.getString(R.string.full_speech_cancel), null)
+            .setPositiveButton(activity.getString(R.string.full_speech_read)) { _, _ -> positive = true }
             .create()
         dialog = prompt
         prompt.setOnDismissListener {
@@ -159,7 +164,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         }
         prompt.show()
     }
-    /** Main watchdog guard: cached identities/flags only, no Android service call. */
+    /** Cached boundary guard: identities/flags only, no Android service call. */
     private fun authorized(offer: Offer, device: FullSpeechHeadset): Boolean = resumed && focused &&
         accessGranted && source === offer && selected == device && !InferenceRuntime.isBusy() &&
         !InferenceRuntime.isQuarantined() && !AudioRuntime.ownership.snapshot.quarantined
@@ -174,7 +179,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     }
     private fun permitted(device: FullSpeechHeadset) = !device.bluetooth ||
         FullSpeechEnvironment.permission(activity, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-    private fun unlocked() = !activity.getSystemService(KeyguardManager::class.java).isDeviceLocked
+    private fun unlocked() = FullSpeechEnvironment.unlocked(activity)
     private fun cancel() { coordinator.currentToken?.let(coordinator::cancel) }
     private fun render() {
         val state = coordinator.snapshot
@@ -186,15 +191,30 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         stop.isEnabled = busy
         permission.visibility = if (FullSpeechEnvironment.permission(activity, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) View.VISIBLE else View.GONE
         status.text = when {
-            AudioRuntime.ownership.snapshot.quarantined -> "Ошибка очистки аудио. Перезапустите приложение."
-            state?.error != null -> "Чтение остановлено: ${state.error}."
-            busy -> "Чтение: ${(state?.chunkIndex ?: 0) + 1} из ${state?.chunkCount ?: 0}."
-            device == null -> "Подключите наушники и обновите список."
-            !permitted(device) -> "Для выбранных Bluetooth-наушников нужно разрешение."
-            source == null -> "Выберите заметку или дождитесь готового ответа."
-            state?.phase == SpeechPhase.COMPLETED -> "Чтение завершено."
-            else -> "Текст готов к чтению."
+            AudioRuntime.ownership.snapshot.quarantined -> activity.getString(R.string.full_speech_cleanup_error)
+            state?.error != null -> errorText(state.error)
+            busy -> activity.getString(R.string.full_speech_progress, (state?.chunkIndex ?: 0) + 1, state?.chunkCount ?: 0)
+            device == null -> activity.getString(R.string.full_speech_headset_missing)
+            !permitted(device) -> activity.getString(R.string.full_speech_bluetooth_required)
+            source == null -> activity.getString(R.string.full_speech_source_missing)
+            state?.phase == SpeechPhase.COMPLETED -> activity.getString(R.string.full_speech_completed)
+            state?.phase == SpeechPhase.CANCELLED -> activity.getString(R.string.full_speech_cancelled)
+            else -> activity.getString(R.string.full_speech_ready)
         }
+    }
+    private fun errorText(error: FullSpeechError): String = when (error) {
+        FullSpeechError.INVALID_TEXT -> activity.getString(R.string.full_speech_invalid_text)
+        FullSpeechError.TEXT_LIMIT -> activity.getString(R.string.full_speech_text_limit)
+        FullSpeechError.VOICE_UNAVAILABLE -> activity.getString(R.string.full_speech_voice_missing)
+        FullSpeechError.ROUTE_REJECTED -> activity.getString(R.string.full_speech_route_rejected)
+        FullSpeechError.ROUTE_LOST -> activity.getString(R.string.full_speech_route_lost)
+        FullSpeechError.FOCUS_LOST -> activity.getString(R.string.full_speech_focus_lost)
+        FullSpeechError.ACCESS_LOST -> activity.getString(R.string.full_speech_access_lost)
+        FullSpeechError.INIT_TIMEOUT, FullSpeechError.ROUTE_TIMEOUT,
+        FullSpeechError.CHUNK_TIMEOUT, FullSpeechError.TOTAL_TIMEOUT -> activity.getString(R.string.full_speech_timeout)
+        FullSpeechError.ENGINE_LIMIT -> activity.getString(R.string.full_speech_engine_limit)
+        FullSpeechError.INIT_ERROR, FullSpeechError.ENGINE_ERROR -> activity.getString(R.string.full_speech_engine_error)
+        FullSpeechError.CLEANUP_ERROR -> activity.getString(R.string.full_speech_cleanup_error)
     }
     private fun button(viewId: Int, label: String, action: () -> Unit) = Button(activity).apply {
         id = viewId; text = label; isSaveEnabled = false; isAllCaps = false

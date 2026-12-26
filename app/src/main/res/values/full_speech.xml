@@ -6,4 +6,34 @@
     <item name="full_speech_refresh" type="id" />
     <item name="full_speech_bluetooth" type="id" />
     <item name="full_speech_note_read" type="id" />
+    <string name="full_speech_read">Прочитать</string>
+    <string name="full_speech_stop">Остановить</string>
+    <string name="full_speech_refresh">Обновить наушники</string>
+    <string name="full_speech_bluetooth_permission">Разрешить Bluetooth</string>
+    <string name="full_speech_heading">Чтение в наушниках</string>
+    <string name="full_speech_choose_headset">Выберите наушники</string>
+    <string name="full_speech_headsets_unavailable">Наушники недоступны. Проверьте подключение и разрешение Bluetooth.</string>
+    <string name="full_speech_consent_title">Прочитать выбранный текст?</string>
+    <string name="full_speech_consent_message">Установленный системный движок озвучивания получит выбранный текст. Локальный голос не изолирует движок от сети. Физический вывод звука не подтверждён: при смене маршрута звук может попасть в динамик.</string>
+    <string name="full_speech_cancel">Отмена</string>
+    <string name="full_speech_cleanup_error">Ошибка очистки аудио. Перезапустите приложение.</string>
+    <string name="full_speech_headset_missing">Подключите наушники и обновите список.</string>
+    <string name="full_speech_bluetooth_required">Для выбранных Bluetooth-наушников нужно разрешение.</string>
+    <string name="full_speech_source_missing">Выберите заметку или дождитесь готового ответа.</string>
+    <string name="full_speech_completed">Чтение завершено.</string>
+    <string name="full_speech_cancelled">Чтение остановлено.</string>
+    <string name="full_speech_ready">Текст готов к чтению.</string>
+    <string name="full_speech_invalid_text">Этот текст нельзя прочитать. Выберите другой текст.</string>
+    <string name="full_speech_text_limit">Текст слишком большой для чтения.</string>
+    <string name="full_speech_voice_missing">Установите русский голос в настройках озвучивания Android.</string>
+    <string name="full_speech_route_rejected">Не удалось подключить выбранные наушники. Обновите список.</string>
+    <string name="full_speech_route_lost">Подключение наушников потеряно. Проверьте гарнитуру.</string>
+    <string name="full_speech_focus_lost">Чтение остановлено другим аудиоприложением.</string>
+    <string name="full_speech_access_lost">Чтение остановлено: экран или доступ изменён. Подтвердите чтение заново.</string>
+    <string name="full_speech_timeout">Время чтения истекло. Попробуйте заново.</string>
+    <string name="full_speech_engine_limit">Движок не поддерживает размер части текста. Выберите другой установленный русский голос.</string>
+    <string name="full_speech_engine_error">Движок не смог прочитать текст. Проверьте настройки озвучивания Android.</string>
+    <string name="full_speech_progress">Чтение: %1$d из %2$d.</string>
+    <string name="full_speech_note_select">Выбрать для чтения</string>
+    <string name="full_speech_note_description">Выбрать заметку %1$d для чтения</string>
 </resources>
