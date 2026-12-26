@@ -286,33 +286,88 @@ class FullSpeechUiTest {
         return navigation == null || !navigation.isShown || !navigation.getGlobalVisibleRect(navBounds) || !Rect.intersects(expected, navBounds)
     }
 
-    /** Exact state/counters are checked before capture, not inferred from a filename or cropped image. */
+    /** Closed geometry only: never include view text, labels, resource IDs or private payloads. */
+    private fun captureGeometry(activity: Activity, view: View): String {
+        fun bounded(value: Int) = value.coerceIn(-100_000, 100_000)
+        fun rect(value: Rect) = "${bounded(value.left)},${bounded(value.top)},${bounded(value.right)},${bounded(value.bottom)}"
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        val expected = Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
+        val actual = Rect()
+        val global = view.getGlobalVisibleRect(actual)
+        val viewport = Rect()
+        val viewportAvailable = activity.findViewById<View>(R.id.os1_scroll).getGlobalVisibleRect(viewport)
+        val navigation = activity.findViewById<View>(R.id.os1_navigation)
+        val navBounds = Rect()
+        val navVisible = navigation != null && navigation.isShown && navigation.getGlobalVisibleRect(navBounds)
+        return "shown=${view.isShown},laidOut=${view.isLaidOut},layoutRequested=${view.isLayoutRequested}," +
+            "size=${bounded(view.width)},${bounded(view.height)},global=$global,expected=${rect(expected)},actual=${rect(actual)}," +
+            "rectMatch=${actual == expected},viewportAvailable=$viewportAvailable,viewport=${rect(viewport)}," +
+            "viewportContains=${viewportAvailable && viewport.contains(expected)},navVisible=$navVisible," +
+            "nav=${rect(navBounds)},navIntersects=${navVisible && Rect.intersects(expected, navBounds)}"
+    }
+
+    /** Exact state/counters and settled current layout precede scrolling and the unchanged full-bounds oracle. */
     private fun <A : Activity> stateEvidence(scenario: ActivityScenario<A>, name: String, driver: Driver) {
         val playing = name.endsWith("-playing.png")
         val cleanupError = name == "full-speech-cleanup-error.png"
         require(playing || cleanupError || name == "full-speech-stopped.png")
-        UiTestViewport.reveal(R.id.full_speech_status)
-        waitFor {
-            var actual = false
-            scenario.onActivity { activity ->
-                val status = activity.findViewById<TextView>(R.id.full_speech_status)
-                val stop = activity.findViewById<Button>(R.id.full_speech_stop)
-                val headset = activity.findViewById<Spinner>(R.id.full_speech_headsets)
-                val expected = when {
-                    playing -> activity.getString(R.string.full_speech_progress, 1, 1)
-                    cleanupError -> activity.getString(R.string.full_speech_cleanup_error)
-                    else -> activity.getString(R.string.full_speech_cancelled)
+        var lastSnapshot = "sample=UNAVAILABLE"
+        val observed = device.wait(object : Condition<UiDevice, Boolean> {
+            override fun apply(device: UiDevice): Boolean {
+                var actual = false
+                scenario.onActivity { activity ->
+                    val status = activity.findViewById<TextView>(R.id.full_speech_status)
+                    val stop = activity.findViewById<Button>(R.id.full_speech_stop)
+                    val headset = activity.findViewById<Spinner>(R.id.full_speech_headsets)
+                    val expected = when {
+                        playing -> activity.getString(R.string.full_speech_progress, 1, 1)
+                        cleanupError -> activity.getString(R.string.full_speech_cleanup_error)
+                        else -> activity.getString(R.string.full_speech_cancelled)
+                    }
+                    val busy = AudioRuntime.isBusy()
+                    val audio = AudioRuntime.ownership.snapshot
+                    val state = if (playing) busy && !audio.quarantined &&
+                        driver.requests.size == 1 && driver.stops.get() == 0 && driver.cleanup.count == 1L
+                    else driver.stops.get() > 0 && driver.cleanup.count == 0L &&
+                        busy == cleanupError && audio.quarantined == cleanupError
+                    val focus = activity.hasWindowFocus()
+                    val statusMatch = status.text.toString() == expected
+                    val stopMatch = stop.isEnabled == playing
+                    val headsetMatch = headset.selectedItem?.toString() == "Тестовые USB-наушники"
+                    val guards = focus && state && statusMatch && stopMatch && headsetMatch
+                    val layoutReady = listOf(status, stop, headset).all {
+                        it.isShown && it.isLaidOut && it.width > 0 && it.height > 0 && !it.isLayoutRequested
+                    }
+                    // A cleanup render may wrap to more lines than the preceding progress label.
+                    // Request the current rectangle only after that expected state and layout exist.
+                    if (guards && layoutReady) {
+                        status.requestRectangleOnScreen(Rect(0, 0, status.width, status.height), true)
+                    }
+                    val statusVisible = fullyVisible(activity, status)
+                    val stopVisible = fullyVisible(activity, stop)
+                    val headsetVisible = fullyVisible(activity, headset)
+                    actual = guards && layoutReady && statusVisible && stopVisible && headsetVisible
+                    val speech = when (activity) {
+                        is MemoryActivity -> activity.fullSpeechControls.coordinator.snapshot
+                        is LocalAnswerActivity -> activity.fullSpeechControls.coordinator.snapshot
+                        else -> null
+                    }
+                    // One bounded last sample replaces the previous sample; no persistent diagnostic log.
+                    lastSnapshot = ("state=$state,focus=$focus,statusMatch=$statusMatch,stopEnabled=${stop.isEnabled}," +
+                        "stopMatch=$stopMatch,headsetMatch=$headsetMatch,layoutReady=$layoutReady," +
+                        "requests=${driver.requests.size.coerceIn(0, 1_000_000)},stops=${driver.stops.get().coerceIn(0, 1_000_000)}," +
+                        "cleanup=${driver.cleanup.count.coerceIn(0L, 1_000_000L)},busy=$busy,quarantined=${audio.quarantined}," +
+                        "ownerPresent=${audio.owner != null},audioKind=${audio.kind?.name ?: "NONE"}," +
+                        "phase=${speech?.phase?.name ?: "UNAVAILABLE"},error=${speech?.error?.name ?: "NONE"}," +
+                        "statusVisible=$statusVisible,stopVisible=$stopVisible,headsetVisible=$headsetVisible," +
+                        "status={${captureGeometry(activity, status)}},stop={${captureGeometry(activity, stop)}}," +
+                        "headset={${captureGeometry(activity, headset)}}").take(4096)
                 }
-                val state = if (playing) AudioRuntime.isBusy() && !AudioRuntime.ownership.snapshot.quarantined &&
-                    driver.requests.size == 1 && driver.stops.get() == 0 && driver.cleanup.count == 1L
-                else driver.stops.get() > 0 && driver.cleanup.count == 0L &&
-                    AudioRuntime.isBusy() == cleanupError && AudioRuntime.ownership.snapshot.quarantined == cleanupError
-                actual = activity.hasWindowFocus() && state && status.text.toString() == expected &&
-                    stop.isEnabled == playing && headset.selectedItem?.toString() == "Тестовые USB-наушники" &&
-                    fullyVisible(activity, status) && fullyVisible(activity, stop) && fullyVisible(activity, headset)
+                return actual
             }
-            actual
-        }
+        }, 15000)
+        assertTrue("Required capture state/bounds not observed: $lastSnapshot", observed)
     }
 
     private fun <A : Activity> screenshot(scenario: ActivityScenario<A>, name: String, driver: Driver? = null) {
