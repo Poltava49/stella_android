@@ -393,4 +393,23 @@ class FullSpeechIndependentUiTest {
         } finally { reset(); LocalLlmCoordinator.setForTests(null); llm.shutdownForTests() }
     }
 
+    @Test fun repeatedReadTapsCannotCreateTwoNativeRequestsFromOneConfirmation() {
+        permissionNote(false, { _, _ -> android.content.pm.PackageManager.PERMISSION_DENIED }) { a, d, f ->
+            openConsent(a)
+            a.onActivity {
+                it.findViewById<Button>(R.id.full_speech_read).performClick()
+                it.findViewById<Button>(R.id.full_speech_read).performClick()
+            }
+            assertEquals(0, f.get())
+            device.findObject(By.res("android", "button1")).click()
+            until { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
+            instrumentation.waitForIdleSync()
+            assertEquals(1, f.get()); assertEquals(listOf("Permission synthetic note"), d.chunks.toList())
+            if (device.hasObject(By.res("android", "button1"))) {
+                device.pressBack(); instrumentation.waitForIdleSync()
+            }
+            assertEquals(1, f.get())
+        }
+    }
+
 }

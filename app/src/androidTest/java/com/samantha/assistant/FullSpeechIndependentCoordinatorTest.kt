@@ -137,8 +137,14 @@ class FullSpeechIndependentCoordinatorTest {
         try {
             assertTrue(d.entered.await(5, TimeUnit.SECONDS))
             armed.set(true)
+            val enteredMain = CountDownLatch(1)
             val returned = CountDownLatch(1)
-            android.os.Handler(android.os.Looper.getMainLooper()).post { c.tick(); returned.countDown() }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                enteredMain.countDown()
+                c.tick()
+                returned.countDown()
+            }
+            assertTrue("main runnable scheduled", enteredMain.await(5, TimeUnit.SECONDS))
             mainReturned = returned.await(1, TimeUnit.SECONDS)
         } finally {
             armed.set(false); authorization.countDown(); route.countDown()
