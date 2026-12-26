@@ -769,7 +769,11 @@ class IndependentSourcePatchTests(unittest.TestCase):
 
 class IndependentApkContentTests(unittest.TestCase):
     def inspect_zip(
-        self, name: str, data: bytes, badging: bytes | None = None
+        self,
+        name: str,
+        data: bytes,
+        badging: bytes | None = None,
+        raw_archive: bytes | None = None,
     ) -> object:
         import zipfile
         from tools.install_kit.apk import inspect
@@ -803,8 +807,11 @@ class IndependentApkContentTests(unittest.TestCase):
             root = Path(temporary).resolve()
             (root / "apksigner").write_bytes(b"stub")
             path = root / "current.apk"
-            with zipfile.ZipFile(path, "w") as archive:
-                archive.writestr(name, data)
+            if raw_archive is None:
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr(name, data)
+            else:
+                path.write_bytes(raw_archive)
             return inspect(path, root, {}, SdkBoundary())
 
     def test_plain_asset_positive_control(self) -> None:
@@ -835,6 +842,31 @@ class IndependentApkContentTests(unittest.TestCase):
                 with self.assertRaises(Failure) as raised:
                     certificate(path, root, {}, Budget())
                 self.assertEqual("E_INTEGRITY", raised.exception.code)
+
+    def test_invalid_utf8_zip_entry_name_is_integrity_failure(self) -> None:
+        import io
+        import struct
+        import zipfile
+        from tools.install_kit.common import Failure
+
+        # SDK-success boundary isolates ZIP parser classification, not signature bypass.
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as archive:
+            archive.writestr(
+                zipfile.ZipInfo("a", (2020, 1, 1, 0, 0, 0)), b"public-fixture"
+            )
+        data = bytearray(stream.getvalue())
+        for signature, flag_offset, name_offset in (
+            (b"PK\x03\x04", 6, 30),
+            (b"PK\x01\x02", 8, 46),
+        ):
+            position = data.index(signature)
+            flags = struct.unpack_from("<H", data, position + flag_offset)[0]
+            struct.pack_into("<H", data, position + flag_offset, flags | 0x800)
+            data[position + name_offset] = 0xFF
+        with self.assertRaises(Failure) as raised:
+            self.inspect_zip("unused", b"", raw_archive=bytes(data))
+        self.assertEqual("E_INTEGRITY", raised.exception.code)
 
 
 class IndependentJavaEnvironmentTests(unittest.TestCase):
