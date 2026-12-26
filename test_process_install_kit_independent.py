@@ -821,6 +821,21 @@ class IndependentApkContentTests(unittest.TestCase):
         raw = b"package: name='com.samantha.assistant' versionCode='5' versionName='0.5.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'\nminSdkVersion:'33'\ntargetSdkVersion:'36'\nuses-permission: name='android.permission.RECORD_AUDIO'\nuses-permission: name='android.permission.BLUETOOTH_CONNECT'\nuses-permission: name='android.permission.POST_NOTIFICATIONS'\nuses-permission: name='android.permission.FOREGROUND_SERVICE'\nuses-permission: name='android.permission.FOREGROUND_SERVICE_MICROPHONE'\nuses-permission: name='android.permission.MODIFY_AUDIO_SETTINGS'\nuses-permission: name='android.permission.WAKE_LOCK'\napplication-label:'\xd0\xa1\xd0\xb0\xd0\xbc\xd0\xb0\xd0\xbd\xd1\x82\xd0\xb0'\napplication-icon-160:'res/drawable/ic_samantha.xml'\napplication: label='\xd0\xa1\xd0\xb0\xd0\xbc\xd0\xb0\xd0\xbd\xd1\x82\xd0\xb0' icon='res/drawable/ic_samantha.xml'\napplication-debuggable\nlaunchable-activity: name='com.samantha.assistant.HomeActivity'  label='' icon=''\nfeature-group: label=''\n  uses-feature: name='android.hardware.faketouch'\n  uses-implied-feature: name='android.hardware.faketouch' reason='default feature for all apps'\n  uses-feature: name='android.hardware.microphone'\n  uses-implied-feature: name='android.hardware.microphone' reason='requested android.permission.RECORD_AUDIO permission'\nmain\nother-activities\nother-services\nsupports-screens: 'small' 'normal' 'large' 'xlarge'\nsupports-any-density: 'true'\nlocales: '--_--'\ndensities: '160'\nnative-code: 'arm64-v8a' 'x86_64'\n"
         self.inspect_zip("assets/notice.txt", b"public license", raw)
 
+    def test_invalid_signature_metadata_utf8_is_integrity_failure(self) -> None:
+        from unittest.mock import patch
+        from tools.install_kit.apk import certificate
+        from tools.install_kit.common import Budget, Failure
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            path = root / "current.apk"
+            path.write_bytes(b"fixture")
+            (root / "apksigner").write_bytes(b"fixture")
+            with patch.object(Budget, "run", return_value=b"\xff"):
+                with self.assertRaises(Failure) as raised:
+                    certificate(path, root, {}, Budget())
+                self.assertEqual("E_INTEGRITY", raised.exception.code)
+
 
 class IndependentJavaEnvironmentTests(unittest.TestCase):
     def test_java_version_stderr_is_valid_jdk_observation(self) -> None:
