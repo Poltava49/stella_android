@@ -2,7 +2,6 @@ package com.samantha.assistant
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.KeyguardManager
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
@@ -47,10 +46,8 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     @Volatile private var selected: FullSpeechHeadset? = null
     @Volatile private var resumed = false
     @Volatile private var focused = false
-    @Volatile private var ownDialog = false
+    private val confirmation = FullSpeechConfirmation(activity)
     @Volatile private var accessGranted = false
-    private var dialog: AlertDialog? = null
-    private var positiveDispatch: Runnable? = null
     private var devices: List<FullSpeechHeadset> = emptyList()
     private val handler = Handler(Looper.getMainLooper())
     internal val coordinator = FullSpeechCoordinator(
@@ -105,9 +102,9 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     }
     fun clear() {
         trace(FullSpeechConsentEvent.CLEAR)
-        clearPositiveDispatch()
+        confirmation.close()
         source = null
-        dialog?.dismiss(); dialog = null; ownDialog = false
+        confirmation.close()
         cancel()
     }
     fun onResume() {
@@ -122,14 +119,14 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     fun onFocusChanged(value: Boolean) {
         focused = value
         trace(FullSpeechConsentEvent.FOCUS)
-        if (!value && !ownDialog) clear()
+        if (!value) clear()
         render()
     }
     private fun select(device: FullSpeechHeadset?) {
         if (selected != device) {
             trace(FullSpeechConsentEvent.SELECT)
-            clearPositiveDispatch()
-            dialog?.dismiss(); dialog = null; ownDialog = false
+            confirmation.close()
+            confirmation.close()
             cancel(); selected = device
             accessGranted = device?.let(::freshAccess) == true
         }
@@ -158,47 +155,18 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
             trace(FullSpeechConsentEvent.OPEN_REJECT, offer, device)
             return
         }
-        ownDialog = true
-        var positive = false
-        val prompt = AlertDialog.Builder(activity)
-            .setTitle(activity.getString(R.string.full_speech_consent_title))
-            .setMessage(activity.getString(R.string.full_speech_consent_message))
-            .setNegativeButton(activity.getString(R.string.full_speech_cancel), null)
-            .setPositiveButton(activity.getString(R.string.full_speech_read)) { _, _ -> positive = true; trace(FullSpeechConsentEvent.POSITIVE, offer, device, positive = true) }
-            .create()
-        dialog = prompt
-        prompt.setOnDismissListener {
-            trace(FullSpeechConsentEvent.DISMISS, offer, device, positive = positive)
-            dialog = null; ownDialog = false
-            clearPositiveDispatch()
-            if (positive && resumed && source === offer && selected == device) {
-                lateinit var attempt: Runnable
-                attempt = Runnable {
-                    if (positiveDispatch !== attempt) return@Runnable
-                    positiveDispatch = null
-                    focused = activity.hasWindowFocus()
-                    trace(FullSpeechConsentEvent.FRAME, offer, device)
-                    // Exactly one complete check; a failed check never resumes on later focus gain.
-                    if (freshAuthorized(offer, device)) {
-                        val started = coordinator.start(offer.text, device.id) { authorized(offer, device) }
-                        trace(FullSpeechConsentEvent.START_RETURN, offer, device, startAccepted = started != null)
-                    } else trace(FullSpeechConsentEvent.REJECTED, offer, device)
-                    render()
-                }
-                positiveDispatch = attempt
-                trace(FullSpeechConsentEvent.QUEUED, offer, device)
-                activity.window.decorView.postOnAnimation(attempt)
-            }
-        }
-        prompt.show()
+        confirmation.show(confirm = {
+            trace(FullSpeechConsentEvent.POSITIVE, offer, device, positive = true)
+            focused = activity.hasWindowFocus()
+            val accepted = freshAuthorized(offer, device)
+            confirmation.close()
+            if (accepted) {
+                val started = coordinator.start(offer.text, device.id) { authorized(offer, device) }
+                trace(FullSpeechConsentEvent.START_RETURN, offer, device, startAccepted = started != null)
+            } else trace(FullSpeechConsentEvent.REJECTED, offer, device)
+            render()
+        }, cancel = { confirmation.close(); render() })
         render()
-    }
-    private fun clearPositiveDispatch() {
-        positiveDispatch?.let {
-            trace(FullSpeechConsentEvent.CANCELLED)
-            activity.window.decorView.removeCallbacks(it)
-        }
-        positiveDispatch = null
     }
     private fun trace(
         event: FullSpeechConsentEvent, expected: Offer? = null, device: FullSpeechHeadset? = null,
@@ -206,7 +174,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) return
         val observer = FullSpeechEnvironment.consentObserver ?: return
-        val observation = FullSpeechConsentTrace(event, resumed, focused, ownDialog, source != null,
+        val observation = FullSpeechConsentTrace(event, resumed, focused, confirmation.visible, source != null,
             expected?.let { source === it }, device?.let { selected == it }, accessGranted, positive, startAccepted)
         try { observer(observation) } catch (_: Throwable) { /* Observation cannot change control flow. */ }
     }
@@ -228,7 +196,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         FullSpeechEnvironment.permission(activity, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
     private fun unlocked() = FullSpeechEnvironment.unlocked(activity)
     private fun cancel() {
-        clearPositiveDispatch()
+        confirmation.close()
         coordinator.currentToken?.let(coordinator::cancel)
     }
     private fun render() {
@@ -236,7 +204,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         val error = state?.error
         val busy = state?.phase in setOf(SpeechPhase.INITIALIZING, SpeechPhase.CONNECTING, SpeechPhase.SPEAKING, SpeechPhase.STOPPING)
         val device = selected
-        read.isEnabled = source != null && resumed && focused && !ownDialog && device != null && permitted(device) && !busy &&
+        read.isEnabled = source != null && resumed && focused && !confirmation.visible && device != null && permitted(device) && !busy &&
             !AudioRuntime.isBusy() && !InferenceRuntime.isBusy() && !InferenceRuntime.isQuarantined() &&
             !AudioRuntime.ownership.snapshot.quarantined
         stop.isEnabled = busy
@@ -269,6 +237,6 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     }
     private fun button(viewId: Int, label: String, action: () -> Unit) = Button(activity).apply {
         id = viewId; text = label; isSaveEnabled = false; isAllCaps = false
-        setOnClickListener { action() }; UiStyle.button(this)
+        setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(activity)) action() }; UiStyle.button(this)
     }
 }

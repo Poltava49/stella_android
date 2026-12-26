@@ -29,4 +29,9 @@
     <item name="speech_status" type="id" />
     <item name="speech_start_button" type="id" />
     <item name="speech_stop_button" type="id" />
+    <item name="full_speech_consent_panel" type="id" />
+    <item name="full_speech_consent_title" type="id" />
+    <item name="full_speech_consent_warning" type="id" />
+    <item name="full_speech_consent_confirm" type="id" />
+    <item name="full_speech_consent_cancel" type="id" />
 </resources>

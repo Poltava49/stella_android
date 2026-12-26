@@ -26,9 +26,9 @@
         </activity>
         <activity android:name=".MainActivity" android:exported="false" />
         <activity android:name=".SettingsActivity" android:exported="false" />
-        <activity android:name=".VoiceInputActivity" android:exported="false" />
-        <activity android:name=".LocalAnswerActivity" android:exported="false" />
-        <activity android:name=".MemoryActivity" android:exported="false" />
+        <activity android:name=".VoiceInputActivity" android:enableOnBackInvokedCallback="true" android:exported="false" />
+        <activity android:name=".LocalAnswerActivity" android:enableOnBackInvokedCallback="true" android:exported="false" />
+        <activity android:name=".MemoryActivity" android:enableOnBackInvokedCallback="true" android:exported="false" />
         <service android:name=".AudioDiagnosticService" android:exported="false" android:foregroundServiceType="microphone" />
     </application>
 </manifest>
