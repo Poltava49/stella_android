@@ -183,6 +183,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     private fun cancel() { coordinator.currentToken?.let(coordinator::cancel) }
     private fun render() {
         val state = coordinator.snapshot
+        val error = state?.error
         val busy = state?.phase in setOf(SpeechPhase.INITIALIZING, SpeechPhase.CONNECTING, SpeechPhase.SPEAKING, SpeechPhase.STOPPING)
         val device = selected
         read.isEnabled = source != null && resumed && device != null && permitted(device) && !busy &&
@@ -192,7 +193,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         permission.visibility = if (FullSpeechEnvironment.permission(activity, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) View.VISIBLE else View.GONE
         status.text = when {
             AudioRuntime.ownership.snapshot.quarantined -> activity.getString(R.string.full_speech_cleanup_error)
-            state?.error != null -> errorText(state.error)
+            error != null -> errorText(error)
             busy -> activity.getString(R.string.full_speech_progress, (state?.chunkIndex ?: 0) + 1, state?.chunkCount ?: 0)
             device == null -> activity.getString(R.string.full_speech_headset_missing)
             !permitted(device) -> activity.getString(R.string.full_speech_bluetooth_required)
