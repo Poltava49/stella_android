@@ -2,12 +2,11 @@
 
 ## Назначение и версии
 
-Issue [#49](https://github.com/Poltava49/stella_android/issues/49). Версия 1.1 —
-зафиксирована для независимого плана. Комплект ещё не принят; код запрещён до
-независимого плана и точного precode-принятия. Это фиксация содержания, не
-принятие реализации и не software PASS. Документ готовится на `5a0627e54c7797e2341f55e45f09b622d2b48744`
-в ветке `docs/49-consent-v1-1`. Исходная база v1.0 —
-`a2af1f074fb754f64855b11f53c3e00f32666580`, ветка `feat/49-full-speech`.
+Issue [#49](https://github.com/Poltava49/stella_android/issues/49). Версия1.2 —
+содержание зафиксировано для независимого плана. Комплект ещё не принят;
+код запрещён до принятия точного плана и независимого precode review. База —
+`09e0e3e3c732c91fcfea1eefbf1bc5e54501efc7`, ветка `docs/49-consent-v1-2`.
+Исходная база1.0 — `a2af1f074fb754f64855b11f53c3e00f32666580`.
 Роли метаданных: technical writer — `full-speech-writer`,
 архитектор и интегратор — `root`, разработчики — `full-speech-core-developer` и
 `full-speech-app-developer`, тестировщик — `process-tester`, независимый ревьюер —
@@ -40,6 +39,40 @@ Issue [#49](https://github.com/Poltava49/stella_android/issues/49). Версия
 второго подтверждения, ожидания фокуса или автоматического повтора. Точный новый
 план и независимое precode-принятие обязательны до кода; старый план в этом срезе
 не редактируется.
+
+## Контрпример K7 и область изменения 1.2
+
+D11 `efe30ec4207fe4a20f1c287d5ea13f5ec992e1d7` принял документы1.1 до
+кода; это не PASS реализации. K7 `e093f357f2671b1ebb41ba462e3225ab280fb0bc`,
+CI51951984285:189 UI cases,4failure,0error/skip. Три отказа сопровождаются
+предупреждением об отключённом application OnBackInvokedCallback и уничтожением
+host после Back; NPE последующего onActivity — следствие, не повод менять timeout.
+Четвёртый отказ — bounded ожидание отзыва панели после настоящего setSelection
+на удерживаемом отсоединённом selector. Raw evidence не трассирует точное значение
+selector/callback и не доказывает выполнение второй voice fixture.
+
+Контрпример записан в issue49 26 декабря2026,14:02UTC:
+`A49/K7-runtime-counterexample-issue.safe.json`. Основания —
+`A49/K7-first-ui-failure.json` и `A49/K7-app-causal-audit.md`. Независимый
+reviewer подтвердил counterexample/source advisory: `A49/K7-counterexample-review.md`,
+SHA256 `2eb4c62e76eafe3cd4e9adbea36ce869c0b63563cf027198f9e900cf3b385acf`.
+Это не precode-принятие1.2 или runtime PASS. Inherited top-level summary первого
+tester audit не используется как актуальный итог. Неудачные CI результаты
+сохраняются FAILED; приёмки документов1.0/1.1 не переписываются.
+
+AOSP android13-release dispatcher/PhoneWindow проверяют application opt-in;
+ровно три activity flags из1.1 недостаточны. В android14-release dispatcher
+проверяет explicit ActivityInfo, затем ApplicationInfo. AbsSpinner.setSelection
+может лишь обновить position/requestLayout; AdapterView notification зависит от
+layout и notifier, который удаляется при detach. Это source-объяснение конкретного
+разрыва доставки domain update, не доказательство всех OEM/версий/callback traces.
+Официальные источники перечислены ниже из app causal report.
+
+Версия1.2 разрешает узкое изменение Back manifest policy, синхронный trusted
+selector domain update и точное визуальное доказательство состояния. Все8 AC и37
+business oracles, включая CASE011–013/022, сохраняются. Нет legacy fallback,
+нового Window, pending/focus-wait или weakening negative/positive. Новая версия
+плана и независимое precode-принятие обязательны до кода.
 
 ## Цель и границы
 
@@ -345,7 +378,7 @@ headset обязательно runtime `BLUETOOTH_CONNECT`; для выбран�
 отсутствием аудиоразрешений. Bluetooth scan/pair не добавляются. Legacy voice host
 сохраняет все прежние ASR permission/authorization guards.
 
-### Модальная панель согласия 1.1
+### Модальная панель согласия 1.2
 
 Для full-speech consent запрещены `Dialog`, `AlertDialog`, `PopupWindow` и любое
 дополнительное Window. Панель — View-иерархия текущего Activity/Window. Стабильные
@@ -392,10 +425,18 @@ wrap-content/sp, без фиксированной высоты и без дво
 делает negative/cancel панели, в том числе если IME ещё видима; отменённый
 predictive gesture ничего не подтверждает. Callback снимается на каждом
 positive/negative/revoke, pause/stop/destroy. При скрытой панели callback отсутствует
-и обычная системная навигация host сохраняется. Разрешено только добавление
-`android:enableOnBackInvokedCallback="true"` к существующим `MemoryActivity`,
-`LocalAnswerActivity`, `VoiceInputActivity`. Другие изменения manifest permissions,
-exports, components или application-level Back policy в scope не входят.
+и функциональная обычная системная навигация host сохраняется.
+Разрешён `android:enableOnBackInvokedCallback="true"` на application, сохранены
+true на `MemoryActivity`, `LocalAnswerActivity`, `VoiceInputActivity`; существующие
+`HomeActivity`, `AssistEntryActivity`, `MainActivity`, `SettingsActivity` получают
+explicit false для API34+. На API33 activity false игнорируется этим native path:
+application opt-in глобален. Старый legacy dispatch на nonhosts не обещается.
+Обязательны неизменные функциональные normal Back на nonhosts и завершение
+no-display AssistEntry; регрессии исполняются на pinned API33, compatibility34–36
+проверяется статически. Callback остаётся native PRIORITY_OVERLAY visible-only,
+снимается на всех прежних путях; legacy onBackPressed/KEYCODE fallback, hidden API
+и новые Window не разрешены. Другие manifest permissions/exports/components,
+SDK/dependencies/workflow и policy вне этого точного исключения не меняются.
 
 Показ и positive требуют host `RESUMED`, фактического window focus, unlocked,
 актуального access и точной привязки offer/source generation/text/headset.
@@ -439,8 +480,27 @@ Root выбрал внутренние production пути trusted updates, об
 USER listeners проверяют модальность отдельно до этих путей, в том числе при
 прямом cached button `performClick` и `ACTION_CLICK`. Проверка blocksUserActions
 не помещается в trusted `refreshNotes`/`submitQuestion`/revoke. Программные
-selector/device updates остаются trusted state changes: при изменении выбранной
-гарнитуры они отзывают согласие и не теряются под USER block. Проверки сначала доказывают,
+output selector/device updates остаются trusted state changes: при изменении
+выбранной выходной гарнитуры они отзывают согласие и не теряются под USER block.
+
+Пока панель видима, настоящее programmatic `setSelection(position)` и
+`setSelection(position, animate)` на `full_speech_headsets` синхронно проходят
+общий production full-speech domain select/revoke. Обычный listener идёт тем же
+путём. Trusted path не блокируется USER guard и не ждёт layout/reattach, poll или
+увеличенного timeout. Тест не заменяет смену selection прямым clear. Самоповтор
+позиции и дубли listener idempotent; initialization/reentrancy, placeholder и
+out-of-range fail-closed без native. Новый внешний API/ForTests/intent/export/debug
+bypass не добавляется; точный способ реализации выбирает app developer после
+принятия. Cached USER guards обоих selectors, включая `voice_devices`, сохраняются.
+Прежняя generic trusted device/source revocation гарантия D11 не снимается.
+Exact headset binding согласия относится к выбранному OUTPUT `full_speech_headsets`
+на всех трёх hosts. `voice_devices` — отдельный legacy capture input. Его
+programmatic input-only change сам по себе не подменяет output binding; он не
+является доказательством смены output и не объявляется tested PASS. Новый ASR
+listener или консервативная инвалидация только по input-only change в scope49 не
+добавляются. Cached USER guard voice_devices сохраняется; все реальные ASR owner,
+source, access и lifecycle updates обязаны отзывать согласие прежними путями.
+Это уточняет exact binding, не удаляет business oracle: K7 RED менял именно output. Проверки сначала доказывают,
 что фоновая USER команда не исполняется и не меняет источник. Затем настоящий
 общий production trusted API/source callback меняет источник: панель немедленно
 отзывается, native/factory/lease остаются0 до positive, cached stale positive
@@ -458,8 +518,8 @@ intent/extras или debug переключателя.
 
 Все 37 бизнес-ожиданий, включая CASE011–013/022, сохраняются; запрещено удалять
 проверки source change или засчитывать заблокированную USER команду как trusted
-update. Эти API/strategy зафиксированы для независимого плана; комплект ещё не
-принят. Зависимый код запрещён до принятия плана и точного precode review.
+update. Содержание этих API/strategy1.2 зафиксировано для независимого плана;
+комплект ещё не принят. Зависимый код запрещён до принятия плана и точного precode review.
 
 Закрытие/отзыв панели снимает её ссылки на consent/source. После возврата фоновых
 subtrees либо destroy снимаются также временные ссылки панели на background root,
@@ -479,7 +539,7 @@ refs не переносятся в новый host. Это не удаляет 
 
 Все AC ниже обязательны для программной приёмки #49. Они не содержат аппаратной
 проверки. Состав тестов и независимый план фиксируются до зависимого кода.
-Все восемь AC сохраняются; v1.1 не меняет их ожидаемые результаты. Независимый план привязывает
+Все восемь AC сохраняются; v1.2 не меняет их ожидаемые результаты. Независимый план привязывает
 37 прежних бизнес-ожиданий и новую проверку модальности/Back к точным документам.
 Только новые consent fixtures после принятия плана могут заменить
 `android.R.id.button1/2` стабильными ID панели; исходные 35 legacy test files,
@@ -502,6 +562,17 @@ exported API или persistent debug option запрещена. Внутренн
 швы существуют только для тестирования production orchestration, не обходят
 проверки source/permissions/lock/route. Native адаптер в этом этапе проверяется
 статически; реальное звучание этим не подтверждается.
+
+Визуальные доказательства сохраняют34PNG:25 прежних legacy,8critical и1largefont;
+лично проверяются все9 новых. Пять state images — `full-speech-memory-playing.png`,
+`full-speech-local-answer-playing.png`, `full-speech-voice-answer-playing.png`,
+`full-speech-stopped.png`, `full-speech-cleanup-error.png` — обязаны показывать
+`full_speech_status` с правильным progress/cancelled/cleanup состоянием и Stop.
+До захвата раскрывается реальный status; actual visible bounds и независимый
+state oracle подтверждают состояние. Не допускается выдавать crop artifact,
+постобработку или одно имя файла за доказательство. Consent/largefont warning
+и действия сохраняются. Имена всех34 файлов и old25 legacy не меняются; усиление
+качества evidence не удаляет runtime oracles и не ослабляет контракт.
 
 Pinned CI emulator — API33. Обязательные runtime software cases: ordinary Back
 даёт negative/unregister/native0; реальная USER key/DPAD/IME delivery и системный
@@ -619,3 +690,13 @@ API-факты проверены исследователем `full_speech_rese
   механизмы same-window панели; статическое исследование не доказывает TalkBack
   на телефоне. Источник v1.1 — `/tmp/samantha49-same-window-ui-api-research.md`;
   его предложение API31/32 исключено по фактическому minSdk33 проекта.
+
+- [AOSP13 dispatcher](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android13-release/core/java/android/window/WindowOnBackInvokedDispatcher.java)
+  и [PhoneWindow](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android13-release/core/java/com/android/internal/policy/PhoneWindow.java):
+  application-only native Back opt-in на API33.
+- [AOSP14 dispatcher](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android14-release/core/java/android/window/WindowOnBackInvokedDispatcher.java):
+  explicit ActivityInfo policy и application fallback; не переносить поведение на33.
+- [AOSP13 AbsSpinner](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android13-release/core/java/android/widget/AbsSpinner.java)
+  и [AdapterView](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android13-release/core/java/android/widget/AdapterView.java):
+  selection/layout/notifier и detach; источник v1.2 — app causal report, не
+  утверждение о выполнении аппаратной проверки или всех callback paths.

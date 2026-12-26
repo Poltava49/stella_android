@@ -1,7 +1,7 @@
 # Запись решений спецификации #49
 
-Версия записи 1.1 зафиксирована для независимого плана. Комплект ещё не принят;
-код запрещён до плана и точного precode-принятия. Историческая база1.0:
+Версия записи1.2: содержание зафиксировано для независимого плана; комплект ещё
+не принят. Код запрещён до точного плана и независимого precode-принятия. Разделы1.0/1.1 ниже — история. Историческая база1.0:
 `a2af1f074fb754f64855b11f53c3e00f32666580`.
 Писатель прочитал AGENTS.md, agents/technical-writer/INSTRUCTIONS.md и TOOLS.md,
 docs/spec-template.md, agents/templates/handoff.md на указанном HEAD; HEAD совпал.
@@ -205,3 +205,63 @@ binding без удаления37 ожиданий, reviewer принимает 
 новый PASS, CI, candidate acceptance, merge или hardware acceptance не заявлены.
 Разрешён только атомарный локальный коммит двух документов без push/API/build.
 Собственный будущий SHA в документы не встраивается.
+
+
+## Версия1.2: K7 counterexample и архитектурный выбор root
+
+Worktree samantha-full-speech-spec-v12-worktree, branch docs/49-consent-v1-2,
+base09e0e3e3c732c91fcfea1eefbf1bc5e54501efc7 (DocFix source acceptance не есть
+принятие K7). Повторно прочитаны AGENTS, writer INSTRUCTIONS/TOOLS, handoff,
+D11 spec/notes/plan. Изменяются только spec и эти notes; тест-план не изменён.
+
+Прочитаны A49/K7-first-ui-failure.json, K7-app-causal-audit.md и
+K7-runtime-counterexample-issue.safe.json: issue49 открыт, updated14:02:22UTC,
+accepted=false; K7 CI51951984285 FAILED,189UI/4failure/0error/skip. Три Back
+отказа имеют platform warning→host destruction→downstream onActivity NPE;
+четвёртый — bounded selector wait в первой Memory fixture. Callback/value trace
+не полон; выполнение voice fixture не приписывается. Независимый reviewer подтвердил
+counterexample/source advisory в A49/K7-counterexample-review.md, SHA256
+`2eb4c62e76eafe3cd4e9adbea36ce869c0b63563cf027198f9e900cf3b385acf`.
+Это не precode approval новой1.2 и не runtimefix PASS. Первый tester audit со stale
+inherited top не канонизируется.
+Пять state screenshots не показывают full_speech_status; inventory34 не является
+достаточным visual proof. Неудачные CI результаты сохраняются FAILED; приёмки документов1.0/1.1 не переписываются.
+
+Архитектурное решение root: application Back opt-in true нужен для pinned33 AOSP native path;
+три hosts true сохраняются, четыре nonhosts explicit false для34+. На33 эти false
+не дают legacy opt-out: требуется functional Back/nonhost/Assist completion,
+не обещание неизменного legacy dispatch. Source official13/14 links из app report
+перенесены в spec; писатель не выдаёт чтение отчёта за своё веб-исследование.
+Native visible-only PRIORITY_OVERLAY/unregister, no fallback/extraWindow и все
+freshfocus/native0/consent ограничения остаются.
+
+Оба setSelection overloads full_speech_headsets должны синхронно вызвать общий
+production full-speech domain select/revoke; обычный listener тот же, trusted
+path не USERblocked. Idempotence/init/reentrancy/placeholder/out-of-range failclosed
+обязательны, без layoutwait/poll/timeoutraise/directtestclear/APIbypass.
+После independent reviewer root закрыл выбор: exact consent headset binding —
+OUTPUT full_speech_headsets на трёх hosts; оба overloads immediate domain/revoke
+касаются только его. voice_devices — отдельный legacy capture input: input-only
+programmatic change не подменяет output binding и не считается tested PASS.
+Новый ASR listener/консервативная инвалидация input-only не добавляются. Cached USER
+guard input selector сохранён; все actual ASR owner/source/access/lifecycle updates
+обязаны revoke прежними путями. Generic D11 trusted headset change относится к
+output device. Это clarification exact binding, не удаление oracle; K7 RED
+действительно меняет output selector. Open choice закрыт root.
+Пять state PNG требуют actual visible status/Stop/bounds +state oracle; старые
+имена34/legacy25 и личный просмотр9 сохраняются.
+
+Восемь AC/37 business oracles, core/lease/cleanup/privacy/deps/models/SDK/workflow,
+version0.6/code7 и аппаратные ограничения не меняются. Ровно четыре прежних
+compatibility NOTCHECKED пункта остаются вне software gate. Ordinary Back
+обязателен. Full localchecks/exact new CI/independent acceptance/ordinarymerge/
+отдельныйpostmerge остаются обязательными; hardware deferred не принят и не блокер.
+
+Root после чтения exact counterexample review разрешил content freeze1.2:
+application Back policy и OUTPUT/input выбор согласованы, open choice закрыт.
+Содержание зафиксировано для независимого плана; комплект ещё не принят.
+Далее независимый тестировщик готовит точный план, reviewer принимает точные
+документы до кода. Зависимый код по-прежнему запрещён до плана/precode.
+Разрешён только атомарный локальный коммит двух документов без push.
+Собственный будущий SHA не встраивается. Никаких acceptance/runtimePASS,
+публикации, API, build/тестов, телефона или journal mutation писатель не выполнял.
