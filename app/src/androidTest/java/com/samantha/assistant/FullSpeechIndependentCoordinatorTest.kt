@@ -18,6 +18,14 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class FullSpeechIndependentCoordinatorTest {
     private class Driver : SpeechDriver {
+        var failureStep: String? = null
+        var throwFailure = false
+        var cap = 512
+        private fun clean(step: String): Boolean {
+            cleanup.add(step)
+            if (failureStep == step && throwFailure) throw IllegalStateException("synthetic")
+            return failureStep != step
+        }
         lateinit var events: SpeechDriver.Listener
         val requests = CopyOnWriteArrayList<Pair<String, String>>()
         val cleanup = CopyOnWriteArrayList<String>()
@@ -30,12 +38,12 @@ class FullSpeechIndependentCoordinatorTest {
             return true
         }
         override fun routeMatches() = true
-        override fun maxTextLength() = 512
+        override fun maxTextLength() = cap
         override fun speak(message: SpeechMessage, utteranceId: String): Boolean = error("Generic path forbidden")
         override fun speakText(chunk: String, utteranceId: String): Boolean { requests.add(chunk to utteranceId); return true }
-        override fun stop(): Boolean { cleanup.add("stop"); return true }
-        override fun shutdown(): Boolean { cleanup.add("shutdown"); return true }
-        override fun releaseRoute(): Boolean { cleanup.add("release"); return true }
+        override fun stop(): Boolean = clean("stop")
+        override fun shutdown(): Boolean = clean("shutdown")
+        override fun releaseRoute(): Boolean = clean("release")
     }
     private fun drain() {
         repeat(5) {
@@ -137,6 +145,70 @@ class FullSpeechIndependentCoordinatorTest {
             c.cancel(s.token); drain()
         }
         assertTrue("Main deadline must not cross potentially blocking authorization", mainReturned)
+    }
+
+    private fun cleanupFailure(step: String, throws: Boolean) {
+        val d = Driver().apply { failureStep = step; throwFailure = throws }
+        val c = FullSpeechCoordinator({ d })
+        val s = checkNotNull(c.start("synthetic sent", 49) { true }); drain()
+        assertEquals(1, d.requests.size)
+        c.cancel(s.token); drain()
+        assertEquals(listOf("stop", "shutdown", "release"), d.cleanup.toList())
+        assertEquals(FullSpeechError.CLEANUP_ERROR, s.snapshot.error)
+        assertTrue(AudioRuntime.ownership.snapshot.quarantined)
+        assertNull(FullSpeechCoordinator({ Driver() }).start("another", 49) { true })
+    }
+    @Test fun stopFalseStillShutsDownReleasesAndQuarantines() = cleanupFailure("stop", false)
+    @Test fun stopThrowsStillShutsDownReleasesAndQuarantines() = cleanupFailure("stop", true)
+    @Test fun shutdownFalseStillReleasesAndQuarantines() = cleanupFailure("shutdown", false)
+    @Test fun shutdownThrowsStillReleasesAndQuarantines() = cleanupFailure("shutdown", true)
+    @Test fun releaseFalseQuarantinesAfterEveryOtherStep() = cleanupFailure("release", false)
+    @Test fun releaseThrowsQuarantinesAfterEveryOtherStep() = cleanupFailure("release", true)
+
+    @Test fun everyAudioKindAndInferenceBusyRefuseWithoutFactoryOrForeignRelease() {
+        val factories = java.util.concurrent.atomic.AtomicInteger()
+        val c = FullSpeechCoordinator({ factories.incrementAndGet(); Driver() })
+        for (kind in com.samantha.core.AudioKind.values()) {
+            val token = AudioRuntime.nextOwner()
+            assertTrue(AudioRuntime.ownership.acquire(token, kind))
+            try {
+                assertNull(c.start("private", 49) { true })
+                assertTrue(AudioRuntime.ownership.owns(token))
+            } finally { assertTrue(AudioRuntime.ownership.completeCleanup(token, true)) }
+        }
+        val lease = checkNotNull(InferenceRuntime.ownership.acquire(com.samantha.core.InferenceKind.LLM))
+        try { assertNull(c.start("private", 49) { true }) }
+        finally { assertTrue(InferenceRuntime.ownership.complete(lease, true)) }
+        assertEquals(0, factories.get())
+    }
+
+    @Test fun focusAndDeviceLossBetweenChunksNeverResumeOnLateCallbacks() {
+        val d = Driver(); val c = FullSpeechCoordinator({ d })
+        val s = checkNotNull(c.start("a".repeat(513), 49) { true }); drain()
+        val id = d.requests.single().second
+        d.events.onStarted(id); d.events.onFocusLost(); d.events.onDone(id); drain()
+        d.events.onRouteChanged(); d.events.onDeviceRemoved(); d.events.onDone(id); drain()
+        assertEquals(1, d.requests.size)
+        assertEquals(FullSpeechError.FOCUS_LOST, s.snapshot.error)
+        assertFalse(AudioRuntime.isBusy())
+    }
+
+    @Test fun runtimeCapRefusesWholePlanAndDefaultLegacyDriverDoesNotAcceptText() {
+        val defaultDriver = object : SpeechDriver {
+            override fun initialize(listener: SpeechDriver.Listener) {}
+            override fun configureRoute(deviceId: Int) = true
+            override fun routeMatches() = true
+            override fun speak(message: SpeechMessage, utteranceId: String) = true
+            override fun stop() = true
+            override fun shutdown() = true
+            override fun releaseRoute() = true
+        }
+        assertEquals(0, defaultDriver.maxTextLength())
+        assertFalse(defaultDriver.speakText("private", "id"))
+        val d = Driver().apply { cap = 511 }; val c = FullSpeechCoordinator({ d })
+        val s = checkNotNull(c.start("a".repeat(513), 49) { true }); drain()
+        assertTrue(d.requests.isEmpty()); assertEquals(FullSpeechError.ENGINE_LIMIT, s.snapshot.error)
+        assertFalse(AudioRuntime.isBusy())
     }
 
 }

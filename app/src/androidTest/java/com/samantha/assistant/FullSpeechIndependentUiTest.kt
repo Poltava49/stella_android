@@ -120,4 +120,80 @@ class FullSpeechIndependentUiTest {
             }
         } finally { reset(); LocalLlmCoordinator.setForTests(null); llm.shutdownForTests() }
     }
+    @Test fun memorySearchAndHeadsetRemovalInvalidatePendingConsentWithoutFactory() {
+        AndroidMemoryStorage(context).repository().save(MemoryNote("stale49", 1, "Synthetic selected note"))
+        val d = Driver(); val factories = AtomicInteger(); install(d, factories)
+        try {
+            ActivityScenario.launch(MemoryActivity::class.java).use { s ->
+                until { device.hasObject(By.res(context.packageName, "full_speech_note_read")) }
+                s.onActivity { it.findViewById<Button>(R.id.full_speech_note_read).performClick() }
+                openConsent(s)
+                FullSpeechEnvironment.headsetReader = { emptyList() }
+                s.onActivity { it.fullSpeechControls.reloadHeadsets() }
+                instrumentation.waitForIdleSync()
+                assertFalse(device.hasObject(By.res("android", "button1")))
+                assertEquals(0, factories.get()); assertTrue(d.chunks.isEmpty())
+                FullSpeechEnvironment.headsetReader = { listOf(FullSpeechHeadset(4919, "Synthetic wired", false)) }
+                s.onActivity { it.fullSpeechControls.reloadHeadsets() }
+                openConsent(s)
+                device.pressBack(); instrumentation.waitForIdleSync()
+                s.onActivity { it.findViewById<Button>(R.id.memory_search_button).performClick() }
+                instrumentation.waitForIdleSync()
+                assertEquals(0, factories.get()); assertTrue(d.chunks.isEmpty())
+            }
+        } finally { reset() }
+    }
+
+    @Test fun currentVoiceOwnerReplacementRevokesItsPendingConsent() {
+        listOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.BLUETOOTH_CONNECT,
+            android.Manifest.permission.POST_NOTIFICATIONS).forEach {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, it)
+        }
+        val bytes = byteArrayOf(49, 8)
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val store = LocalModelStore(File(context.noBackupFilesDir, "independent49-voice"), LocalModelStore.Spec(bytes.size.toLong(), hash))
+        store.install(bytes.inputStream(), null) { false }
+        val engine = object : LocalLlmCoordinator.Engine {
+            override fun create() = 1L
+            override fun load(handle: Long, path: String) = true
+            override fun generate(handle: Long, prompt: ByteArray, callback: (ByteArray) -> Unit): Int {
+                callback("Synthetic voice LIMIT answer".toByteArray()); return 1
+            }
+            override fun cancel(handle: Long) {}
+            override fun close(handle: Long) {}
+        }
+        val llm = LocalLlmCoordinator(context.applicationContext as Application, store, { engine })
+        LocalLlmCoordinator.setForTests(llm)
+        val d = Driver(); val factories = AtomicInteger(); install(d, factories)
+        try {
+            val intent = android.content.Intent(context, VoiceInputActivity::class.java)
+                .putExtra(VoiceInputActivity.EXTRA_LOCAL_QUESTION, true)
+            ActivityScenario.launch<VoiceInputActivity>(intent).use { s ->
+                s.onActivity { a ->
+                    val source = com.samantha.core.DictationSession(49911) { 0L }
+                    a.bindSession(source)
+                    assertTrue(source.confirmRoute(source.token))
+                    assertTrue(source.append(source.token, shortArrayOf(1, -1), 2))
+                    assertTrue(source.finishCapture(source.token))
+                    val pcm = checkNotNull(source.captureReleased(source.token, true))
+                    try { a.showProposal(source, checkNotNull(source.complete(source.token, "Different synthetic question"))) }
+                    finally { pcm.bytes.fill(0) }
+                    a.findViewById<Button>(R.id.voice_question_ask).performClick()
+                }
+                until { llm.snapshot().status == LocalLlmCoordinator.Status.LIMIT && !llm.snapshot().busy }
+                openConsent(s)
+                assertEquals(0, factories.get())
+                device.pressBack(); instrumentation.waitForIdleSync()
+                assertEquals(0, factories.get())
+                openConsent(s)
+                s.onActivity { it.bindSession(com.samantha.core.DictationSession(49912) { 0L }) }
+                instrumentation.waitForIdleSync()
+                val positive = device.findObject(By.res("android", "button1"))
+                positive?.click()
+                instrumentation.waitForIdleSync()
+                assertEquals(0, factories.get()); assertTrue(d.chunks.isEmpty())
+            }
+        } finally { reset(); LocalLlmCoordinator.setForTests(null); llm.shutdownForTests() }
+    }
+
 }
