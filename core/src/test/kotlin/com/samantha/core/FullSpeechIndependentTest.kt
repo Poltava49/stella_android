@@ -180,4 +180,26 @@ class FullSpeechIndependentTest {
         sent.cleanupComplete(71, false, true)
         assertEquals(FullSpeechError.CLEANUP_ERROR, sent.snapshot.error)
     }
+    @Test fun finalDoneBeforeWholeBoundaryCanCleanUpAfterWholeBoundary() {
+        val clock = Clock(); val s = session(clock, "a".repeat(21 * 512)); var r = issue(s)
+        repeat(20) { index ->
+            clock.now = (index + 1) * 59999L
+            play(s, r); r = checkNotNull(s.confirmRoute(71))
+        }
+        clock.now = 1199999; play(s, r)
+        assertEquals(SpeechPhase.STOPPING, s.snapshot.phase)
+        clock.now = 1204998
+        assertTrue(s.cleanupComplete(71, true, true))
+        assertEquals(SpeechPhase.COMPLETED, s.snapshot.phase)
+        assertNull(s.snapshot.error)
+    }
+
+    @Test fun stopAfterFinalDoneVetoesPendingSuccessBeforeCleanup() {
+        val s = session(Clock()); play(s, issue(s))
+        assertEquals(SpeechPhase.STOPPING, s.snapshot.phase)
+        assertTrue(s.cancel(71))
+        assertTrue(s.cleanupComplete(71, true, true))
+        assertEquals(SpeechPhase.CANCELLED, s.snapshot.phase)
+    }
+
 }
