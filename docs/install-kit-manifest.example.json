@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "application_id": "com.samantha.assistant",
+  "apks": {
+    "current": {
+      "file": "samantha-0.5.0.apk",
+      "bytes": 1,
+      "sha256": "REPLACE_WITH_REAL_APK_SHA256",
+      "certificate_sha256": "REPLACE_WITH_REAL_CERTIFICATE_SHA256",
+      "build_commit": "0aedae66fe1d7550e5e7ea0ea14d672d3a052284",
+      "software_base_commit": "757187eac6b4dda2e450b1627c80d19e5ded8ef9",
+      "version_code": 5,
+      "version_name": "0.5.0",
+      "min_sdk": 33,
+      "abis": [
+        "arm64-v8a"
+      ]
+    },
+    "rollback": {
+      "file": "samantha-0.4.0-rollback.6.apk",
+      "bytes": 1,
+      "sha256": "REPLACE_WITH_REAL_APK_SHA256",
+      "certificate_sha256": "REPLACE_WITH_REAL_CERTIFICATE_SHA256",
+      "build_commit": "REPLACE_WITH_REAL_R6_COMMIT",
+      "software_base_commit": "e92350dd06a1a0c5fd72697b58f7135bb523f4e1",
+      "version_code": 6,
+      "version_name": "0.4.0-rollback.6",
+      "min_sdk": 33,
+      "abis": [
+        "arm64-v8a"
+      ]
+    }
+  },
+  "model": {
+    "file": "Qwen3-1.7B-Q4_K_M.gguf",
+    "url": "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/daeb8e2d528a760970442092f6bf1e55c3b659eb/Qwen3-1.7B-Q4_K_M.gguf",
+    "revision": "daeb8e2d528a760970442092f6bf1e55c3b659eb",
+    "bytes": 1282439264,
+    "sha256": "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5",
+    "included_in_kit": false,
+    "downloaded": false
+  },
+  "build": {
+    "jdk": "17",
+    "sdk": "36",
+    "build_tools": "35.0.0",
+    "ndk": "28.2.13676358",
+    "cmake": "3.31.6",
+    "gradle_wrapper": "https://services.gradle.org/distributions/gradle-8.14.9-bin.zip",
+    "rollback_version_patch_sha256": "REPLACE_WITH_VERIFIED_PATCH_SHA256",
+    "kit_commit": "REPLACE_WITH_ACCEPTED_K_COMMIT"
+  },
+  "acceptance": {
+    "software_ci_url": "https://github.com/Poltava49/stella_android/actions/runs/51802572541",
+    "software_candidate_commit": "0aedae66fe1d7550e5e7ea0ea14d672d3a052284",
+    "hardware_status": "pending",
+    "installed_certificate_status": "unverified"
+  }
+}

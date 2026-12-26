@@ -1,0 +1,295 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "application_id",
+    "apks",
+    "model",
+    "build",
+    "acceptance"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "application_id": {
+      "type": "string",
+      "const": "com.samantha.assistant"
+    },
+    "apks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "current",
+        "rollback"
+      ],
+      "properties": {
+        "current": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "file",
+            "software_base_commit",
+            "version_code",
+            "version_name",
+            "min_sdk",
+            "bytes",
+            "sha256",
+            "certificate_sha256",
+            "build_commit",
+            "abis"
+          ],
+          "properties": {
+            "file": {
+              "type": "string",
+              "const": "samantha-0.5.0.apk"
+            },
+            "software_base_commit": {
+              "type": "string",
+              "const": "757187eac6b4dda2e450b1627c80d19e5ded8ef9"
+            },
+            "version_code": {
+              "type": "integer",
+              "const": 5
+            },
+            "version_name": {
+              "type": "string",
+              "const": "0.5.0"
+            },
+            "min_sdk": {
+              "type": "integer",
+              "const": 33
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "certificate_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "build_commit": {
+              "type": "string",
+              "const": "0aedae66fe1d7550e5e7ea0ea14d672d3a052284"
+            },
+            "abis": {
+              "type": "array",
+              "uniqueItems": true,
+              "minItems": 1,
+              "maxItems": 2,
+              "items": {
+                "enum": [
+                  "arm64-v8a",
+                  "x86_64"
+                ]
+              },
+              "contains": {
+                "type": "string",
+                "const": "arm64-v8a"
+              }
+            }
+          }
+        },
+        "rollback": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "file",
+            "software_base_commit",
+            "version_code",
+            "version_name",
+            "min_sdk",
+            "bytes",
+            "sha256",
+            "certificate_sha256",
+            "build_commit",
+            "abis"
+          ],
+          "properties": {
+            "file": {
+              "type": "string",
+              "const": "samantha-0.4.0-rollback.6.apk"
+            },
+            "software_base_commit": {
+              "type": "string",
+              "const": "e92350dd06a1a0c5fd72697b58f7135bb523f4e1"
+            },
+            "version_code": {
+              "type": "integer",
+              "const": 6
+            },
+            "version_name": {
+              "type": "string",
+              "const": "0.4.0-rollback.6"
+            },
+            "min_sdk": {
+              "type": "integer",
+              "const": 33
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "certificate_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "build_commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "abis": {
+              "type": "array",
+              "uniqueItems": true,
+              "minItems": 1,
+              "maxItems": 2,
+              "items": {
+                "enum": [
+                  "arm64-v8a",
+                  "x86_64"
+                ]
+              },
+              "contains": {
+                "type": "string",
+                "const": "arm64-v8a"
+              }
+            }
+          }
+        }
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "url",
+        "revision",
+        "bytes",
+        "sha256",
+        "included_in_kit",
+        "downloaded"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "const": "Qwen3-1.7B-Q4_K_M.gguf"
+        },
+        "url": {
+          "type": "string",
+          "const": "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/daeb8e2d528a760970442092f6bf1e55c3b659eb/Qwen3-1.7B-Q4_K_M.gguf"
+        },
+        "revision": {
+          "type": "string",
+          "const": "daeb8e2d528a760970442092f6bf1e55c3b659eb"
+        },
+        "bytes": {
+          "type": "integer",
+          "const": 1282439264
+        },
+        "sha256": {
+          "type": "string",
+          "const": "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5"
+        },
+        "included_in_kit": {
+          "type": "boolean",
+          "const": false
+        },
+        "downloaded": {
+          "type": "boolean"
+        }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jdk",
+        "sdk",
+        "build_tools",
+        "ndk",
+        "cmake",
+        "gradle_wrapper",
+        "rollback_version_patch_sha256",
+        "kit_commit"
+      ],
+      "properties": {
+        "jdk": {
+          "type": "string",
+          "const": "17"
+        },
+        "sdk": {
+          "type": "string",
+          "const": "36"
+        },
+        "build_tools": {
+          "type": "string",
+          "const": "35.0.0"
+        },
+        "ndk": {
+          "type": "string",
+          "const": "28.2.13676358"
+        },
+        "cmake": {
+          "type": "string",
+          "const": "3.31.6"
+        },
+        "gradle_wrapper": {
+          "type": "string",
+          "const": "https://services.gradle.org/distributions/gradle-8.14.9-bin.zip"
+        },
+        "rollback_version_patch_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "kit_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      }
+    },
+    "acceptance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "software_ci_url",
+        "software_candidate_commit",
+        "hardware_status",
+        "installed_certificate_status"
+      ],
+      "properties": {
+        "software_ci_url": {
+          "type": "string",
+          "const": "https://github.com/Poltava49/stella_android/actions/runs/51802572541"
+        },
+        "software_candidate_commit": {
+          "type": "string",
+          "const": "0aedae66fe1d7550e5e7ea0ea14d672d3a052284"
+        },
+        "hardware_status": {
+          "type": "string",
+          "const": "pending"
+        },
+        "installed_certificate_status": {
+          "type": "string",
+          "enum": [
+            "unverified",
+            "matches_prior_artifact"
+          ]
+        }
+      }
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Samantha install kit manifest v1"
+}
