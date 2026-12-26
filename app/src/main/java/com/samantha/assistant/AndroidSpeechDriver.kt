@@ -32,7 +32,9 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
     private var initializationStarted = false
     private var initialized = false
     private var chosenVoice: VoiceDescriptor? = null
+    @Volatile private var fullSpeechMode = false
     @Volatile internal var fullSpeechAuthorized: (() -> Boolean)? = null
+        set(value) { if (value != null) fullSpeechMode = true; field = value }
     private var closed = false
     private var selected: AudioDeviceInfo? = null
     private var deviceListenerRegistered = false
@@ -79,15 +81,26 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
             return
         }
         try {
+            if (!mayConfigure()) return
             val voices = engine.voices?.toList().orEmpty()
+            if (!mayConfigure()) return
             val chosen = OfflineVoicePolicy.select(voices.map(::describe))
             val voice = voices.firstOrNull { describe(it) == chosen }
-            if (chosen == null || voice == null || engine.setVoice(voice) != TextToSpeech.SUCCESS ||
-                engine.voice?.let(::describe) != chosen) {
+            if (chosen == null || voice == null) {
                 listener?.onInitialized(SpeechError.VOICE_UNAVAILABLE)
                 return
             }
-            if (engine.setAudioAttributes(attributes) != TextToSpeech.SUCCESS ||
+            val configured = engine.setVoice(voice)
+            if (!mayConfigure()) return
+            val actualVoice = engine.voice?.let(::describe)
+            if (!mayConfigure()) return
+            if (configured != TextToSpeech.SUCCESS || actualVoice != chosen) {
+                listener?.onInitialized(SpeechError.VOICE_UNAVAILABLE)
+                return
+            }
+            val attributesResult = engine.setAudioAttributes(attributes)
+            if (!mayConfigure()) return
+            if (attributesResult != TextToSpeech.SUCCESS ||
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String) = post { it.onStarted(utteranceId) }
                     override fun onStop(utteranceId: String, interrupted: Boolean) = post { it.onStopped(utteranceId) }
@@ -99,6 +112,7 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
                 listener?.onInitialized(SpeechError.INIT_ERROR)
                 return
             }
+            if (!mayConfigure()) return
             chosenVoice = chosen
             initialized = true
             listener?.onInitialized(null)
@@ -184,9 +198,12 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
                 { engine.voice?.let(::describe) },
                 { engine.voices?.map(::describe).orEmpty() },
                 { engine.speak(chunk, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId) == TextToSpeech.SUCCESS },
+                ::routeMatches,
             )
         } catch (_: RuntimeException) { false }
     }
+
+    private fun mayConfigure() = !fullSpeechMode || fullSpeechAuthorized?.invoke() == true
 
     private fun validChunk(text: String): Boolean {
         if (text.isEmpty() || text.length > 512) return false
