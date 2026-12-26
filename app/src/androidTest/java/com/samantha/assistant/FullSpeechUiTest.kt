@@ -81,6 +81,10 @@ class FullSpeechUiTest {
         instrumentation.waitForIdleSync()
         assertEquals("Consent must precede any native factory", 0, factories.get())
         assertTrue(device.hasObject(By.text("Прочитать выбранный текст?")))
+        scenario.onActivity {
+            assertFalse("Read is unavailable while its own consent dialog owns focus",
+                it.findViewById<Button>(R.id.full_speech_read).isEnabled)
+        }
         screenshot(scenario, "$prefix-consent.png")
         device.findObject(By.res("android", "button1")).click()
     }
