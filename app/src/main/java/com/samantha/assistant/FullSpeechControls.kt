@@ -21,6 +21,10 @@ internal data class FullSpeechHeadset(val id: Int, val label: String, val blueto
 internal object FullSpeechEnvironment {
     @Volatile var factory: ((Activity) -> SpeechDriver)? = null
     @Volatile var headsetReader: ((Activity) -> List<FullSpeechHeadset>)? = null
+    @Volatile var permissionReader: ((Activity, String) -> Int)? = null
+    fun permission(activity: Activity, name: String): Int = try {
+        permissionReader?.invoke(activity, name) ?: activity.checkSelfPermission(name)
+    } catch (_: RuntimeException) { PackageManager.PERMISSION_DENIED }
     fun headsets(activity: Activity): List<FullSpeechHeadset> = headsetReader?.invoke(activity) ?: run {
         activity.getSystemService(AudioManager::class.java).availableCommunicationDevices.filter {
             it.isSink && it.type in setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
@@ -169,7 +173,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         return available && authorized(offer, device)
     }
     private fun permitted(device: FullSpeechHeadset) = !device.bluetooth ||
-        activity.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        FullSpeechEnvironment.permission(activity, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
     private fun unlocked() = !activity.getSystemService(KeyguardManager::class.java).isDeviceLocked
     private fun cancel() { coordinator.currentToken?.let(coordinator::cancel) }
     private fun render() {
@@ -180,7 +184,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
             !AudioRuntime.isBusy() && !InferenceRuntime.isBusy() && !InferenceRuntime.isQuarantined() &&
             !AudioRuntime.ownership.snapshot.quarantined
         stop.isEnabled = busy
-        permission.visibility = if (activity.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) View.VISIBLE else View.GONE
+        permission.visibility = if (FullSpeechEnvironment.permission(activity, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) View.VISIBLE else View.GONE
         status.text = when {
             AudioRuntime.ownership.snapshot.quarantined -> "Ошибка очистки аудио. Перезапустите приложение."
             state?.error != null -> "Чтение остановлено: ${state.error}."
