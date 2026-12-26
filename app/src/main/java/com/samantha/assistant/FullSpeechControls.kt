@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.widget.*
+import com.samantha.core.FullSpeechError
 import com.samantha.core.FullSpeechPolicy
 import com.samantha.core.FullSpeechPreparation
 import com.samantha.core.SpeechPhase
@@ -187,14 +188,29 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         permission.visibility = if (FullSpeechEnvironment.permission(activity, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) View.VISIBLE else View.GONE
         status.text = when {
             AudioRuntime.ownership.snapshot.quarantined -> "Ошибка очистки аудио. Перезапустите приложение."
-            state?.error != null -> "Чтение остановлено: ${state.error}."
+            state?.error != null -> errorText(state.error)
             busy -> "Чтение: ${(state?.chunkIndex ?: 0) + 1} из ${state?.chunkCount ?: 0}."
             device == null -> "Подключите наушники и обновите список."
             !permitted(device) -> "Для выбранных Bluetooth-наушников нужно разрешение."
             source == null -> "Выберите заметку или дождитесь готового ответа."
             state?.phase == SpeechPhase.COMPLETED -> "Чтение завершено."
+            state?.phase == SpeechPhase.CANCELLED -> "Чтение остановлено."
             else -> "Текст готов к чтению."
         }
+    }
+    private fun errorText(error: FullSpeechError): String = when (error) {
+        FullSpeechError.INVALID_TEXT -> "Этот текст нельзя прочитать. Выберите другой текст."
+        FullSpeechError.TEXT_LIMIT -> "Текст слишком большой для чтения."
+        FullSpeechError.VOICE_UNAVAILABLE -> "Установите русский голос в настройках озвучивания Android."
+        FullSpeechError.ROUTE_REJECTED -> "Не удалось подключить выбранные наушники. Обновите список."
+        FullSpeechError.ROUTE_LOST -> "Подключение наушников потеряно. Проверьте гарнитуру."
+        FullSpeechError.FOCUS_LOST -> "Чтение остановлено другим аудиоприложением."
+        FullSpeechError.ACCESS_LOST -> "Чтение остановлено: экран или доступ изменён. Подтвердите чтение заново."
+        FullSpeechError.INIT_TIMEOUT, FullSpeechError.ROUTE_TIMEOUT,
+        FullSpeechError.CHUNK_TIMEOUT, FullSpeechError.TOTAL_TIMEOUT -> "Время чтения истекло. Попробуйте заново."
+        FullSpeechError.ENGINE_LIMIT -> "Движок не поддерживает размер части текста. Выберите другой установленный русский голос."
+        FullSpeechError.INIT_ERROR, FullSpeechError.ENGINE_ERROR -> "Движок не смог прочитать текст. Проверьте настройки озвучивания Android."
+        FullSpeechError.CLEANUP_ERROR -> "Ошибка очистки аудио. Перезапустите приложение."
     }
     private fun button(viewId: Int, label: String, action: () -> Unit) = Button(activity).apply {
         id = viewId; text = label; isSaveEnabled = false; isAllCaps = false
