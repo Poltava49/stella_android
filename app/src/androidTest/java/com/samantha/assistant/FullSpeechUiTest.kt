@@ -54,11 +54,17 @@ class FullSpeechUiTest {
         override fun shutdown() = true
         override fun releaseRoute(): Boolean { cleanup.countDown(); return true }
     }
+    private val consentTrace = ArrayList<FullSpeechConsentTrace>()
+    private var traceTruncated = false
     private fun install(driver: Driver, factories: AtomicInteger) {
+        FullSpeechEnvironment.consentObserver = { observation ->
+            if (consentTrace.size < 64) consentTrace.add(observation) else traceTruncated = true
+        }
         FullSpeechEnvironment.headsetReader = { listOf(FullSpeechHeadset(4901, "Тестовые USB-наушники", false)) }
         FullSpeechEnvironment.factory = { factories.incrementAndGet(); driver }
     }
     private fun reset() {
+        FullSpeechEnvironment.consentObserver = null
         FullSpeechEnvironment.factory = null; FullSpeechEnvironment.headsetReader = null
         FullSpeechEnvironment.permissionReader = null; FullSpeechEnvironment.unlockedReader = null
     }
@@ -220,8 +226,10 @@ class FullSpeechUiTest {
     private fun <A : Activity> positiveFailureEvidence(scenario: ActivityScenario<A>, factories: AtomicInteger): String {
         val resumed = scenario.state == Lifecycle.State.RESUMED
         var host = "host=UNAVAILABLE"
+        var trace = "trace=UNAVAILABLE"
         try {
             scenario.onActivity { activity ->
+                trace = "trace=$consentTrace,truncated=$traceTruncated"
                 val state = when (activity) {
                     is MemoryActivity -> activity.fullSpeechControls.coordinator.snapshot
                     is LocalAnswerActivity -> activity.fullSpeechControls.coordinator.snapshot
@@ -255,7 +263,7 @@ class FullSpeechUiTest {
         } catch (_: RuntimeException) { host = "host=UNAVAILABLE" }
         val audio = AudioRuntime.ownership.snapshot
         return "No observed fake speak after positive: factories=${factories.get()},resumed=$resumed,$host," +
-            "audioOwner=${audio.owner},audioKind=${audio.kind?.name ?: "NONE"},quarantined=${audio.quarantined}"
+            "audioOwner=${audio.owner},audioKind=${audio.kind?.name ?: "NONE"},quarantined=${audio.quarantined},$trace"
     }
     private fun <A : Activity> screenshot(scenario: ActivityScenario<A>, name: String) {
         UiTestViewport.reveal(R.id.full_speech_stop)
