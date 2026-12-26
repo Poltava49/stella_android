@@ -2,10 +2,13 @@
 
 ## Назначение и версии
 
-Issue [#49](https://github.com/Poltava49/stella_android/issues/49). Версия 1.0 —
-подготовлена до реализации и ожидает независимого принятия. База
-`a2af1f074fb754f64855b11f53c3e00f32666580`, отдельная ветка
-`feat/49-full-speech`. Роли метаданных: technical writer — `full-speech-writer`,
+Issue [#49](https://github.com/Poltava49/stella_android/issues/49). Версия 1.1 —
+зафиксирована для независимого плана. Комплект ещё не принят; код запрещён до
+независимого плана и точного precode-принятия. Это фиксация содержания, не
+принятие реализации и не software PASS. Документ готовится на `5a0627e54c7797e2341f55e45f09b622d2b48744`
+в ветке `docs/49-consent-v1-1`. Исходная база v1.0 —
+`a2af1f074fb754f64855b11f53c3e00f32666580`, ветка `feat/49-full-speech`.
+Роли метаданных: technical writer — `full-speech-writer`,
 архитектор и интегратор — `root`, разработчики — `full-speech-core-developer` и
 `full-speech-app-developer`, тестировщик — `process-tester`, независимый ревьюер —
 `full-speech-reviewer`. Конкретные идентификаторы запусков связывает интегратор во
@@ -17,6 +20,26 @@ Issue [#49](https://github.com/Poltava49/stella_android/issues/49). Версия
 точных байтов и решение принятия хранятся во внешнем журнале интегратора; документ
 не содержит собственного будущего SHA. До принятия спецификации и плана зависимый
 продуктовый код не разрешён.
+
+## История и область изменения 1.1
+
+Версия1.0 была принята до кода коммитом документов
+`709aefbf6ce23e8a5661be401021629e3549a3a8`. Это историческое принятие контракта,
+не PASS последующей реализации. История неуспешных CI и контрпримера K6 сохраняется
+во внешних доказательствах; v1.1 не переписывает их как успех. Запись issue49
+`A49/K6-issue-counterexample.safe.json`, независимые K6 review/tester reports
+содержат три конкретных ранних отказа по фактическому `focus=false` в реализации
+с dispatch через один frame после dismiss. Они не доказывают невозможность всех
+реализаций Dialog. Dismiss/frame не принимается за барьер восстановления фокуса.
+
+Меняется только способ подтверждения: вместо отдельного окна — модальная панель
+в том же Activity и Window. Все восемь software AC и 37 бизнес-ожиданий плана
+сохраняются, включая CASE011–013/022 и остальные случаи. Меняются UI-механика
+и соответствующие fixtures, а не
+ожидаемые разрешения или передаваемый текст. Нет новых пользовательских условий,
+второго подтверждения, ожидания фокуса или автоматического повтора. Точный новый
+план и независимое precode-принятие обязательны до кода; старый план в этом срезе
+не редактируется.
 
 ## Цель и границы
 
@@ -59,19 +82,19 @@ ASR/LLM-модели, подготовку GGUF и установочный ко
 гарнитуры переключение может опередить callback. Отсутствие звука из динамика и
 нулевая физическая утечка в этом программном этапе не обещаются.
 
-Перед каждым новым запросом показывается отдельный диалог на видимом активном
-экране. Короткий текст сообщает:
+Перед каждым новым запросом показывается отдельная модальная панель согласия
+на видимом активном экране, в том же Activity и Window. Короткий текст сообщает:
 системный движок получит выбранный текст; метка локального голоса не запрещает ему
 сеть; при смене маршрута звук может попасть на динамик. Положительное действие —
 «Прочитать», отрицательное — «Отмена». До положительного действия нет получения
-lease, создания/инициализации драйвера и передачи текста TTS. Диалог не загружает
+lease, создания/инициализации драйвера и передачи текста TTS. Панель не загружает
 модель, не устанавливает движок и не меняет поставщика.
 
 Разрешение одноразовое. Оно относится к точному объекту предложения, виду и
 поколению источника, неизменному снимку текста и выбранному ID гарнитуры. Положительное
 действие потребляет разрешение до запуска. Повторный клик, отмена, новый источник,
 новая генерация ответа, новый поиск/удаление, смена выбранной гарнитуры,
-`onStop`/recreate, блокировка и отзыв доступа инвалидируют старое согласие и диалог.
+`onStop`/recreate, блокировка и отзыв доступа инвалидируют старое согласие и панель.
 При Stop/отрицательном ответе актуальное предложение на всё ещё видимом экране
 может остаться для нового ручного запуска, но прежнее согласие не сохраняется.
 При уходе с экрана/отзыве источника удаляются и предложение, и ссылки на текст.
@@ -179,7 +202,7 @@ route, focus/access loss, engine error, chunk/whole timeout и cleanup error.
   раз запускает её срок. Последующие `confirmRoute`/`begin` не продлевают его:
   ожидание свежих guards/маршрута для pending части входит в эти 60 секунд.
 - Весь запрос чтения — 1 200 000 мс (20 минут) от создания `FullSpeechSession`
-  принятого start, не от показа диалога, до последнего
+  принятого start, не от показа панели, до последнего
   подходящего `onDone`/начала `STOPPING`; init/route входят в этот срок.
 - Очистка после начала `STOPPING` имеет отдельный срок 5000 мс. Последний `done`
   до границы общего срока может успешно очиститься в следующие не более 5 секунд.
@@ -289,12 +312,11 @@ sticky quarantine сохраняет занятую lease. Логическая 
   закрытие диалога удаления или `onStop` отзывает старую identity/generation и
   чтение. Отрицательный ответ/back в диалоге удаления не меняет хранилище и не
   разрешает речь; после закрытия прежнее чтение не возобновляется.
-  Успешный dismiss подтверждённого consent исключён из этого правила: он потребляет
-  разовое согласие и повторно проверяет привязку к той же текущей source identity,
-  generation, снимку и гарнитуре перед запуском. Сам dismiss не отзывает этот
-  источник. Negative/back/dismiss consent без положительного действия отзывает
-  только согласие и не запускает речь; актуальное видимое предложение может
-  остаться для нового ручного подтверждения, как указано выше.
+  Успешное закрытие панели по positive исключено из отзыва source: оно потребляет
+  разовое согласие и повторно проверяет ту же source identity, generation, снимок
+  и гарнитуру перед запуском. Само закрытие не меняет этот источник. Negative/Back
+  панели отзывает согласие без запуска речи; актуальное видимое предложение может
+  остаться для нового ручного подтверждения. Это не меняет правило delete-dialog.
   Говорится только текст выбранной подтверждённой заметки, без всей коллекции.
 - `LocalAnswerActivity`: предложение появляется только после `DONE`/`LIMIT` и
   получения соответствующего полного видимого текста. Оно связано с поколением
@@ -311,8 +333,8 @@ sticky quarantine сохраняет занятую lease. Логическая 
 
 Выход с экрана и recreate очищают private screen state и не возобновляют чтение.
 Foreground/focused/unlocked checks выполняются перед consent и каждой частью.
-Временно открытый диалог согласия не подменяет источник; после его закрытия
-положительное действие ещё раз проверяет текущую identity и выбранную гарнитуру.
+Видимая панель согласия не подменяет источник; positive повторно проверяет
+текущую identity и выбранную гарнитуру.
 Новые text-only экраны Memory/LocalAnswer не требуют `RECORD_AUDIO`,
 `POST_NOTIFICATIONS` и FGS для playback. Безопасное перечисление доступных аудио
 устройств не имеет искусственного общего Bluetooth gate. Для выбранного SCO/BLE
@@ -323,12 +345,128 @@ headset обязательно runtime `BLUETOOTH_CONNECT`; для выбран�
 отсутствием аудиоразрешений. Bluetooth scan/pair не добавляются. Legacy voice host
 сохраняет все прежние ASR permission/authorization guards.
 
-Работа разрешена только при host `RESUMED` и unlocked. Само появление собственного
-AlertDialog может отобрать оконный focus и не считается отзывом host. После
-положительного действия диалог закрывается, согласие уже потреблено, а разовый
-запуск dispatch выполняет свежую проверку focus/RESUMED/unlock/source/headset после
-dismiss и перед native boundary. Невалидный host немедленно отменяет запрос; нет
-отложенного автовозобновления при последующем возвращении фокуса.
+### Модальная панель согласия 1.1
+
+Для full-speech consent запрещены `Dialog`, `AlertDialog`, `PopupWindow` и любое
+дополнительное Window. Панель — View-иерархия текущего Activity/Window. Стабильные
+`R.id`: `full_speech_consent_panel`, `full_speech_consent_title`,
+`full_speech_consent_warning`, `full_speech_consent_confirm`,
+`full_speech_consent_cancel`. Используются прежние R.string заголовка,
+предупреждения, positive и negative без ослабления текста границы доверия.
+
+Панель покрывает всю интерактивную площадь host, включая отдельную navigation row.
+На время панели отсоединяются целые существующие direct child subtrees
+`os1_root` (scroll и navigation), без рекурсивных изменений их enabled/focusable
+или другого model-owned состояния. Сохраняются root identity, индексы и
+LayoutParams; после закрытия возвращаются те же объекты в прежний root/порядок
+с прежними LayoutParams, только если root/host ещё актуален. Model callbacks могут
+обновлять удерживаемые host ссылки на эти View и во время отсоединения; такое
+обновление не восстанавливает consent и при смене source отзывает панель.
+Нельзя оставлять доступные фоновые touch targets, Tab/DPAD focus, accessibility
+или USER command handlers. Detach сам по себе не останавливает сохранённые ссылки
+на button handlers, `performClick` или системные accessibility/input actions.
+Для них нужны production modality/authorization guards и отдельные проверки;
+нельзя выдавать detach за автоматическую защиту. Отключение только parent и scrim также
+недостаточны. Вся touch sequence остаётся у панели, click-through при её закрытии
+запрещён. Нажатие вне элементов не подтверждает и не закрывает панель.
+
+Панель имеет accessibility pane title и heading, обычные доступные Button;
+background использует `NO_HIDE_DESCENDANTS`. Начальный focus переносится на
+панель; keyboard/DPAD/a11y навигация не уходит на фон. При закрытии снимаются только
+временные modal-owned overrides, например собственное изменение a11y importance.
+Законные обновления model state/text/enabled/visibility за время панели не
+откатываются. Focus возвращается только на допустимый control текущего источника
+и экрана; иначе выбирается безопасный актуальный видимый control. Stale source
+не восстанавливается. Восстановление не запускает речь или команды. Ручная отправка
+`TYPE_WINDOW_STATE_CHANGED` не заменяет корректную иерархию.
+
+Панель не имеет редактируемых полей. При показе запрашивается скрытие IME;
+согласие не зависит от получения callback скрытия. Предупреждение и обе кнопки
+достижимы при большом шрифте и малом viewport: ScrollView с одним child,
+wrap-content/sp, без фиксированной высоты и без двойной обработки root insets.
+Поведение клавиатуры не открывает фон и не создаёт второе Window приложения.
+
+Платформа проекта — minSdk33, targetSdk36, compileSdk36. Пины не меняются;
+поддержка API31/32 не добавляется. Native `OnBackInvokedCallback` регистрируется
+с `PRIORITY_OVERLAY` только пока панель видима. Подтверждённый системный Back
+делает negative/cancel панели, в том числе если IME ещё видима; отменённый
+predictive gesture ничего не подтверждает. Callback снимается на каждом
+positive/negative/revoke, pause/stop/destroy. При скрытой панели callback отсутствует
+и обычная системная навигация host сохраняется. Разрешено только добавление
+`android:enableOnBackInvokedCallback="true"` к существующим `MemoryActivity`,
+`LocalAnswerActivity`, `VoiceInputActivity`. Другие изменения manifest permissions,
+exports, components или application-level Back policy в scope не входят.
+
+Показ и positive требуют host `RESUMED`, фактического window focus, unlocked,
+актуального access и точной привязки offer/source generation/text/headset.
+Любой `onWindowFocusChanged(false)`, включая внешнее окно при видимой панели,
+немедленно отзывает панель/согласие. Исключения для собственного диалога нет.
+Pause/Stop, lock, source/generation/headset/access change также немедленно отзывают
+попытку. Возвращение фокуса/доступа не показывает панель и не возобновляет запрос.
+
+Positive сначала безвозвратно потребляет эту попытку согласия. Выполняются свежие
+проверки фактического focus/RESUMED/unlock/access/source/headset, панель закрывается,
+а точный offer повторно связывается с единственным start. Перед native boundary
+guards повторяются. Отказ начальных positive guards завершает попытку без
+driver/factory/lease/native запуска. Отказ после принятого start применяет прежние
+правила немедленной отмены и очистки. Нет pending authorization, frame/focus-wait,
+retry-on-focus или второго клика для завершения той же попытки. Новый ручной запуск требует новой панели.
+Двойной positive не создаёт второй start. Negative/Back не получает audio lease
+и не очищает чужого audio owner. До positive любые native/factory/lease counters —0.
+
+Фоновые USER команды, включая программный вызов их UI handlers, при видимой
+панели блокируются без побочного действия. Trusted source/model-state updates
+продолжают обрабатываться и обязаны отзывать панель, если изменяют source,
+generation, eligibility или access. Модальность не замораживает состояние модели
+и не разрешает stale positive. Внутренний тестовый шов не может быть intent/extras,
+exported API, persistent debug switch или обходом production guards.
+
+Root выбрал внутренние production пути trusted updates, общие для обычной
+работы и проверки смены источника:
+
+- `MemoryActivity.refreshNotes()` делегирует прежнему `execute(memory_count)`
+  без изменения его поведения. Обычный search и `onStart` используют этот же путь.
+- `LocalAnswerActivity.submitQuestion(text)` выделяет прежнее тело ask, сохраняя
+  все исходные canStart/subscription/source-clear/coordinator guards. Обычный Ask
+  вызывает этот же метод; выделение не даёт нового способа обойти авторизацию.
+- Voice сохраняет существующие `bindSession` и source callbacks без нового обхода.
+
+Эти internal API работают на main thread и не являются внешними авторизованными
+входами. Все прежние active/unlock/access/subscription/busy guards сохраняются.
+Тест вызывает реальный production path через `ActivityScenario.onActivity`,
+без Intent/export/debug bypass.
+
+USER listeners проверяют модальность отдельно до этих путей, в том числе при
+прямом cached button `performClick` и `ACTION_CLICK`. Проверка blocksUserActions
+не помещается в trusted `refreshNotes`/`submitQuestion`/revoke. Программные
+selector/device updates остаются trusted state changes: при изменении выбранной
+гарнитуры они отзывают согласие и не теряются под USER block. Проверки сначала доказывают,
+что фоновая USER команда не исполняется и не меняет источник. Затем настоящий
+общий production trusted API/source callback меняет источник: панель немедленно
+отзывается, native/factory/lease остаются0 до positive, cached stale positive
+блокируется. Для фоновых editable controls отдельно запрещено редактирование
+через системный `AccessibilityNodeInfo.performAction(ACTION_SET_TEXT)` с узлом,
+полученным до показа панели, и через реальную USER key/DPAD/IME delivery.
+Системный cached-node action может вернуть false/stale/no-effect, но фон остаётся
+неизменённым. Это граница системной доставки ввода. Прямой same-process `EditText.setText` и прямой
+`View.performAccessibilityAction`, обходящий системную доставку, в эту гарантию
+не входят: это trusted internal mutation, которая обязана отозвать consent,
+если меняет source. Контракт не защищает все View API от собственного внутреннего
+кода и не вводит универсальный modal EditText. Это не снимает button cached `performClick`/`ACTION_CLICK` guards и не разрешает
+передачу устаревшего текста. Нет методов `ForTests`, новых exported API,
+intent/extras или debug переключателя.
+
+Все 37 бизнес-ожиданий, включая CASE011–013/022, сохраняются; запрещено удалять
+проверки source change или засчитывать заблокированную USER команду как trusted
+update. Эти API/strategy зафиксированы для независимого плана; комплект ещё не
+принят. Зависимый код запрещён до принятия плана и точного precode review.
+
+Закрытие/отзыв панели снимает её ссылки на consent/source. После возврата фоновых
+subtrees либо destroy снимаются также временные ссылки панели на background root,
+View и сохранённые LayoutParams/overrides. При recreate никакие старые View/consent
+refs не переносятся в новый host. Это не удаляет актуальный offer, который host
+может отдельно сохранять на видимом текущем экране по прежнему контракту; новый
+запуск всё равно требует новой панели.
 
 Личный текст и согласие не пишутся в `Bundle`, saved instance state, clipboard,
 логи, исключения, process receipts и файлы. Снимки состояния/utterance IDs не
@@ -341,6 +479,11 @@ dismiss и перед native boundary. Невалидный host немедле�
 
 Все AC ниже обязательны для программной приёмки #49. Они не содержат аппаратной
 проверки. Состав тестов и независимый план фиксируются до зависимого кода.
+Все восемь AC сохраняются; v1.1 не меняет их ожидаемые результаты. Независимый план привязывает
+37 прежних бизнес-ожиданий и новую проверку модальности/Back к точным документам.
+Только новые consent fixtures после принятия плана могут заменить
+`android.R.id.button1/2` стабильными ID панели; исходные 35 legacy test files,
+133 core и 125 Android IDs/тела/assertions остаются неизменными.
 
 | AC | Дано / Когда / Тогда | Ожидаемая проверка и доказательство |
 | --- | --- | --- |
@@ -360,10 +503,36 @@ exported API или persistent debug option запрещена. Внутренн
 проверки source/permissions/lock/route. Native адаптер в этом этапе проверяется
 статически; реальное звучание этим не подтверждается.
 
+Pinned CI emulator — API33. Обязательные runtime software cases: ordinary Back
+даёт negative/unregister/native0; реальная USER key/DPAD/IME delivery и системный
+cached-node action не меняют фон; actual focus guards и positive сохраняются.
+Эти доказательства относятся только к API33. Совместимость native API/manifest для
+API33–36 и overlay priority policy проверяются статически; workflow, SDK и образ
+эмулятора не меняются. `PRIORITY_OVERLAY` и ordinary Back не доказывают гонку
+с фактически ещё видимой IME. Отчёт разделяет выполненные API33 cases, статический
+анализ и непроверенное приложение совместимости ниже. Будущая аппаратная проверка
+остаётся отложенной и не блокирует software AC; её отсутствие не заменяется PASS.
+
+### Приложение совместимости — вне обязательного software gate
+
+Все пункты имеют статус **NOT CHECKED**; продуктовое поведение выше остаётся
+обязательным. Эти runtime-проверки не включаются в mandatory software gate #49:
+
+- Timing race: IME фактически ещё видима в момент системного Back; Back должен
+  отменить панель. Запрос скрытия IME/ordinary Back не является этим доказательством.
+- Runtime Android16/API36.
+- Отменённый predictive gesture.
+- Реальный TalkBack.
+
+API33 runtime и static API33–36 review не выдаются за PASS этих пунктов.
+Приложение не изменяет восемь AC или37 бизнес-ожиданий и не означает аппаратную
+приёмку; отложенные проверки сохраняются явно непроверенными.
+
 Приложение получает `versionName = 0.6.0`, `versionCode = 7`: code6 уже занят
 принятой сборкой отката R6. В app/build.gradle.kts меняются только эти два поля;
-SDK/NDK/dependency pins остаются прежними. Проверяются debug/test/release, ARM64 и
-x86_64, отсутствие GGUF в APK и сохранённые production privacy guards. Проверенный
+minSdk33/targetSdk36/compileSdk36, NDK и dependency pins остаются прежними.
+Узкие manifest Back attributes выше — единственное дополнительное исключение.
+Проверяются debug/test/release, ARM64 и x86_64, отсутствие GGUF в APK и сохранённые production privacy guards. Проверенный
 debug APK точного принятого candidate копируется в отдельный каталог артефактов с
 SHA-256 и source/build proof. Он не называется проверенным на ASUS. Старый комплект
 r2 версии0.5 и его manifest не перепаковываются и не перепривязываются к0.6.
@@ -437,3 +606,16 @@ API-факты проверены исследователем `full_speech_rese
   и [AudioService Android13](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/android-13.0.0_r1/services/core/java/com/android/server/audio/AudioService.java):
   базовая реализация перечисления аудио не создаёт общего BT permission gate.
   Это не обещание поведения всех OEM; SecurityException обрабатывается fail-closed.
+- [OnBackInvokedCallback](https://developer.android.com/reference/android/window/OnBackInvokedCallback)
+  и [dispatcher](https://developer.android.com/reference/android/window/OnBackInvokedDispatcher):
+  API33+ callback и overlay priority; callback живёт только пока панель видима.
+- [Android16 Back changes](https://developer.android.com/about/versions/16/behavior-changes-16#predictive-back)
+  и [manifest opt-in](https://developer.android.com/guide/navigation/custom-back/predictive-back-gesture):
+  target36 не полагается на legacy onBackPressed/KEYCODE_BACK.
+- [ViewGroup](https://developer.android.com/reference/android/view/ViewGroup),
+  [pane title](https://developer.android.com/reference/android/view/View#setAccessibilityPaneTitle(java.lang.CharSequence)),
+  [accessibility importance](https://developer.android.com/reference/android/view/View#setImportantForAccessibility(int))
+  и [ScrollView](https://developer.android.com/reference/android/widget/ScrollView):
+  механизмы same-window панели; статическое исследование не доказывает TalkBack
+  на телефоне. Источник v1.1 — `/tmp/samantha49-same-window-ui-api-research.md`;
+  его предложение API31/32 исключено по фактическому minSdk33 проекта.
