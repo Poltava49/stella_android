@@ -211,4 +211,30 @@ class FullSpeechIndependentCoordinatorTest {
         assertFalse(AudioRuntime.isBusy())
     }
 
+    @Test fun inferenceQuarantineRefusesWithoutFactoryEvenAfterLeaseCompletion() {
+        val lease = checkNotNull(InferenceRuntime.ownership.acquire(com.samantha.core.InferenceKind.LLM))
+        assertFalse(InferenceRuntime.ownership.complete(lease, false))
+        val factories = java.util.concurrent.atomic.AtomicInteger()
+        assertNull(FullSpeechCoordinator({ factories.incrementAndGet(); Driver() }).start("synthetic", 49) { true })
+        assertEquals(0, factories.get()); assertTrue(InferenceRuntime.isQuarantined())
+    }
+    @Test fun nativeAccessDenialBeforePrepareCreatesNoExternalDriver() {
+        val factories = java.util.concurrent.atomic.AtomicInteger()
+        val c = FullSpeechCoordinator({ factories.incrementAndGet(); Driver() }, nativeAccess = { false })
+        val s = c.start("synthetic", 49) { true }
+        drain()
+        assertEquals(0, factories.get())
+        if (s != null) assertEquals(FullSpeechError.ACCESS_LOST, s.snapshot.error)
+        assertFalse(AudioRuntime.isBusy())
+    }
+    @Test fun deviceRemovalAloneFailsCurrentRequestWithoutRestoration() {
+        val d = Driver(); val c = FullSpeechCoordinator({ d })
+        val s = checkNotNull(c.start("synthetic", 49) { true }); drain()
+        d.events.onDeviceRemoved(); drain()
+        assertEquals(FullSpeechError.ROUTE_LOST, s.snapshot.error)
+        val id = d.requests.single().second
+        d.events.onRouteChanged(); d.events.onStarted(id); d.events.onDone(id); drain()
+        assertEquals(1, d.requests.size); assertFalse(AudioRuntime.isBusy())
+    }
+
 }
