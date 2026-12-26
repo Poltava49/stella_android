@@ -138,6 +138,8 @@ def certificate(path: Path, tools: Path, env: dict[str, str], budget: Budget) ->
                 "E_INTEGRITY", "APK signature verification failed"
             ) from failure
         raise
+    except UnicodeError as failure:
+        raise Failure("E_INTEGRITY", "APK signature metadata invalid") from failure
     certs = re.findall(
         r"(?m)^Signer #([0-9]+) certificate SHA-256 digest: ([0-9a-f]{64})$", output
     )

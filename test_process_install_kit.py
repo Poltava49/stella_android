@@ -313,6 +313,28 @@ class ErrorClassificationTests(unittest.TestCase):
             )
         self.assertEqual("E_SOURCE", failure.exception.code)
 
+    def test_certificate_utf8_failure_is_integrity_and_valid_digest_is_preserved(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            path = root / "app.apk"
+            path.write_bytes(b"apk")
+            (root / "apksigner").write_bytes(b"trusted tool fixture")
+            certificate = "e" * 64
+            output = (
+                "Signer #1 certificate SHA-256 digest: " + certificate + "\n"
+            ).encode("utf-8")
+            with patch.object(Budget, "run", return_value=output):
+                self.assertEqual(certificate, apk.certificate(path, root, {}, Budget()))
+            with (
+                patch.object(Budget, "run", return_value=b"\xff"),
+                self.assertRaises(Failure) as failure,
+            ):
+                apk.certificate(path, root, {}, Budget())
+            self.assertEqual("E_INTEGRITY", failure.exception.code)
+            self.assertNotIn("\xff", failure.exception.message)
+
     def test_bad_zip_returns_integrity_error_without_traceback(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary).resolve() / "broken.apk"
