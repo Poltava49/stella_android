@@ -19,10 +19,10 @@ internal class VoiceQuestionActions(
 ) {
     private val coordinator = LocalLlmCoordinator.get(activity.applicationContext)
     private var subscriber: Long? = null
-    private var owner: DictationSession? = null
+    @Volatile private var owner: DictationSession? = null
     private var presented: DictationSession? = null
     private var submitted = false
-    private var active = false
+    @Volatile private var active = false
     private var reviewIssue: Int? = null
     private val input = EditText(activity).apply {
         id = R.id.voice_question_input
@@ -39,14 +39,14 @@ internal class VoiceQuestionActions(
         id = R.id.voice_question_ask
         setText(R.string.voice_question_ask)
         isSaveEnabled = false
-        setOnClickListener { send() }
+        setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(activity)) send() }
         UiStyle.button(this, primary = true)
     }
     private val stop = Button(activity).apply {
         id = R.id.voice_question_stop
         setText(R.string.llm_stop)
         isSaveEnabled = false
-        setOnClickListener { revoke() }
+        setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(activity)) revoke() }
         UiStyle.button(this)
     }
     private val status = UiStyle.text(TextView(activity).apply {
@@ -59,12 +59,19 @@ internal class VoiceQuestionActions(
         isSaveEnabled = false
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
     }, 18f)
+    internal val fullSpeechControls: FullSpeechControls
+    private var answerGeneration = Any()
+    private var cachedAnswer = ""
     init {
         layout.addView(input)
         layout.addView(ask)
         layout.addView(stop)
         layout.addView(status)
         layout.addView(answer)
+        fullSpeechControls = FullSpeechControls(activity, layout, "voice-answer") {
+            val source = owner
+            active && source != null && authorized(source)
+        }
         clear()
     }
     fun start() {
@@ -86,11 +93,17 @@ internal class VoiceQuestionActions(
                     LocalLlmCoordinator.Status.ERROR -> R.string.llm_error
                     else -> R.string.voice_question_sent
                 })
-                if (text != null) answer.text = text
+                if (text != null) { cachedAnswer = text; answer.text = text }
+                if (!state.busy && state.status in setOf(LocalLlmCoordinator.Status.DONE, LocalLlmCoordinator.Status.LIMIT)) {
+                    fullSpeechControls.offer(answerGeneration, cachedAnswer)
+                } else fullSpeechControls.clear()
             }
             refresh()
         }
     }
+    fun onResume() = fullSpeechControls.onResume()
+    fun onPause() = fullSpeechControls.onPause()
+    fun onFocusChanged(value: Boolean) = fullSpeechControls.onFocusChanged(value)
     fun stop() {
         active = false
         clear()
@@ -129,6 +142,8 @@ internal class VoiceQuestionActions(
         }
     }
     fun clear() {
+        fullSpeechControls.clear()
+        answerGeneration = Any(); cachedAnswer = ""
         subscriber?.let { coordinator.cancel(it) }
         owner = null
         submitted = false
@@ -162,6 +177,7 @@ internal class VoiceQuestionActions(
             return
         }
         if (!authorized(source)) { revoke(); return }
+        fullSpeechControls.clear(); answerGeneration = Any(); cachedAnswer = ""
         if (coordinator.answer(token, question)) {
             reviewIssue = null
             submitted = true

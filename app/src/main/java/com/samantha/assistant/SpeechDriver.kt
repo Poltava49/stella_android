@@ -8,6 +8,7 @@ internal interface SpeechDriver {
     interface Listener {
         fun onInitialized(error: SpeechError?)
         fun onStarted(utteranceId: String)
+        fun onStopped(utteranceId: String) {}
         fun onDone(utteranceId: String)
         fun onError(utteranceId: String)
         fun onRouteChanged()
@@ -19,6 +20,8 @@ internal interface SpeechDriver {
     fun configureRoute(deviceId: Int): Boolean
     fun routeMatches(): Boolean
     fun speak(message: SpeechMessage, utteranceId: String): Boolean
+    fun speakText(chunk: String, utteranceId: String): Boolean = false
+    fun maxTextLength(): Int = 0
     fun stop(): Boolean
     fun shutdown(): Boolean
     fun releaseRoute(): Boolean

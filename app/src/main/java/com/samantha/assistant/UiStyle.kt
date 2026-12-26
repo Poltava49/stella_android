@@ -137,6 +137,7 @@ internal object UiStyle {
     }
 
     fun navigate(activity: Activity, destination: Destination) {
+        if (FullSpeechConfirmation.blocksUserActions(activity)) return
         val target = when (destination) {
             Destination.HOME -> HomeActivity::class.java
             Destination.MEMORY -> MemoryActivity::class.java

@@ -114,7 +114,10 @@ class VoiceInputActivity : Activity() {
         layout.addView(UiStyle.text(TextView(this).apply { setText(if (questionMode) R.string.voice_question_intro else R.string.voice_intro) }))
         status = UiStyle.text(TextView(this).apply { id = R.id.voice_status; isSaveEnabled = false }, 14f, Palette.MUTED)
         layout.addView(status)
-        devices = Spinner(this).apply {
+        devices = object : Spinner(this) {
+            override fun performClick(): Boolean =
+                if (FullSpeechConfirmation.blocksUserActions(this@VoiceInputActivity)) false else super.performClick()
+        }.apply {
             id = R.id.voice_devices
             minimumHeight = UiStyle.dp(context, 48)
             minimumWidth = UiStyle.dp(context, 48)
@@ -125,28 +128,29 @@ class VoiceInputActivity : Activity() {
             id = R.id.voice_refresh_button
             setText(R.string.refresh_devices)
             isAllCaps = false
-            setOnClickListener { if (hasPermissions()) refreshDevices() else requestPermissions(permissions, 2) }
+            setOnClickListener { if (FullSpeechConfirmation.blocksUserActions(this@VoiceInputActivity)) return@setOnClickListener
+                if (hasPermissions()) refreshDevices() else requestPermissions(permissions, 2) }
             UiStyle.button(this)
         })
         start = Button(this).apply {
             id = R.id.voice_start_button
             setText(R.string.voice_start)
             isAllCaps = false
-            setOnClickListener { begin() }
+            setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(this@VoiceInputActivity)) begin() }
             UiStyle.button(this, primary = true)
         }
         finish = Button(this).apply {
             id = R.id.voice_finish_button
             setText(R.string.voice_finish)
             isAllCaps = false
-            setOnClickListener { session?.let { AudioDiagnosticService.finishDictation(it.token) } }
+            setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(this@VoiceInputActivity)) session?.let { AudioDiagnosticService.finishDictation(it.token) } }
             UiStyle.button(this)
         }
         cancel = Button(this).apply {
             id = R.id.voice_cancel_button
             setText(R.string.memory_cancel)
             isAllCaps = false
-            setOnClickListener { cancelAndClear() }
+            setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(this@VoiceInputActivity)) cancelAndClear() }
             UiStyle.button(this)
         }
         layout.addView(start)
@@ -255,6 +259,8 @@ class VoiceInputActivity : Activity() {
         handler.post(update)
     }
 
+    override fun onResume() { super.onResume(); questionActions?.onResume() }
+    override fun onPause() { questionActions?.onPause(); super.onPause() }
     override fun onStop() {
         active = false
         handler.removeCallbacks(update)
@@ -265,6 +271,7 @@ class VoiceInputActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        questionActions?.onFocusChanged(hasFocus)
         if (questionMode && !hasFocus && !unlocked() && ::transcript.isInitialized) cancelAndClear()
     }
 
