@@ -55,7 +55,10 @@ class FullSpeechUiTest {
         FullSpeechEnvironment.headsetReader = { listOf(FullSpeechHeadset(4901, "Тестовые USB-наушники", false)) }
         FullSpeechEnvironment.factory = { factories.incrementAndGet(); driver }
     }
-    private fun reset() { FullSpeechEnvironment.factory = null; FullSpeechEnvironment.headsetReader = null }
+    private fun reset() {
+        FullSpeechEnvironment.factory = null; FullSpeechEnvironment.headsetReader = null
+        FullSpeechEnvironment.permissionReader = null
+    }
     private fun waitFor(condition: () -> Boolean) {
         assertTrue(device.wait(object : Condition<UiDevice, Boolean> {
             override fun apply(device: UiDevice) = condition()
