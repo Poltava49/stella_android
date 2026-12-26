@@ -38,11 +38,14 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     @Volatile private var resumed = false
     @Volatile private var focused = false
     @Volatile private var ownDialog = false
+    @Volatile private var accessGranted = false
     private var dialog: AlertDialog? = null
     private var devices: List<FullSpeechHeadset> = emptyList()
     private val handler = Handler(Looper.getMainLooper())
-    internal val coordinator = FullSpeechCoordinator({ FullSpeechEnvironment.factory?.invoke(activity)
-        ?: AndroidSpeechDriver(activity, AudioRuntime.handler) })
+    internal val coordinator = FullSpeechCoordinator(
+        { FullSpeechEnvironment.factory?.invoke(activity) ?: AndroidSpeechDriver(activity, AudioRuntime.handler) },
+        nativeAccess = { val device = selected; device != null && freshAccess(device) },
+    )
     private val status = UiStyle.text(TextView(activity).apply { id = R.id.full_speech_status; isSaveEnabled = false }, 14f, Palette.MUTED)
     private val selector = Spinner(activity).apply { id = R.id.full_speech_headsets; isSaveEnabled = false }
     private val read = button(R.id.full_speech_read, "Прочитать") { consent() }
@@ -55,7 +58,10 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     private val refresh = object : Runnable {
         override fun run() {
             if (!resumed) return
-            if (!unlocked()) clear()
+            val accessible = unlocked() && additionalAccess()
+            val device = selected
+            accessGranted = accessible && device != null && permitted(device)
+            if (!accessible || (device != null && !accessGranted)) clear()
             render()
             handler.postDelayed(this, 100)
         }
@@ -93,10 +99,11 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     }
     fun onResume() {
         resumed = true; focused = activity.hasWindowFocus()
+        accessGranted = selected?.let(::freshAccess) == true
         reloadHeadsets(); handler.removeCallbacks(refresh); handler.post(refresh)
     }
     fun onPause() {
-        resumed = false; focused = false; handler.removeCallbacks(refresh); clear()
+        resumed = false; focused = false; accessGranted = false; handler.removeCallbacks(refresh); clear()
     }
     fun onFocusChanged(value: Boolean) {
         focused = value
@@ -106,6 +113,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         if (selected != device) {
             dialog?.dismiss(); dialog = null; ownDialog = false
             cancel(); selected = device
+            accessGranted = device?.let(::freshAccess) == true
         }
         render()
     }
@@ -127,7 +135,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         val offer = source ?: return
         val device = selected ?: return
         focused = activity.hasWindowFocus()
-        if (!authorized(offer, device) || AudioRuntime.isBusy()) return
+        if (!freshAuthorized(offer, device) || AudioRuntime.isBusy()) return
         ownDialog = true
         var positive = false
         val prompt = AlertDialog.Builder(activity)
@@ -141,21 +149,24 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
             dialog = null; ownDialog = false
             if (positive) handler.post {
                 focused = activity.hasWindowFocus()
-                if (authorized(offer, device)) coordinator.start(offer.text, device.id) { authorized(offer, device) }
+                if (freshAuthorized(offer, device)) coordinator.start(offer.text, device.id) { authorized(offer, device) }
                 render()
             }
         }
         prompt.show()
     }
-    private fun authorized(offer: Offer, device: FullSpeechHeadset): Boolean {
-        fun current() = resumed && focused && source === offer && selected == device &&
-            additionalAccess() && unlocked() && permitted(device) && !InferenceRuntime.isBusy() &&
-            !InferenceRuntime.isQuarantined() && !AudioRuntime.ownership.snapshot.quarantined
-        if (!current()) return false
+    /** Main watchdog guard: cached identities/flags only, no Android service call. */
+    private fun authorized(offer: Offer, device: FullSpeechHeadset): Boolean = resumed && focused &&
+        accessGranted && source === offer && selected == device && !InferenceRuntime.isBusy() &&
+        !InferenceRuntime.isQuarantined() && !AudioRuntime.ownership.snapshot.quarantined
+    private fun freshAccess(device: FullSpeechHeadset) = unlocked() && permitted(device) && additionalAccess()
+    private fun freshAuthorized(offer: Offer, device: FullSpeechHeadset): Boolean {
+        accessGranted = freshAccess(device)
+        if (!authorized(offer, device)) return false
         val available = try { FullSpeechEnvironment.headsets(activity).any { it == device } }
             catch (_: RuntimeException) { false }
-        // Device enumeration may cross Binder. Never trust the checks made before it.
-        return available && current()
+        accessGranted = freshAccess(device)
+        return available && authorized(offer, device)
     }
     private fun permitted(device: FullSpeechHeadset) = !device.bluetooth ||
         activity.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED

@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class FullSpeechCoordinator(
     private val factory: () -> SpeechDriver,
     private val nowMillis: () -> Long = SystemClock::elapsedRealtime,
+    private val nativeAccess: () -> Boolean = { true },
 ) {
     private class Work(val session: FullSpeechSession, val largestChunk: Int, authorized: () -> Boolean) {
         @Volatile var authorized: (() -> Boolean)? = authorized
@@ -58,7 +59,6 @@ internal class FullSpeechCoordinator(
         val work = current ?: return
         if (work.cleaned || work.quarantined) return
         work.session.tick()
-        if (!work.cleanupQueued.get() && !allowed(work.authorized)) work.session.fail(work.session.token, FullSpeechError.ACCESS_LOST)
         if (work.session.snapshot.phase == SpeechPhase.STOPPING) cleanup(work)
         if (work.cleanupQueued.get() && work.session.snapshot.phase == SpeechPhase.FAILED) {
             // Logical quarantine must not cancel the queued native cleanup.
@@ -107,16 +107,23 @@ internal class FullSpeechCoordinator(
     private fun dispatch(work: Work, action: () -> Unit) {
         worker.post {
             if (work.cleaned || work.cleanupQueued.get() || current !== work) return@post
+            if (!maySend(work)) return@post cleanup(work)
             try { action() } catch (_: RuntimeException) { fail(work, FullSpeechError.ENGINE_ERROR) }
         }
     }
+    /** Worker only. Unlike tick(), this may call blocking platform access checks. */
     private fun maySend(work: Work): Boolean {
-        work.session.tick()
-        if (!allowed(work.authorized) || InferenceRuntime.isBusy() || InferenceRuntime.isQuarantined())
-            work.session.fail(work.session.token, FullSpeechError.ACCESS_LOST)
-        return current === work && !work.cleaned && !work.cleanupQueued.get() && !work.quarantined &&
-            !InferenceRuntime.isBusy() && !InferenceRuntime.isQuarantined() &&
+        fun active() = current === work && !work.cleaned && !work.cleanupQueued.get() && !work.quarantined &&
             work.session.snapshot.phase in setOf(SpeechPhase.INITIALIZING, SpeechPhase.CONNECTING, SpeechPhase.SPEAKING)
+        work.session.tick()
+        if (!active()) return false
+        if (!allowed(work.authorized) || !allowed(nativeAccess) || !allowed(work.authorized) ||
+            InferenceRuntime.isBusy() || InferenceRuntime.isQuarantined()) {
+            work.session.fail(work.session.token, FullSpeechError.ACCESS_LOST)
+        }
+        // nativeAccess can block. Recheck both the deadline and cached identity after it returns.
+        work.session.tick()
+        return active()
     }
     private fun poll(work: Work) {
         worker.removeCallbacks(work.poll)
