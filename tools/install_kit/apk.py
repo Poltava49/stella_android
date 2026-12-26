@@ -227,6 +227,7 @@ def inspect(
         NotImplementedError,
         zlib.error,
         EOFError,
+        UnicodeError,
     ) as failure:
         raise Failure("E_INTEGRITY", "APK archive invalid") from failure
     return {

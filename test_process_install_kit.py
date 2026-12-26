@@ -7,6 +7,8 @@ import copy
 import io
 import json
 import tempfile
+import struct
+import zipfile
 import unittest
 from typing import Any
 from pathlib import Path
@@ -334,6 +336,44 @@ class ErrorClassificationTests(unittest.TestCase):
                 apk.certificate(path, root, {}, Budget())
             self.assertEqual("E_INTEGRITY", failure.exception.code)
             self.assertNotIn("\xff", failure.exception.message)
+
+    def test_invalid_utf8_zip_name_is_integrity_with_plain_zip_positive(self) -> None:
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w") as archive:
+            archive.writestr("a", b"public-fixture")
+        damaged = bytearray(raw.getvalue())
+        for signature, flag_offset, name_offset in (
+            (b"PK\x03\x04", 6, 30),
+            (b"PK\x01\x02", 8, 46),
+        ):
+            position = damaged.index(signature)
+            flags = struct.unpack_from("<H", damaged, position + flag_offset)[0]
+            struct.pack_into("<H", damaged, position + flag_offset, flags | 0x800)
+            damaged[position + name_offset] = 0xFF
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary).resolve() / "component-fixture.apk"
+            for content, invalid in ((raw.getvalue(), False), (bytes(damaged), True)):
+                path.write_bytes(content)
+                outputs = [
+                    b"package: name='com.samantha.assistant' versionCode='5' versionName='0.5.0'\nminSdkVersion:'33'\nnative-code: 'arm64-v8a'\n",
+                    b"E: manifest\n  E: application\n",
+                ]
+                # This isolates ZIP classification; it is not signed-APK acceptance.
+                with (
+                    patch.object(apk, "certificate", return_value="e" * 64),
+                    patch.object(Budget, "run", side_effect=outputs),
+                ):
+                    if invalid:
+                        with self.assertRaises(Failure) as failure:
+                            apk.inspect(path, path.parent, {}, Budget())
+                        self.assertEqual("E_INTEGRITY", failure.exception.code)
+                    else:
+                        self.assertEqual(
+                            pins.APP,
+                            apk.inspect(path, path.parent, {}, Budget())[
+                                "application_id"
+                            ],
+                        )
 
     def test_bad_zip_returns_integrity_error_without_traceback(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
