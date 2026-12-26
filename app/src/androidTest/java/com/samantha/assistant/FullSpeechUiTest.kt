@@ -300,7 +300,7 @@ class FullSpeechUiTest {
         val navigation = activity.findViewById<View>(R.id.os1_navigation)
         val navBounds = Rect()
         val navVisible = navigation != null && navigation.isShown && navigation.getGlobalVisibleRect(navBounds)
-        return "shown=${view.isShown},laidOut=${view.isLaidOut},layoutRequested=${view.isLayoutRequested}," +
+        return "shown=${view.isShown},attached=${view.isAttachedToWindow},laidOut=${view.isLaidOut},layoutRequested=${view.isLayoutRequested}," +
             "size=${bounded(view.width)},${bounded(view.height)},global=$global,expected=${rect(expected)},actual=${rect(actual)}," +
             "rectMatch=${actual == expected},viewportAvailable=$viewportAvailable,viewport=${rect(viewport)}," +
             "viewportContains=${viewportAvailable && viewport.contains(expected)},navVisible=$navVisible," +
@@ -337,7 +337,7 @@ class FullSpeechUiTest {
                     val headsetMatch = headset.selectedItem?.toString() == "Тестовые USB-наушники"
                     val guards = focus && state && statusMatch && stopMatch && headsetMatch
                     val layoutReady = listOf(status, stop, headset).all {
-                        it.isShown && it.isLaidOut && it.width > 0 && it.height > 0 && !it.isLayoutRequested
+                        it.isShown && it.isAttachedToWindow && it.width > 0 && it.height > 0 && !it.isLayoutRequested
                     }
                     // A cleanup render may wrap to more lines than the preceding progress label.
                     // Request the current rectangle only after that expected state and layout exist.
