@@ -93,7 +93,7 @@ class FullSpeechIndependentUiTest {
         UiTestViewport.reveal(R.id.full_speech_read)
         until { var ready = false; s.onActivity { ready = it.findViewById<Button>(R.id.full_speech_read).isEnabled }; ready }
         s.onActivity { it.findViewById<Button>(R.id.full_speech_read).performClick() }
-        until { device.hasObject(By.res("android", "button1")) }
+        until { device.hasObject(By.res(context.packageName, "full_speech_consent_confirm")) }
     }
     @Test fun selected4000UnitNoteSurvivesNegativeConsentThenReadsExactAllChunks() {
         val text = "С".repeat(3998) + "\uD83D\uDE00"
@@ -116,12 +116,12 @@ class FullSpeechIndependentUiTest {
                 s.onActivity { it.findViewById<Button>(R.id.full_speech_note_read).performClick() }
                 openConsent(s)
                 assertEquals(0, factories.get()); assertTrue(d.chunks.isEmpty()); assertFalse(AudioRuntime.isBusy())
-                device.findObject(By.res("android", "button2")).click()
+                device.findObject(By.res(context.packageName, "full_speech_consent_cancel")).click()
                 instrumentation.waitForIdleSync()
                 assertEquals(0, factories.get())
-                openConsent(s) // New consent is required; positive dismiss must preserve this source.
+                openConsent(s) // New consent is required; a positive must preserve this exact source for one start.
                 assertEquals(0, factories.get())
-                device.findObject(By.res("android", "button1")).click()
+                device.findObject(By.res(context.packageName, "full_speech_consent_confirm")).click()
                 until({ diagnostic(s, d, factories) }) { d.chunks.size == 8 && !AudioRuntime.isBusy() }
                 assertEquals(1, factories.get())
                 assertEquals(text, d.chunks.joinToString(""))
@@ -159,7 +159,7 @@ class FullSpeechIndependentUiTest {
                 until { llm.snapshot().status == LocalLlmCoordinator.Status.LIMIT && !llm.snapshot().busy }
                 openConsent(s)
                 assertEquals(0, factories.get())
-                device.findObject(By.res("android", "button1")).click()
+                device.findObject(By.res(context.packageName, "full_speech_consent_confirm")).click()
                 until({ diagnostic(s, d, factories, llm) }) { d.chunks.size == 128 && !AudioRuntime.isBusy() }
                 assertEquals(text, d.chunks.joinToString(""))
                 assertEquals(1, factories.get())
@@ -186,15 +186,36 @@ class FullSpeechIndependentUiTest {
                 FullSpeechEnvironment.headsetReader = { emptyList() }
                 s.onActivity { it.fullSpeechControls.reloadHeadsets() }
                 instrumentation.waitForIdleSync()
-                assertFalse(device.hasObject(By.res("android", "button1")))
+                assertFalse(device.hasObject(By.res(context.packageName, "full_speech_consent_confirm")))
                 assertEquals(0, factories.get()); assertTrue(d.chunks.isEmpty())
                 FullSpeechEnvironment.headsetReader = { listOf(FullSpeechHeadset(4919, "Synthetic wired", false)) }
                 s.onActivity { it.fullSpeechControls.reloadHeadsets() }
+                lateinit var search: Button
+                lateinit var positive: Button
+                s.onActivity { search = it.findViewById(R.id.memory_search_button) }
                 openConsent(s)
-                device.pressBack(); instrumentation.waitForIdleSync()
-                s.onActivity { it.findViewById<Button>(R.id.memory_search_button).performClick() }
+                s.onActivity {
+                    positive = it.findViewById(R.id.full_speech_consent_confirm)
+                    search.performClick()
+                    search.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null)
+                }
                 instrumentation.waitForIdleSync()
+                assertTrue(device.hasObject(By.res(context.packageName, "full_speech_consent_panel")))
                 assertEquals(0, factories.get()); assertTrue(d.chunks.isEmpty())
+                // The shared production refresh, rather than a blocked USER listener, changes generation.
+                s.onActivity { it.refreshNotes() }
+                until {
+                    var rendered = false
+                    s.onActivity {
+                        rendered = it.findViewById<android.widget.TextView>(R.id.memory_status).text ==
+                            it.getString(R.string.memory_count, AndroidMemoryStorage(context).repository().all().size)
+                    }
+                    rendered
+                }
+                assertFalse(device.hasObject(By.res(context.packageName, "full_speech_consent_panel")))
+                s.onActivity { positive.performClick(); assertFalse(it.findViewById<Button>(R.id.full_speech_read).isEnabled) }
+                instrumentation.waitForIdleSync()
+                assertEquals(0, factories.get()); assertTrue(d.chunks.isEmpty()); assertFalse(AudioRuntime.isBusy())
             }
         } finally { reset() }
     }
@@ -238,19 +259,23 @@ class FullSpeechIndependentUiTest {
                 until { llm.snapshot().status == LocalLlmCoordinator.Status.LIMIT && !llm.snapshot().busy }
                 openConsent(s)
                 assertEquals(0, factories.get())
-                device.findObject(By.res("android", "button2")).click()
+                device.findObject(By.res(context.packageName, "full_speech_consent_cancel")).click()
                 instrumentation.waitForIdleSync(); assertEquals(0, factories.get())
                 openConsent(s); device.pressBack(); instrumentation.waitForIdleSync()
                 assertEquals(0, factories.get())
-                openConsent(s); device.findObject(By.res("android", "button1")).click()
+                openConsent(s); device.findObject(By.res(context.packageName, "full_speech_consent_confirm")).click()
                 until({ diagnostic(s, d, factories, llm) }) { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
                 assertEquals(listOf("Synthetic voice LIMIT answer"), d.chunks.toList())
                 assertEquals(1, factories.get())
+                lateinit var positive: Button
                 openConsent(s)
-                s.onActivity { it.bindSession(com.samantha.core.DictationSession(49912) { 0L }) }
+                s.onActivity {
+                    positive = it.findViewById(R.id.full_speech_consent_confirm)
+                    it.bindSession(com.samantha.core.DictationSession(49912) { 0L })
+                }
                 instrumentation.waitForIdleSync()
-                val positive = device.findObject(By.res("android", "button1"))
-                positive?.click()
+                assertFalse(device.hasObject(By.res(context.packageName, "full_speech_consent_panel")))
+                s.onActivity { positive.performClick() }
                 instrumentation.waitForIdleSync()
                 assertEquals(1, factories.get()); assertEquals(listOf("Synthetic voice LIMIT answer"), d.chunks.toList())
             }
@@ -285,19 +310,35 @@ class FullSpeechIndependentUiTest {
                 fun ask() { a.onActivity { it.findViewById<EditText>(R.id.llm_question).setText("Different question"); it.findViewById<Button>(R.id.llm_ask).performClick() } }
                 fun unreadable(): Boolean { var disabled = false; a.onActivity { disabled = !it.findViewById<Button>(R.id.full_speech_read).isEnabled }; return disabled }
                 ask(); until { llm.snapshot().status == LocalLlmCoordinator.Status.DONE && !llm.snapshot().busy }
-                openConsent(a); device.findObject(By.res("android", "button2")).click()
+                openConsent(a); device.findObject(By.res(context.packageName, "full_speech_consent_cancel")).click()
                 instrumentation.waitForIdleSync(); assertEquals(0, factories.get())
                 openConsent(a); device.pressBack(); instrumentation.waitForIdleSync()
                 assertEquals(0, factories.get())
-                openConsent(a); ask()
+                lateinit var cachedAsk: Button
+                lateinit var stalePositive: Button
+                a.onActivity { cachedAsk = it.findViewById(R.id.llm_ask) }
+                openConsent(a)
+                a.onActivity {
+                    stalePositive = it.findViewById(R.id.full_speech_consent_confirm)
+                    cachedAsk.performClick()
+                    cachedAsk.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null)
+                }
+                instrumentation.waitForIdleSync()
+                assertEquals(1, count.get())
+                assertTrue(device.hasObject(By.res(context.packageName, "full_speech_consent_panel")))
+                assertEquals(0, factories.get()); assertTrue(d.chunks.isEmpty())
+                // This is the ordinary production Ask body with the original subscription/busy guards.
+                a.onActivity { it.submitQuestion("Different second question") }
                 assertTrue(secondEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                assertFalse(device.hasObject(By.res(context.packageName, "full_speech_consent_panel")))
+                a.onActivity { stalePositive.performClick() }
                 instrumentation.waitForIdleSync()
                 assertTrue(unreadable()); assertEquals(0, factories.get()); assertTrue(d.chunks.isEmpty())
                 secondRelease.countDown()
                 until { llm.snapshot().status == LocalLlmCoordinator.Status.ERROR && !llm.snapshot().busy }
                 instrumentation.waitForIdleSync(); assertTrue(unreadable()); assertEquals(0, factories.get())
                 ask(); until { llm.snapshot().status == LocalLlmCoordinator.Status.DONE && !llm.snapshot().busy }
-                openConsent(a); device.findObject(By.res("android", "button1")).click()
+                openConsent(a); device.findObject(By.res(context.packageName, "full_speech_consent_confirm")).click()
                 until({ diagnostic(a, d, factories, llm) }) { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
                 assertEquals(listOf("Synthetic answer generation 3"), d.chunks.toList())
                 assertEquals(1, factories.get())
@@ -335,7 +376,7 @@ class FullSpeechIndependentUiTest {
         val names = CopyOnWriteArrayList<String>()
         permissionNote(false, { _, name -> names.add(name); android.content.pm.PackageManager.PERMISSION_DENIED }) { a, d, f ->
             openConsent(a); assertEquals(0, f.get())
-            device.findObject(By.res("android", "button1")).click()
+            device.findObject(By.res(context.packageName, "full_speech_consent_confirm")).click()
             until({ diagnostic(a, d, f) }) { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
             assertEquals(listOf("Permission synthetic note"), d.chunks.toList())
             assertFalse(names.contains(android.Manifest.permission.RECORD_AUDIO))
@@ -353,7 +394,7 @@ class FullSpeechIndependentUiTest {
             // Grant cannot restore an offer cleared while access was denied; select a fresh source.
             a.onActivity { it.findViewById<Button>(R.id.full_speech_note_read).performClick() }
             openConsent(a); assertEquals(0, f.get()); assertTrue(d.chunks.isEmpty())
-            device.findObject(By.res("android", "button1")).click()
+            device.findObject(By.res(context.packageName, "full_speech_consent_confirm")).click()
             until({ diagnostic(a, d, f) }) { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
             assertEquals(listOf("Permission synthetic note"), d.chunks.toList())
         }
@@ -383,7 +424,7 @@ class FullSpeechIndependentUiTest {
             }
             a.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
             instrumentation.waitForIdleSync()
-            assertFalse(device.hasObject(By.res("android", "button1")))
+            assertFalse(device.hasObject(By.res(context.packageName, "full_speech_consent_confirm")))
             a.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
             instrumentation.waitForIdleSync()
             assertEquals(0, f.get()); assertTrue(d.chunks.isEmpty())
@@ -397,7 +438,7 @@ class FullSpeechIndependentUiTest {
         FullSpeechEnvironment.unlockedReader = { unlocked.get() }
         permissionNote(false, { _, _ -> android.content.pm.PackageManager.PERMISSION_DENIED }) { a, d, f ->
             d.automaticDone = false
-            openConsent(a); device.findObject(By.res("android", "button1")).click()
+            openConsent(a); device.findObject(By.res(context.packageName, "full_speech_consent_confirm")).click()
             until({ diagnostic(a, d, f) }) { d.chunks.isNotEmpty() }
             unlocked.set(false)
             until { !AudioRuntime.isBusy() }
@@ -416,7 +457,7 @@ class FullSpeechIndependentUiTest {
             a.onActivity { it.findViewById<Button>(R.id.full_speech_read).performClick() }
             instrumentation.waitForIdleSync()
             assertEquals(0, f.get()); assertTrue(d.chunks.isEmpty())
-            assertFalse(device.hasObject(By.res("android", "button1")))
+            assertFalse(device.hasObject(By.res(context.packageName, "full_speech_consent_confirm")))
         }
     }
 
@@ -459,17 +500,19 @@ class FullSpeechIndependentUiTest {
 
     @Test fun repeatedReadTapsCannotCreateTwoNativeRequestsFromOneConfirmation() {
         permissionNote(false, { _, _ -> android.content.pm.PackageManager.PERMISSION_DENIED }) { a, d, f ->
+            lateinit var cachedRead: Button
+            a.onActivity { cachedRead = it.findViewById(R.id.full_speech_read) }
             openConsent(a)
             a.onActivity {
-                it.findViewById<Button>(R.id.full_speech_read).performClick()
-                it.findViewById<Button>(R.id.full_speech_read).performClick()
+                cachedRead.performClick()
+                cachedRead.performClick()
             }
             assertEquals(0, f.get())
-            device.findObject(By.res("android", "button1")).click()
+            device.findObject(By.res(context.packageName, "full_speech_consent_confirm")).click()
             until({ diagnostic(a, d, f) }) { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
             instrumentation.waitForIdleSync()
             assertEquals(1, f.get()); assertEquals(listOf("Permission synthetic note"), d.chunks.toList())
-            if (device.hasObject(By.res("android", "button1"))) {
+            if (device.hasObject(By.res(context.packageName, "full_speech_consent_confirm"))) {
                 device.pressBack(); instrumentation.waitForIdleSync()
             }
             assertEquals(1, f.get())
