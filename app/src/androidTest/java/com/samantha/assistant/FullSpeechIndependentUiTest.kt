@@ -44,10 +44,44 @@ class FullSpeechIndependentUiTest {
         override fun shutdown() = true
         override fun releaseRoute() = true
     }
-    private fun until(predicate: () -> Boolean) {
-        assertTrue(device.wait(object : Condition<UiDevice, Boolean> {
+    private data class SafeDiagnostic(
+        val factoryCalls: Int, val chunkCalls: Int,
+        val phase: com.samantha.core.SpeechPhase?, val error: com.samantha.core.FullSpeechError?,
+        val focused: Boolean?, val lifecycle: androidx.lifecycle.Lifecycle.State?, val hostObserved: Boolean,
+        val llmStatus: LocalLlmCoordinator.Status?,
+        val audioBusy: Boolean, val audioQuarantined: Boolean,
+        val inferenceBusy: Boolean, val inferenceQuarantined: Boolean,
+    )
+    private fun <A : Activity> diagnostic(
+        scenario: ActivityScenario<A>, driver: Driver, factories: AtomicInteger,
+        llm: LocalLlmCoordinator? = null,
+    ): SafeDiagnostic {
+        var phase: com.samantha.core.SpeechPhase? = null
+        var error: com.samantha.core.FullSpeechError? = null
+        var focused: Boolean? = null
+        var lifecycle: androidx.lifecycle.Lifecycle.State? = null
+        var observed = false
+        try {
+            lifecycle = scenario.state
+            scenario.onActivity { activity ->
+                focused = activity.hasWindowFocus()
+                val state = when (activity) {
+                    is MemoryActivity -> activity.fullSpeechControls.coordinator.snapshot
+                    is LocalAnswerActivity -> activity.fullSpeechControls.coordinator.snapshot
+                    else -> null
+                }
+                phase = state?.phase; error = state?.error; observed = true
+            }
+        } catch (_: RuntimeException) { /* Closed/unavailable host: no exception text in diagnostics. */ }
+        return SafeDiagnostic(factories.get(), driver.chunks.size, phase, error, focused, lifecycle,
+            observed, llm?.snapshot()?.status, AudioRuntime.isBusy(), AudioRuntime.ownership.snapshot.quarantined,
+            InferenceRuntime.isBusy(), InferenceRuntime.isQuarantined())
+    }
+    private fun until(diagnostic: (() -> SafeDiagnostic)? = null, predicate: () -> Boolean) {
+        val matched = device.wait(object : Condition<UiDevice, Boolean> {
             override fun apply(device: UiDevice) = predicate()
-        }, 15000))
+        }, 15000)
+        assertTrue(if (matched) "condition" else diagnostic?.invoke()?.toString() ?: "condition", matched)
     }
     private fun install(d: Driver, factories: AtomicInteger) {
         FullSpeechEnvironment.headsetReader = { listOf(FullSpeechHeadset(4919, "Synthetic wired", false)) }
@@ -79,7 +113,7 @@ class FullSpeechIndependentUiTest {
                 openConsent(s) // New consent is required; positive dismiss must preserve this source.
                 assertEquals(0, factories.get())
                 device.findObject(By.res("android", "button1")).click()
-                until { d.chunks.size == 8 && !AudioRuntime.isBusy() }
+                until({ diagnostic(s, d, factories) }) { d.chunks.size == 8 && !AudioRuntime.isBusy() }
                 assertEquals(1, factories.get())
                 assertEquals(text, d.chunks.joinToString(""))
                 assertEquals(before, repository.all())
@@ -117,7 +151,7 @@ class FullSpeechIndependentUiTest {
                 openConsent(s)
                 assertEquals(0, factories.get())
                 device.findObject(By.res("android", "button1")).click()
-                until { d.chunks.size == 128 && !AudioRuntime.isBusy() }
+                until({ diagnostic(s, d, factories, llm) }) { d.chunks.size == 128 && !AudioRuntime.isBusy() }
                 assertEquals(text, d.chunks.joinToString(""))
                 assertEquals(1, factories.get())
             }
@@ -191,7 +225,7 @@ class FullSpeechIndependentUiTest {
                 openConsent(s); device.pressBack(); instrumentation.waitForIdleSync()
                 assertEquals(0, factories.get())
                 openConsent(s); device.findObject(By.res("android", "button1")).click()
-                until { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
+                until({ diagnostic(s, d, factories, llm) }) { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
                 assertEquals(listOf("Synthetic voice LIMIT answer"), d.chunks.toList())
                 assertEquals(1, factories.get())
                 openConsent(s)
@@ -246,7 +280,7 @@ class FullSpeechIndependentUiTest {
                 instrumentation.waitForIdleSync(); assertTrue(unreadable()); assertEquals(0, factories.get())
                 ask(); until { llm.snapshot().status == LocalLlmCoordinator.Status.DONE && !llm.snapshot().busy }
                 openConsent(a); device.findObject(By.res("android", "button1")).click()
-                until { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
+                until({ diagnostic(a, d, factories, llm) }) { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
                 assertEquals(listOf("Synthetic answer generation 3"), d.chunks.toList())
                 assertEquals(1, factories.get())
             }
@@ -275,7 +309,7 @@ class FullSpeechIndependentUiTest {
         permissionNote(false, { _, name -> names.add(name); android.content.pm.PackageManager.PERMISSION_DENIED }) { a, d, f ->
             openConsent(a); assertEquals(0, f.get())
             device.findObject(By.res("android", "button1")).click()
-            until { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
+            until({ diagnostic(a, d, f) }) { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
             assertEquals(listOf("Permission synthetic note"), d.chunks.toList())
             assertFalse(names.contains(android.Manifest.permission.RECORD_AUDIO))
             assertFalse(names.contains(android.Manifest.permission.POST_NOTIFICATIONS))
@@ -290,7 +324,7 @@ class FullSpeechIndependentUiTest {
             a.onActivity { it.fullSpeechControls.reloadHeadsets() }
             openConsent(a); assertEquals(0, f.get()); assertTrue(d.chunks.isEmpty())
             device.findObject(By.res("android", "button1")).click()
-            until { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
+            until({ diagnostic(a, d, f) }) { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
             assertEquals(listOf("Permission synthetic note"), d.chunks.toList())
         }
     }
@@ -334,7 +368,7 @@ class FullSpeechIndependentUiTest {
         permissionNote(false, { _, _ -> android.content.pm.PackageManager.PERMISSION_DENIED }) { a, d, f ->
             d.automaticDone = false
             openConsent(a); device.findObject(By.res("android", "button1")).click()
-            until { d.chunks.isNotEmpty() }
+            until({ diagnostic(a, d, f) }) { d.chunks.isNotEmpty() }
             unlocked.set(false)
             until { !AudioRuntime.isBusy() }
             val count = d.chunks.size
@@ -402,7 +436,7 @@ class FullSpeechIndependentUiTest {
             }
             assertEquals(0, f.get())
             device.findObject(By.res("android", "button1")).click()
-            until { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
+            until({ diagnostic(a, d, f) }) { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
             instrumentation.waitForIdleSync()
             assertEquals(1, f.get()); assertEquals(listOf("Permission synthetic note"), d.chunks.toList())
             if (device.hasObject(By.res("android", "button1"))) {
