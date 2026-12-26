@@ -385,6 +385,40 @@ class FullSpeechConsentModalIndependentTest {
             assertSame(current.panel, activity.findViewById<View>(R.id.full_speech_consent_panel))
         }
         fixture.noSpeech()
+        fixture.driver.acceptedOutput = HEADSET + 1
+        scenario.onActivity { current.positive.performClick(); current.positive.performClick() }
+        until { fixture.driver.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
+        assertEquals("Same-position and duplicate callbacks must leave consent usable exactly once", 1, fixture.factories.get())
+        assertEquals(listOf(expectedText), fixture.driver.chunks.toList())
+        assertTrue(fixture.driver.configuredOutputs.isNotEmpty())
+        assertTrue(fixture.driver.configuredOutputs.all { it == HEADSET + 1 })
+        scenario.onActivity { assertEquals(2, selector.selectedItemPosition) }
+    }
+
+    /** Independent fixture: replacement cannot mask an unusable idempotent consent attempt. */
+    private fun <A : Activity> currentOutputListReplacement(
+        scenario: ActivityScenario<A>, fixture: Fixture, animated: Boolean, expectedText: String,
+    ) {
+        fun change(selector: Spinner, position: Int) {
+            if (animated) selector.setSelection(position, false) else selector.setSelection(position)
+        }
+        lateinit var selector: Spinner
+        lateinit var retainedListener: AdapterView.OnItemSelectedListener
+        scenario.onActivity {
+            selector = it.findViewById(R.id.full_speech_headsets)
+            retainedListener = checkNotNull(selector.onItemSelectedListener)
+            assertEquals(3, selector.adapter.count)
+            assertEquals("Synthetic second wired", selector.adapter.getItem(2).toString())
+        }
+        val first = open(scenario)
+        scenario.onActivity { activity ->
+            change(selector, 2)
+            assertEquals(2, selector.selectedItemPosition)
+            assertNull(activity.findViewById<View>(R.id.full_speech_consent_panel))
+            first.positive.performClick()
+        }
+        fixture.noSpeech(); assertFalse(AudioRuntime.isBusy())
+        val current = open(scenario, 2)
         // Real trusted refresh replaces the device at the SAME adapter index, not just its label.
         FullSpeechEnvironment.headsetReader = { listOf(
             FullSpeechHeadset(HEADSET, "Synthetic first wired", false),
@@ -458,6 +492,10 @@ class FullSpeechConsentModalIndependentTest {
             twoOutputs()
             memory().use { synchronousOutputSelection(it, fixture, animated, NOTE) }
         }
+        for (animated in listOf(false, true)) Fixture().use { fixture ->
+            twoOutputs()
+            memory().use { currentOutputListReplacement(it, fixture, animated, NOTE) }
+        }
     }
 
     @Test fun bothOutputSelectionOverloadsRevokeSynchronouslyOnLocalAnswer() {
@@ -465,12 +503,20 @@ class FullSpeechConsentModalIndependentTest {
             twoOutputs()
             local(fixture).use { synchronousOutputSelection(it, fixture, animated, ANSWER) }
         }
+        for (animated in listOf(false, true)) Fixture().use { fixture ->
+            twoOutputs()
+            local(fixture).use { currentOutputListReplacement(it, fixture, animated, ANSWER) }
+        }
     }
 
     @Test fun bothOutputSelectionOverloadsRevokeSynchronouslyOnVoiceAnswer() {
         for (animated in listOf(false, true)) Fixture().use { fixture ->
             twoOutputs()
             voice(fixture).use { synchronousOutputSelection(it, fixture, animated, ANSWER) }
+        }
+        for (animated in listOf(false, true)) Fixture().use { fixture ->
+            twoOutputs()
+            voice(fixture).use { currentOutputListReplacement(it, fixture, animated, ANSWER) }
         }
     }
 
