@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import stat
+import unicodedata
 import zipfile
 import zlib
 from pathlib import Path
@@ -17,6 +18,13 @@ LOCAL = r"[A-Za-z_][A-Za-z0-9_.-]*"
 
 
 def validate_xml(text: str) -> None:
+    require(
+        all(
+            character == "\n" or unicodedata.category(character) != "Cc"
+            for character in text
+        ),
+        message="Manifest control character rejected",
+    )
     prefixes: dict[str, str] = {}
     stack: list[tuple[int, str]] = []
     root = 0
@@ -30,7 +38,7 @@ def validate_xml(text: str) -> None:
         require(parts[0] in prefixes)
         return prefixes[parts[0]], parts[1]
 
-    for line in text.splitlines():
+    for line in text.split("\n"):
         if not line.strip():
             continue
         require(not any(ord(char) < 32 for char in line))

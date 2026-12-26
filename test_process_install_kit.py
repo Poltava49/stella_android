@@ -244,6 +244,32 @@ class ParsingTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(Failure):
                 apk.validate_xml(text)
 
+    def test_xml_control_characters_cannot_be_hidden_by_line_splitting(self) -> None:
+        for character in ("\x7f", "\v", "\r", "\x85"):
+            with self.subTest(codepoint=ord(character)), self.assertRaises(Failure):
+                apk.validate_xml(
+                    "E: manifest\n  E: application\n    A: label=hello"
+                    + character
+                    + "    A: label=world\n"
+                )
+        for value in ("public label", "Саманта"):
+            apk.validate_xml(
+                "E: manifest\n  E: application\n    A: label=" + value + "\n"
+            )
+
+    def test_unicode_value_separators_never_create_manifest_elements(self) -> None:
+        for separator in ("\u2028", "\u2029"):
+            with self.subTest(codepoint=ord(separator)):
+                with self.assertRaises(Failure):
+                    apk.validate_xml(
+                        "E: manifest\n  A: label=foo" + separator + "  E: application"
+                    )
+                apk.validate_xml(
+                    "E: manifest\n  A: label=foo"
+                    + separator
+                    + "  E: application\n  E: application\n"
+                )
+
     def test_cli_json_is_one_line_and_private_failure_is_not_printed(self) -> None:
         for args, code in (
             ([], 2),

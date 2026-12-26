@@ -3,8 +3,9 @@
 Комплект предназначен для ручной проверки на Android13+ с ARM64. ASUS ROG Phone5
 8ГБ — первая цель аппаратной приёмки. Совместимость с другими производителями,
 гарнитурами и объёмами памяти ещё не проверена. x86_64 предусмотрен для эмулятора.
-Размер каждого APK в байтах указан в `manifest.json`: `apks.current.bytes` и
-`apks.rollback.bytes`. Это фактические размеры данного комплекта. Веса модели
+Фактические размеры APK: `samantha-0.5.0.apk` — 86795717 bytes;
+`samantha-0.4.0-rollback.6.apk` — 86760965 bytes. Они также записаны в
+`manifest.json`: `apks.current.bytes` и `apks.rollback.bytes`. Веса модели
 в APK и комплект не входят.
 
 Комплект находится в выбранном интегратором каталоге вне Git. До установки
@@ -16,6 +17,8 @@ python3 tools/prepare_install_kit.py validate --source-repo /path/to/repository 
 ```
 
 При наличии прежнего APK добавьте `--prior-apk /path/to/previous.apk`.
+Если комплект подготовлен с `--prior-apk`, для validate обязателен тот же
+сохранённый прежний APK; без него статус `matches_prior_artifact` не проверяется.
 Успех — один JSON с `ok=true`. Checker проверяет SHA256 и размер обоих APK,
 подпись, Android metadata, Git-происхождение, инструкции и лицензии. Он не вызывает
 телефон, сеть или установку. Схема находится в `docs/install-kit-manifest.schema.json`.

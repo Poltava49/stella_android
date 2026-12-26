@@ -99,7 +99,6 @@ def collect(
     require(
         removed.count(b"versionCode = 4") == 1
         and removed.count(b'versionName = "0.4.0"') == 1
-        and len(removed.splitlines()) == 2
         and not any(
             token in patch
             for token in (
@@ -125,6 +124,8 @@ def collect(
     queries = [(current, path) for path in pins.LICENSES] + [
         (kit, "docs/install-kit.md"),
         (current, "gradle/wrapper/gradle-wrapper.properties"),
+        (pins.ROLLBACK_BASE, "app/build.gradle.kts"),
+        (rollback, "app/build.gradle.kts"),
     ]
     parents = {
         (commit, str(parent))
@@ -184,6 +185,22 @@ def collect(
                 "Git path mode invalid",
             )
         require(objects[(commit, path)][0] == "blob", "E_SOURCE", "Git blob required")
+    original = objects[(pins.ROLLBACK_BASE, "app/build.gradle.kts")][1]
+    candidate = objects[(rollback, "app/build.gradle.kts")][1]
+    require(
+        original.count(b"versionCode = 4") == 1
+        and original.count(b'versionName = "0.4.0"') == 1,
+        "E_SOURCE",
+        "Rollback base version invalid",
+    )
+    require(
+        candidate
+        == original.replace(b"versionCode = 4", b"versionCode = 6").replace(
+            b'versionName = "0.4.0"', b'versionName = "0.4.0-rollback.6"'
+        ),
+        "E_SOURCE",
+        "Rollback build blob differs",
+    )
     wrapper = objects[(current, "gradle/wrapper/gradle-wrapper.properties")][1].decode()
     require(
         "distributionSha256Sum=" + pins.WRAPPER_HASH in wrapper,
