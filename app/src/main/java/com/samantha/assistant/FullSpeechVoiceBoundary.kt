@@ -10,6 +10,7 @@ internal object FullSpeechVoiceBoundary {
         currentVoice: () -> VoiceDescriptor?,
         catalog: () -> List<VoiceDescriptor>,
         speak: () -> Boolean,
+        routeMatches: () -> Boolean = { true },
     ): Boolean {
         if (!authorized()) return false
         val actual = currentVoice()
@@ -17,6 +18,7 @@ internal object FullSpeechVoiceBoundary {
         val installed = catalog().any { it == chosen }
         if (!authorized() || actual != chosen || !installed || !chosen.installed ||
             chosen.requiresNetwork || !chosen.language.equals("ru", ignoreCase = true)) return false
+        if (!routeMatches() || !authorized()) return false
         return speak()
     }
 }

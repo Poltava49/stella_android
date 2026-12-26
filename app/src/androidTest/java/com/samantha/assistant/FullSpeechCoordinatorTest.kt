@@ -50,6 +50,15 @@ class FullSpeechCoordinatorTest {
         drain()
         assertEquals(0, factories.get()); assertFalse(AudioRuntime.isBusy())
     }
+    @Test fun freshWorkerDenialBeforeFactoryDoesNotInitializeOrSend() {
+        val factories = AtomicInteger()
+        val coordinator = FullSpeechCoordinator({ factories.incrementAndGet(); Driver() }, nativeAccess = { false })
+        val session = checkNotNull(coordinator.start("Синтетический текст", 49) { true })
+        drain()
+        assertEquals(0, factories.get())
+        assertEquals(FullSpeechError.ACCESS_LOST, session.snapshot.error)
+        assertFalse(AudioRuntime.isBusy())
+    }
     @Test fun allChunksArePreflightedAgainstRuntimeCapBeforeAnyText() {
         val driver = Driver(511)
         val coordinator = FullSpeechCoordinator({ driver })
@@ -100,6 +109,21 @@ class FullSpeechCoordinatorTest {
         }
         assertTrue(entered.await(5, TimeUnit.SECONDS))
         allowed.set(false); release.countDown()
+        assertTrue(finished.await(5, TimeUnit.SECONDS)); assertEquals(0, sends.get())
+    }
+    @Test fun routeChangedDuringBlockedCatalogNeverReachesNativeSpeak() {
+        val entered = CountDownLatch(1); val release = CountDownLatch(1); val finished = CountDownLatch(1)
+        val route = AtomicBoolean(true); val sends = AtomicInteger()
+        val chosen = VoiceDescriptor("synthetic-ru", "ru", "RU", false, true)
+        AudioRuntime.handler.post {
+            try {
+                assertFalse(FullSpeechVoiceBoundary.send(chosen, { true }, { chosen }, {
+                    entered.countDown(); check(release.await(5, TimeUnit.SECONDS)); listOf(chosen)
+                }, { sends.incrementAndGet(); true }, route::get))
+            } finally { finished.countDown() }
+        }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        route.set(false); release.countDown()
         assertTrue(finished.await(5, TimeUnit.SECONDS)); assertEquals(0, sends.get())
     }
     @Test fun blockedFactoryIsLogicallyQuarantinedAndStillCleansUpAfterReturning() {
