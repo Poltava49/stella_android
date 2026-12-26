@@ -207,10 +207,10 @@ class MemoryActivity : Activity() {
                 })
                 addView(Button(this@MemoryActivity).apply {
                     id = R.id.full_speech_note_read
-                    text = "Выбрать для чтения"
+                    setText(R.string.full_speech_note_select)
                     isAllCaps = false
                     UiStyle.button(this)
-                    contentDescription = "Выбрать заметку ${index + 1} для чтения"
+                    contentDescription = getString(R.string.full_speech_note_description, index + 1)
                     setOnClickListener { if (active && unlocked()) fullSpeechControls.offer(note, note.text) }
                 })
                 addView(Button(this@MemoryActivity).apply {

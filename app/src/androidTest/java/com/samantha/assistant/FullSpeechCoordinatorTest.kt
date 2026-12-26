@@ -18,7 +18,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class FullSpeechCoordinatorTest {
-    private class Driver(private val limit: Int = 512) : SpeechDriver {
+    private class Driver(private val limit: Int = 512, private val route: () -> Boolean = { true }) : SpeechDriver {
         lateinit var listener: SpeechDriver.Listener
         val requests = CopyOnWriteArrayList<Pair<String, String>>()
         val initialized = CountDownLatch(1)
@@ -27,7 +27,7 @@ class FullSpeechCoordinatorTest {
             this.listener = listener; listener.onInitialized(null); initialized.countDown()
         }
         override fun configureRoute(deviceId: Int) = true
-        override fun routeMatches() = true
+        override fun routeMatches() = route()
         override fun maxTextLength() = limit
         override fun speak(message: SpeechMessage, utteranceId: String) = false
         override fun speakText(chunk: String, utteranceId: String): Boolean { requests.add(chunk to utteranceId); return true }
@@ -104,7 +104,7 @@ class FullSpeechCoordinatorTest {
             try {
                 assertFalse(FullSpeechVoiceBoundary.send(chosen, allowed::get, { chosen }, {
                     entered.countDown(); check(release.await(5, TimeUnit.SECONDS)); listOf(chosen)
-                }, { sends.incrementAndGet(); true }))
+                }, { sends.incrementAndGet(); true }, cachedAuthorized = allowed::get))
             } finally { finished.countDown() }
         }
         assertTrue(entered.await(5, TimeUnit.SECONDS))
@@ -119,12 +119,77 @@ class FullSpeechCoordinatorTest {
             try {
                 assertFalse(FullSpeechVoiceBoundary.send(chosen, { true }, { chosen }, {
                     entered.countDown(); check(release.await(5, TimeUnit.SECONDS)); listOf(chosen)
-                }, { sends.incrementAndGet(); true }, route::get))
+                }, { sends.incrementAndGet(); true }, route::get, { true }))
             } finally { finished.countDown() }
         }
         assertTrue(entered.await(5, TimeUnit.SECONDS))
         route.set(false); release.countDown()
         assertTrue(finished.await(5, TimeUnit.SECONDS)); assertEquals(0, sends.get())
+    }
+    @Test fun finalActualRouteIsFollowedOnlyByCachedAuthorization() {
+        val routeQueried = AtomicBoolean(); val refreshAfterRoute = AtomicInteger(); val sends = AtomicInteger()
+        val chosen = VoiceDescriptor("synthetic-ru", "ru", "RU", false, true)
+        assertTrue(FullSpeechVoiceBoundary.send(chosen, {
+            if (routeQueried.get()) refreshAfterRoute.incrementAndGet()
+            true
+        }, { chosen }, { listOf(chosen) }, { sends.incrementAndGet(); true }, {
+            routeQueried.set(true); true
+        }, { true }))
+        assertEquals("Blocking access refresh cannot follow the final route query", 0, refreshAfterRoute.get())
+        assertEquals(1, sends.get())
+    }
+    @Test fun sourceRevokedDuringFinalRouteIsRejectedByCachedGuardWithoutAnotherRefresh() {
+        val entered = CountDownLatch(1); val release = CountDownLatch(1); val finished = CountDownLatch(1)
+        val source = AtomicBoolean(true); val sends = AtomicInteger(); val result = AtomicBoolean(true)
+        val chosen = VoiceDescriptor("synthetic-ru", "ru", "RU", false, true)
+        AudioRuntime.handler.post {
+            try {
+                result.set(FullSpeechVoiceBoundary.send(chosen, { true }, { chosen }, { listOf(chosen) }, {
+                    sends.incrementAndGet(); true
+                }, {
+                    entered.countDown(); check(release.await(5, TimeUnit.SECONDS)); true
+                }, source::get))
+            } finally { finished.countDown() }
+        }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        source.set(false); release.countDown()
+        assertTrue(finished.await(5, TimeUnit.SECONDS)); assertFalse(result.get()); assertEquals(0, sends.get())
+    }
+    @Test fun routeSwitchedDuringFreshAccessIsQueriedAfterThatRefresh() {
+        val entered = CountDownLatch(1); val release = CountDownLatch(1); val finished = CountDownLatch(1)
+        val catalogReturned = AtomicBoolean(); val route = AtomicBoolean(true); val sends = AtomicInteger()
+        val result = AtomicBoolean(true)
+        val chosen = VoiceDescriptor("synthetic-ru", "ru", "RU", false, true)
+        AudioRuntime.handler.post {
+            try {
+                result.set(FullSpeechVoiceBoundary.send(chosen, {
+                    if (catalogReturned.get()) { entered.countDown(); check(release.await(5, TimeUnit.SECONDS)) }
+                    true
+                }, { chosen }, { catalogReturned.set(true); listOf(chosen) }, {
+                    sends.incrementAndGet(); true
+                }, route::get, { true }))
+            } finally { finished.countDown() }
+        }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        route.set(false); release.countDown()
+        assertTrue(finished.await(5, TimeUnit.SECONDS)); assertFalse(result.get()); assertEquals(0, sends.get())
+    }
+    @Test fun coordinatorRechecksRouteAfterBlockingFreshAccessBeforeSendingAnyChunk() {
+        val entered = CountDownLatch(1); val release = CountDownLatch(1)
+        val routeQueried = AtomicBoolean(); val route = AtomicBoolean(true); val blocked = AtomicBoolean()
+        val driver = Driver(route = { routeQueried.set(true); route.get() })
+        val coordinator = FullSpeechCoordinator({ driver }, nativeAccess = {
+            if (routeQueried.get() && blocked.compareAndSet(false, true)) {
+                entered.countDown(); check(release.await(5, TimeUnit.SECONDS))
+            }
+            true
+        })
+        val session = checkNotNull(coordinator.start("Синтетический текст", 49) { true })
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        route.set(false); release.countDown()
+        assertTrue(driver.cleaned.await(5, TimeUnit.SECONDS)); drain()
+        assertTrue(driver.requests.isEmpty()); assertEquals(FullSpeechError.ROUTE_LOST, session.snapshot.error)
+        assertFalse(AudioRuntime.isBusy())
     }
     @Test fun blockedFactoryIsLogicallyQuarantinedAndStillCleansUpAfterReturning() {
         val clock = AtomicLong(); val entered = CountDownLatch(1); val release = CountDownLatch(1)

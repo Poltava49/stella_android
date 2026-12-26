@@ -55,7 +55,10 @@ class FullSpeechUiTest {
         FullSpeechEnvironment.headsetReader = { listOf(FullSpeechHeadset(4901, "Тестовые USB-наушники", false)) }
         FullSpeechEnvironment.factory = { factories.incrementAndGet(); driver }
     }
-    private fun reset() { FullSpeechEnvironment.factory = null; FullSpeechEnvironment.headsetReader = null }
+    private fun reset() {
+        FullSpeechEnvironment.factory = null; FullSpeechEnvironment.headsetReader = null
+        FullSpeechEnvironment.permissionReader = null; FullSpeechEnvironment.unlockedReader = null
+    }
     private fun waitFor(condition: () -> Boolean) {
         assertTrue(device.wait(object : Condition<UiDevice, Boolean> {
             override fun apply(device: UiDevice) = condition()
@@ -81,7 +84,7 @@ class FullSpeechUiTest {
     }
     @Test fun noteRequiresEachConsentAndStopPreservesStoredText() {
         val repository = AndroidMemoryStorage(context).repository()
-        val note = MemoryNote("full-note", 1L, NOTE)
+        val note = MemoryNote("00000000-0000-0000-0000-000000000049", 1L, NOTE)
         repository.save(note)
         val driver = Driver(); val factories = AtomicInteger(); install(driver, factories)
         try {
@@ -169,7 +172,7 @@ class FullSpeechUiTest {
     }
     @Test fun uncertainCleanupShowsQuarantineAndDisablesReplay() {
         val driver = Driver(false); val factories = AtomicInteger(); install(driver, factories)
-        AndroidMemoryStorage(context).repository().save(MemoryNote("full-cleanup", 1L, NOTE))
+        AndroidMemoryStorage(context).repository().save(MemoryNote("00000000-0000-0000-0000-000000000050", 1L, NOTE))
         try {
             ActivityScenario.launch(MemoryActivity::class.java).use { scenario ->
                 waitFor { device.hasObject(By.res(context.packageName, "full_speech_note_read")) }

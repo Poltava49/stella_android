@@ -32,6 +32,7 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
     private var initializationStarted = false
     private var initialized = false
     private var chosenVoice: VoiceDescriptor? = null
+    @Volatile internal var fullSpeechCachedAuthorized: (() -> Boolean)? = null
     @Volatile private var fullSpeechMode = false
     @Volatile internal var fullSpeechAuthorized: (() -> Boolean)? = null
         set(value) { if (value != null) fullSpeechMode = true; field = value }
@@ -157,9 +158,12 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
         val target = selected ?: return false
         if (closed) return false
         return try {
+            val available = audio.availableCommunicationDevices.any {
+                it.id == target.id && it.type == target.type && it.isSink
+            }
+            // Query the actual route last; no further platform read belongs after this check.
             val actual = audio.communicationDevice
-            actual != null && actual.id == target.id && actual.type == target.type && actual.isSink &&
-                audio.availableCommunicationDevices.any { it.id == target.id && it.type == target.type && it.isSink }
+            available && actual != null && actual.id == target.id && actual.type == target.type && actual.isSink
         } catch (_: RuntimeException) {
             false
         }
@@ -199,6 +203,7 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
                 { engine.voices?.map(::describe).orEmpty() },
                 { engine.speak(chunk, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId) == TextToSpeech.SUCCESS },
                 ::routeMatches,
+                { initialized && !closed && fullSpeechCachedAuthorized?.invoke() == true },
             )
         } catch (_: RuntimeException) { false }
     }
@@ -229,6 +234,7 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
         initialized = false
         chosenVoice = null
         fullSpeechAuthorized = null
+        fullSpeechCachedAuthorized = null
         listener = null
         val engine = tts ?: return true
         return try {

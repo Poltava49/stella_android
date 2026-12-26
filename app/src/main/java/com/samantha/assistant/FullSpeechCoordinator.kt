@@ -47,7 +47,10 @@ internal class FullSpeechCoordinator(
             if (!maySend(work)) return@post cleanup(work)
             try {
                 work.driver = factory()
-                (work.driver as? AndroidSpeechDriver)?.fullSpeechAuthorized = { maySend(work) }
+                (work.driver as? AndroidSpeechDriver)?.let { driver ->
+                    driver.fullSpeechAuthorized = { maySend(work) }
+                    driver.fullSpeechCachedAuthorized = { maySendCached(work) }
+                }
                 if (!maySend(work)) return@post cleanup(work)
                 work.driver!!.initialize(listener(work, deviceId))
                 if (!maySend(work)) cleanup(work)
@@ -111,19 +114,22 @@ internal class FullSpeechCoordinator(
             try { action() } catch (_: RuntimeException) { fail(work, FullSpeechError.ENGINE_ERROR) }
         }
     }
-    /** Worker only. Unlike tick(), this may call blocking platform access checks. */
-    private fun maySend(work: Work): Boolean {
+    /** Nonblocking token/source/deadline guard. Production authorized reads cached host flags only. */
+    private fun maySendCached(work: Work): Boolean {
         fun active() = current === work && !work.cleaned && !work.cleanupQueued.get() && !work.quarantined &&
             work.session.snapshot.phase in setOf(SpeechPhase.INITIALIZING, SpeechPhase.CONNECTING, SpeechPhase.SPEAKING)
         work.session.tick()
         if (!active()) return false
-        if (!allowed(work.authorized) || !allowed(nativeAccess) || !allowed(work.authorized) ||
-            InferenceRuntime.isBusy() || InferenceRuntime.isQuarantined()) {
+        if (!allowed(work.authorized) || InferenceRuntime.isBusy() || InferenceRuntime.isQuarantined()) {
             work.session.fail(work.session.token, FullSpeechError.ACCESS_LOST)
         }
-        // nativeAccess can block. Recheck both the deadline and cached identity after it returns.
-        work.session.tick()
         return active()
+    }
+    /** Worker only. Platform access refresh can block; finish with only the cached guard. */
+    private fun maySend(work: Work): Boolean {
+        if (!maySendCached(work)) return false
+        if (!allowed(nativeAccess)) work.session.fail(work.session.token, FullSpeechError.ACCESS_LOST)
+        return maySendCached(work)
     }
     private fun poll(work: Work) {
         worker.removeCallbacks(work.poll)
@@ -137,6 +143,10 @@ internal class FullSpeechCoordinator(
                 val request = work.session.confirmRoute(work.session.token)
                 if (request != null) {
                     if (!maySend(work)) return cleanup(work)
+                    // Access refresh can block after the earlier poll. Check actual route last again.
+                    val stillMatches = driver.routeMatches()
+                    if (!maySendCached(work)) return cleanup(work)
+                    if (!stillMatches) return fail(work, FullSpeechError.ROUTE_LOST)
                     if (work.session.begin(work.session.token, request.utteranceId)) {
                         val sent = driver.speakText(request.text, request.utteranceId)
                         if (!maySend(work)) return cleanup(work)
@@ -154,7 +164,10 @@ internal class FullSpeechCoordinator(
     private fun cleanup(work: Work) {
         if (!work.cleanupQueued.compareAndSet(false, true)) return
         work.authorized = null
-        (work.driver as? AndroidSpeechDriver)?.fullSpeechAuthorized = null
+        (work.driver as? AndroidSpeechDriver)?.let { driver ->
+            driver.fullSpeechAuthorized = null
+            driver.fullSpeechCachedAuthorized = null
+        }
         worker.removeCallbacks(work.poll)
         worker.post {
             val driver = work.driver
