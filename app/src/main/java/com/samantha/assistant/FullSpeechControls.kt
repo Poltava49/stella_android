@@ -55,7 +55,10 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         nativeAccess = { val device = selected; device != null && freshAccess(device) },
     )
     private val status = UiStyle.text(TextView(activity).apply { id = R.id.full_speech_status; isSaveEnabled = false }, 14f, Palette.MUTED)
-    private val selector = Spinner(activity).apply { id = R.id.full_speech_headsets; isSaveEnabled = false }
+    private val selector = object : Spinner(activity) {
+        override fun performClick(): Boolean =
+            if (FullSpeechConfirmation.blocksUserActions(activity)) false else super.performClick()
+    }.apply { id = R.id.full_speech_headsets; isSaveEnabled = false }
     private val read = button(R.id.full_speech_read, activity.getString(R.string.full_speech_read)) { consent() }
     private val stop = button(R.id.full_speech_stop, activity.getString(R.string.full_speech_stop)) { cancel() }
     private val refreshDevices = button(R.id.full_speech_refresh, activity.getString(R.string.full_speech_refresh)) { reloadHeadsets() }

@@ -114,7 +114,10 @@ class VoiceInputActivity : Activity() {
         layout.addView(UiStyle.text(TextView(this).apply { setText(if (questionMode) R.string.voice_question_intro else R.string.voice_intro) }))
         status = UiStyle.text(TextView(this).apply { id = R.id.voice_status; isSaveEnabled = false }, 14f, Palette.MUTED)
         layout.addView(status)
-        devices = Spinner(this).apply {
+        devices = object : Spinner(this) {
+            override fun performClick(): Boolean =
+                if (FullSpeechConfirmation.blocksUserActions(this@VoiceInputActivity)) false else super.performClick()
+        }.apply {
             id = R.id.voice_devices
             minimumHeight = UiStyle.dp(context, 48)
             minimumWidth = UiStyle.dp(context, 48)
