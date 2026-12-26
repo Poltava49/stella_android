@@ -20,6 +20,7 @@ internal data class FullSpeechHeadset(val id: Int, val label: String, val blueto
 
 /** Internal, nonpersistent dependency seams. No intent or exported component can set these. */
 internal object FullSpeechEnvironment {
+    @Volatile var consentObserver: ((FullSpeechConsentTrace) -> Unit)? = null
     @Volatile var factory: ((Activity) -> SpeechDriver)? = null
     @Volatile var headsetReader: ((Activity) -> List<FullSpeechHeadset>)? = null
     @Volatile var permissionReader: ((Activity, String) -> Int)? = null
@@ -103,6 +104,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         render()
     }
     fun clear() {
+        trace(FullSpeechConsentEvent.CLEAR)
         clearPositiveDispatch()
         source = null
         dialog?.dismiss(); dialog = null; ownDialog = false
@@ -114,15 +116,18 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         reloadHeadsets(); handler.removeCallbacks(refresh); handler.post(refresh)
     }
     fun onPause() {
+        trace(FullSpeechConsentEvent.PAUSE)
         resumed = false; focused = false; accessGranted = false; handler.removeCallbacks(refresh); clear()
     }
     fun onFocusChanged(value: Boolean) {
         focused = value
+        trace(FullSpeechConsentEvent.FOCUS)
         if (!value && !ownDialog) clear()
         render()
     }
     private fun select(device: FullSpeechHeadset?) {
         if (selected != device) {
+            trace(FullSpeechConsentEvent.SELECT)
             clearPositiveDispatch()
             dialog?.dismiss(); dialog = null; ownDialog = false
             cancel(); selected = device
@@ -148,17 +153,22 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         val offer = source ?: return
         val device = selected ?: return
         focused = activity.hasWindowFocus()
-        if (!freshAuthorized(offer, device) || AudioRuntime.isBusy()) return
+        trace(FullSpeechConsentEvent.OPEN, offer, device)
+        if (!freshAuthorized(offer, device) || AudioRuntime.isBusy()) {
+            trace(FullSpeechConsentEvent.OPEN_REJECT, offer, device)
+            return
+        }
         ownDialog = true
         var positive = false
         val prompt = AlertDialog.Builder(activity)
             .setTitle(activity.getString(R.string.full_speech_consent_title))
             .setMessage(activity.getString(R.string.full_speech_consent_message))
             .setNegativeButton(activity.getString(R.string.full_speech_cancel), null)
-            .setPositiveButton(activity.getString(R.string.full_speech_read)) { _, _ -> positive = true }
+            .setPositiveButton(activity.getString(R.string.full_speech_read)) { _, _ -> positive = true; trace(FullSpeechConsentEvent.POSITIVE, offer, device, positive = true) }
             .create()
         dialog = prompt
         prompt.setOnDismissListener {
+            trace(FullSpeechConsentEvent.DISMISS, offer, device, positive = positive)
             dialog = null; ownDialog = false
             clearPositiveDispatch()
             if (positive && resumed && source === offer && selected == device) {
@@ -167,11 +177,16 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
                     if (positiveDispatch !== attempt) return@Runnable
                     positiveDispatch = null
                     focused = activity.hasWindowFocus()
+                    trace(FullSpeechConsentEvent.FRAME, offer, device)
                     // Exactly one complete check; a failed check never resumes on later focus gain.
-                    if (freshAuthorized(offer, device)) coordinator.start(offer.text, device.id) { authorized(offer, device) }
+                    if (freshAuthorized(offer, device)) {
+                        val started = coordinator.start(offer.text, device.id) { authorized(offer, device) }
+                        trace(FullSpeechConsentEvent.START_RETURN, offer, device, startAccepted = started != null)
+                    } else trace(FullSpeechConsentEvent.REJECTED, offer, device)
                     render()
                 }
                 positiveDispatch = attempt
+                trace(FullSpeechConsentEvent.QUEUED, offer, device)
                 activity.window.decorView.postOnAnimation(attempt)
             }
         }
@@ -179,8 +194,21 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         render()
     }
     private fun clearPositiveDispatch() {
-        positiveDispatch?.let { activity.window.decorView.removeCallbacks(it) }
+        positiveDispatch?.let {
+            trace(FullSpeechConsentEvent.CANCELLED)
+            activity.window.decorView.removeCallbacks(it)
+        }
         positiveDispatch = null
+    }
+    private fun trace(
+        event: FullSpeechConsentEvent, expected: Offer? = null, device: FullSpeechHeadset? = null,
+        positive: Boolean? = null, startAccepted: Boolean? = null,
+    ) {
+        if (Looper.myLooper() != Looper.getMainLooper()) return
+        val observer = FullSpeechEnvironment.consentObserver ?: return
+        val observation = FullSpeechConsentTrace(event, resumed, focused, ownDialog, source != null,
+            expected?.let { source === it }, device?.let { selected == it }, accessGranted, positive, startAccepted)
+        try { observer(observation) } catch (_: Throwable) { /* Observation cannot change control flow. */ }
     }
     /** Cached boundary guard: identities/flags only, no Android service call. */
     private fun authorized(offer: Offer, device: FullSpeechHeadset): Boolean = resumed && focused &&
@@ -193,6 +221,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         val available = try { FullSpeechEnvironment.headsets(activity).any { it == device } }
             catch (_: RuntimeException) { false }
         accessGranted = freshAccess(device)
+        if (!available) trace(FullSpeechConsentEvent.HEADSET_UNAVAILABLE, offer, device)
         return available && authorized(offer, device)
     }
     private fun permitted(device: FullSpeechHeadset) = !device.bluetooth ||
