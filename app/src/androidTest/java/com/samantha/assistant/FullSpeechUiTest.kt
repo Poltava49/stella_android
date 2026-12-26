@@ -6,6 +6,7 @@ import android.app.Application
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Rect
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
@@ -42,6 +43,7 @@ class FullSpeechUiTest {
         val spoken = CountDownLatch(1)
         val cleanup = CountDownLatch(1)
         val requests = CopyOnWriteArrayList<Pair<String, String>>()
+        val stops = AtomicInteger()
         override fun initialize(listener: SpeechDriver.Listener) { this.listener = listener; listener.onInitialized(null) }
         override fun configureRoute(deviceId: Int) = deviceId == 4901
         override fun routeMatches() = true
@@ -50,7 +52,7 @@ class FullSpeechUiTest {
         override fun speakText(chunk: String, utteranceId: String): Boolean {
             requests.add(chunk to utteranceId); listener.onStarted(utteranceId); spoken.countDown(); return true
         }
-        override fun stop() = clean
+        override fun stop(): Boolean { stops.incrementAndGet(); return clean }
         override fun shutdown() = true
         override fun releaseRoute(): Boolean { cleanup.countDown(); return true }
     }
@@ -120,11 +122,11 @@ class FullSpeechUiTest {
                 read(scenario, factories, "full-speech-memory")
                 assertSpoken(scenario, driver, factories)
                 assertEquals(NOTE, driver.requests.single().first)
-                screenshot(scenario, "full-speech-memory-playing.png")
+                screenshot(scenario, "full-speech-memory-playing.png", driver)
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_stop).performClick() }
                 assertTrue(driver.cleanup.await(5, TimeUnit.SECONDS))
                 waitFor { !AudioRuntime.isBusy() }
-                screenshot(scenario, "full-speech-stopped.png")
+                screenshot(scenario, "full-speech-stopped.png", driver)
                 assertEquals(listOf(note), repository.all())
                 ready(scenario)
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_read).performClick() }
@@ -162,7 +164,7 @@ class FullSpeechUiTest {
                 read(scenario, factories, "full-speech-local-answer")
                 assertSpoken(scenario, driver, factories)
                 assertEquals(ANSWER, driver.requests.single().first)
-                screenshot(scenario, "full-speech-local-answer-playing.png")
+                screenshot(scenario, "full-speech-local-answer-playing.png", driver)
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_stop).performClick() }
                 assertTrue(driver.cleanup.await(5, TimeUnit.SECONDS))
             }
@@ -190,7 +192,7 @@ class FullSpeechUiTest {
                 read(scenario, factories, "full-speech-voice-answer")
                 assertSpoken(scenario, driver, factories)
                 assertEquals(ANSWER, driver.requests.single().first)
-                screenshot(scenario, "full-speech-voice-answer-playing.png")
+                screenshot(scenario, "full-speech-voice-answer-playing.png", driver)
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_stop).performClick() }
                 assertTrue(driver.cleanup.await(5, TimeUnit.SECONDS))
             }
@@ -217,7 +219,7 @@ class FullSpeechUiTest {
                 assertSpoken(scenario, driver, factories)
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_stop).performClick() }
                 waitFor { AudioRuntime.ownership.snapshot.quarantined }
-                screenshot(scenario, "full-speech-cleanup-error.png")
+                screenshot(scenario, "full-speech-cleanup-error.png", driver)
                 scenario.onActivity { assertFalse(it.findViewById<Button>(R.id.full_speech_read).isEnabled) }
                 assertEquals(1, factories.get())
             }
@@ -270,8 +272,52 @@ class FullSpeechUiTest {
         return "No observed fake speak after positive: factories=${factories.get()},resumed=$resumed,$host," +
             "audioOwner=${audio.owner},audioKind=${audio.kind?.name ?: "NONE"},quarantined=${audio.quarantined},$trace"
     }
-    private fun <A : Activity> screenshot(scenario: ActivityScenario<A>, name: String) {
-        UiTestViewport.reveal(if (name.endsWith("-consent.png")) R.id.full_speech_consent_confirm else R.id.full_speech_stop)
+    private fun fullyVisible(activity: Activity, view: View): Boolean {
+        if (!view.isShown || view.width <= 0 || view.height <= 0) return false
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        val expected = Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
+        val actual = Rect()
+        val viewport = Rect()
+        val scroll = activity.findViewById<View>(R.id.os1_scroll)
+        if (!view.getGlobalVisibleRect(actual) || actual != expected || !scroll.getGlobalVisibleRect(viewport) || !viewport.contains(expected)) return false
+        val navigation = activity.findViewById<View>(R.id.os1_navigation)
+        val navBounds = Rect()
+        return navigation == null || !navigation.isShown || !navigation.getGlobalVisibleRect(navBounds) || !Rect.intersects(expected, navBounds)
+    }
+
+    /** Exact state/counters are checked before capture, not inferred from a filename or cropped image. */
+    private fun <A : Activity> stateEvidence(scenario: ActivityScenario<A>, name: String, driver: Driver) {
+        val playing = name.endsWith("-playing.png")
+        val cleanupError = name == "full-speech-cleanup-error.png"
+        require(playing || cleanupError || name == "full-speech-stopped.png")
+        UiTestViewport.reveal(R.id.full_speech_status)
+        waitFor {
+            var actual = false
+            scenario.onActivity { activity ->
+                val status = activity.findViewById<TextView>(R.id.full_speech_status)
+                val stop = activity.findViewById<Button>(R.id.full_speech_stop)
+                val headset = activity.findViewById<Spinner>(R.id.full_speech_headsets)
+                val expected = when {
+                    playing -> activity.getString(R.string.full_speech_progress, 1, 1)
+                    cleanupError -> activity.getString(R.string.full_speech_cleanup_error)
+                    else -> activity.getString(R.string.full_speech_cancelled)
+                }
+                val state = if (playing) AudioRuntime.isBusy() && !AudioRuntime.ownership.snapshot.quarantined &&
+                    driver.requests.size == 1 && driver.stops.get() == 0 && driver.cleanup.count == 1L
+                else driver.stops.get() > 0 && driver.cleanup.count == 0L &&
+                    AudioRuntime.isBusy() == cleanupError && AudioRuntime.ownership.snapshot.quarantined == cleanupError
+                actual = activity.hasWindowFocus() && state && status.text.toString() == expected &&
+                    stop.isEnabled == playing && headset.selectedItem?.toString() == "Тестовые USB-наушники" &&
+                    fullyVisible(activity, status) && fullyVisible(activity, stop) && fullyVisible(activity, headset)
+            }
+            actual
+        }
+    }
+
+    private fun <A : Activity> screenshot(scenario: ActivityScenario<A>, name: String, driver: Driver? = null) {
+        if (name.endsWith("-consent.png")) UiTestViewport.reveal(R.id.full_speech_consent_confirm)
+        else stateEvidence(scenario, name, checkNotNull(driver))
         var secure = false
         scenario.onActivity {
             check(it.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)

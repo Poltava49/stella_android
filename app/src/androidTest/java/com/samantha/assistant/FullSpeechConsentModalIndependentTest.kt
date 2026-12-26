@@ -19,6 +19,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.AdapterView
 import android.widget.Button
 import android.widget.EditText
 import android.widget.Spinner
@@ -52,11 +53,16 @@ class FullSpeechConsentModalIndependentTest {
     private class Driver : SpeechDriver {
         val initialized = AtomicInteger()
         val chunks = CopyOnWriteArrayList<String>()
+        val configuredOutputs = CopyOnWriteArrayList<Int>()
+        @Volatile var acceptedOutput = HEADSET
         private lateinit var listener: SpeechDriver.Listener
         override fun initialize(listener: SpeechDriver.Listener) {
             initialized.incrementAndGet(); this.listener = listener; listener.onInitialized(null)
         }
-        override fun configureRoute(deviceId: Int) = deviceId == HEADSET
+        override fun configureRoute(deviceId: Int): Boolean {
+            configuredOutputs.add(deviceId)
+            return deviceId == acceptedOutput
+        }
         override fun routeMatches() = true
         override fun maxTextLength() = 512
         override fun speak(message: SpeechMessage, utteranceId: String): Boolean = error("Separate generic path")
@@ -127,8 +133,8 @@ class FullSpeechConsentModalIndependentTest {
         }, 15_000L))
     }
 
-    private fun <A : Activity> open(scenario: ActivityScenario<A>): Modal {
-        scenario.onActivity { it.findViewById<Spinner>(R.id.full_speech_headsets).setSelection(1) }
+    private fun <A : Activity> open(scenario: ActivityScenario<A>, position: Int = 1): Modal {
+        scenario.onActivity { it.findViewById<Spinner>(R.id.full_speech_headsets).setSelection(position) }
         UiTestViewport.reveal(R.id.full_speech_read)
         until {
             var ready = false
@@ -286,7 +292,12 @@ class FullSpeechConsentModalIndependentTest {
         instrumentation.waitForIdleSync()
         fixture.noSpeech()
         assertTrue(device.hasObject(By.res(context.packageName, "full_speech_consent_panel")))
-        scenario.onActivity { selected.setSelection(2) }
+        scenario.onActivity { activity ->
+            selected.setSelection(2)
+            assertEquals(2, selected.selectedItemPosition)
+            assertNull("Trusted output selection must revoke in the same main turn",
+                activity.findViewById<View>(R.id.full_speech_consent_panel))
+        }
         until { !device.hasObject(By.res(context.packageName, "full_speech_consent_panel")) }
         scenario.onActivity { modal.positive.performClick(); assertEquals(2, selected.selectedItemPosition) }
         fixture.noSpeech(); assertFalse(AudioRuntime.isBusy())
@@ -300,6 +311,233 @@ class FullSpeechConsentModalIndependentTest {
             ) }
             memory().use { selectorsBlockUserButAcceptTrustedDeviceChange(it, fixture, false) }
             voice(fixture).use { selectorsBlockUserButAcceptTrustedDeviceChange(it, fixture, true) }
+        }
+    }
+
+    /** M09: every host and overload uses the real detached OUTPUT Spinner, never a private clear. */
+    private fun <A : Activity> synchronousOutputSelection(
+        scenario: ActivityScenario<A>, fixture: Fixture, animated: Boolean, expectedText: String,
+    ) {
+        fun change(selector: Spinner, position: Int) {
+            if (animated) selector.setSelection(position, false) else selector.setSelection(position)
+        }
+        lateinit var selector: Spinner
+        lateinit var retainedListener: AdapterView.OnItemSelectedListener
+        scenario.onActivity {
+            selector = it.findViewById(R.id.full_speech_headsets)
+            retainedListener = checkNotNull(selector.onItemSelectedListener)
+            assertEquals(3, selector.adapter.count)
+            assertEquals("Synthetic first wired", selector.adapter.getItem(1).toString())
+            assertEquals("Synthetic second wired", selector.adapter.getItem(2).toString())
+            assertEquals("Initialization must retain the placeholder", 0, selector.selectedItemPosition)
+            assertFalse(it.findViewById<Button>(R.id.full_speech_read).isEnabled)
+            assertNull(it.findViewById<View>(R.id.full_speech_consent_panel))
+        }
+        fixture.noSpeech(); assertFalse(AudioRuntime.isBusy())
+        val first = open(scenario)
+        scenario.onActivity { activity ->
+            assertFalse(selector.performClick())
+            selector.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null)
+            assertSame(first.panel, activity.findViewById<View>(R.id.full_speech_consent_panel))
+            assertTrue(activity.hasWindowFocus())
+            change(selector, 2)
+            assertEquals(2, selector.selectedItemPosition)
+            assertNull("No layout/reattach/poll is allowed before trusted revoke",
+                activity.findViewById<View>(R.id.full_speech_consent_panel))
+            first.positive.performClick()
+        }
+        fixture.noSpeech(); assertFalse(AudioRuntime.isBusy())
+        // A later restore/listener notification must not roll the real output back to1.
+        instrumentation.waitForIdleSync()
+        scenario.onActivity { assertEquals(2, selector.selectedItemPosition) }
+        for (invalid in listOf(0, -1, 3)) {
+            val pending = open(scenario, 2)
+            scenario.onActivity { activity ->
+                change(selector, invalid)
+                assertNull("Placeholder/invalid output must revoke immediately",
+                    activity.findViewById<View>(R.id.full_speech_consent_panel))
+                pending.positive.performClick()
+                assertFalse(activity.findViewById<Button>(R.id.full_speech_read).isEnabled)
+            }
+            fixture.noSpeech(); assertFalse(AudioRuntime.isBusy())
+            instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                // The normal adapter remains authoritative; invalid input cannot install a stale device.
+                assertEquals(3, selector.adapter.count)
+                assertFalse(it.findViewById<Button>(R.id.full_speech_read).isEnabled)
+            }
+        }
+        val current = open(scenario, 2)
+        scenario.onActivity { activity ->
+            change(selector, 2)
+            change(selector, 2)
+            // Exercise the existing duplicate listener path without inventing a domain API.
+            val originalListener = retainedListener
+            originalListener.onItemSelected(selector, selector.selectedView, 2, selector.adapter.getItemId(2))
+            // Controlled adversarial callback replay, not a claim that Android queued these events.
+            // The real setSelection above already exercised close/restore on the same objects.
+            originalListener.onItemSelected(selector, selector.selectedView, 1, selector.adapter.getItemId(1))
+            originalListener.onNothingSelected(selector)
+            assertEquals(2, selector.selectedItemPosition)
+            assertSame("Idempotence must retain fresh consent", current.panel,
+                activity.findViewById<View>(R.id.full_speech_consent_panel))
+            first.positive.performClick(); first.negative.performClick()
+            assertSame(current.panel, activity.findViewById<View>(R.id.full_speech_consent_panel))
+        }
+        fixture.noSpeech()
+        // Real trusted refresh replaces the device at the SAME adapter index, not just its label.
+        FullSpeechEnvironment.headsetReader = { listOf(
+            FullSpeechHeadset(HEADSET, "Synthetic first wired", false),
+            FullSpeechHeadset(HEADSET + 2, "Synthetic replacement wired", false),
+        ) }
+        scenario.onActivity { activity ->
+            productionControls(activity).reloadHeadsets()
+            assertNull("Removing the selected real output revokes synchronously",
+                activity.findViewById<View>(R.id.full_speech_consent_panel))
+            assertEquals(3, selector.adapter.count)
+            assertEquals("Synthetic replacement wired", selector.adapter.getItem(2).toString())
+            assertEquals(0, selector.selectedItemPosition)
+            assertFalse(activity.findViewById<Button>(R.id.full_speech_read).isEnabled)
+            current.positive.performClick(); first.positive.performClick()
+            // Repeated same-list initialization must not select a random output or revive authority.
+            productionControls(activity).reloadHeadsets()
+            productionControls(activity).reloadHeadsets()
+            assertEquals(0, selector.selectedItemPosition)
+            assertFalse(activity.findViewById<Button>(R.id.full_speech_read).isEnabled)
+            change(selector, 2)
+            productionControls(activity).reloadHeadsets()
+            assertEquals(2, selector.selectedItemPosition)
+            assertEquals("Synthetic replacement wired", selector.selectedItem.toString())
+            assertNull(activity.findViewById<View>(R.id.full_speech_consent_panel))
+        }
+        fixture.noSpeech(); assertFalse(AudioRuntime.isBusy())
+        val replacement = open(scenario, 2)
+        scenario.onActivity { activity ->
+            // The retained production listener must read the current list, not an old device payload.
+            retainedListener.onItemSelected(selector, selector.selectedView, 1, selector.adapter.getItemId(1))
+            retainedListener.onNothingSelected(selector)
+            assertEquals(2, selector.selectedItemPosition)
+            assertSame(replacement.panel, activity.findViewById<View>(R.id.full_speech_consent_panel))
+            current.positive.performClick(); current.negative.performClick()
+            assertSame(replacement.panel, activity.findViewById<View>(R.id.full_speech_consent_panel))
+        }
+        fixture.noSpeech()
+        fixture.driver.acceptedOutput = HEADSET + 2
+        scenario.onActivity { replacement.positive.performClick(); replacement.positive.performClick() }
+        until { fixture.driver.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
+        assertEquals(1, fixture.factories.get())
+        assertEquals(listOf(expectedText), fixture.driver.chunks.toList())
+        assertTrue(fixture.driver.configuredOutputs.isNotEmpty())
+        assertTrue("Only the actually selected current-list output may reach the driver",
+            fixture.driver.configuredOutputs.all { it == HEADSET + 2 })
+        scenario.onActivity { assertEquals(2, selector.selectedItemPosition) }
+    }
+
+    /** Readonly access to an existing app-owned field; never Android internals or a domain mutation. */
+    private fun productionControls(activity: Activity): FullSpeechControls = when (activity) {
+        is MemoryActivity -> activity.fullSpeechControls
+        is LocalAnswerActivity -> activity.fullSpeechControls
+        is VoiceInputActivity -> {
+            val holder = VoiceInputActivity::class.java.declaredFields.single { it.type == VoiceQuestionActions::class.java }
+            holder.isAccessible = true
+            try { (holder.get(activity) as VoiceQuestionActions).fullSpeechControls }
+            finally { holder.isAccessible = false }
+        }
+        else -> error("Unexpected full-speech host")
+    }
+
+    private fun twoOutputs() {
+        FullSpeechEnvironment.headsetReader = { listOf(
+            FullSpeechHeadset(HEADSET, "Synthetic first wired", false),
+            FullSpeechHeadset(HEADSET + 1, "Synthetic second wired", false),
+        ) }
+    }
+
+    @Test fun bothOutputSelectionOverloadsRevokeSynchronouslyOnMemory() {
+        for (animated in listOf(false, true)) Fixture().use { fixture ->
+            twoOutputs()
+            memory().use { synchronousOutputSelection(it, fixture, animated, NOTE) }
+        }
+    }
+
+    @Test fun bothOutputSelectionOverloadsRevokeSynchronouslyOnLocalAnswer() {
+        for (animated in listOf(false, true)) Fixture().use { fixture ->
+            twoOutputs()
+            local(fixture).use { synchronousOutputSelection(it, fixture, animated, ANSWER) }
+        }
+    }
+
+    @Test fun bothOutputSelectionOverloadsRevokeSynchronouslyOnVoiceAnswer() {
+        for (animated in listOf(false, true)) Fixture().use { fixture ->
+            twoOutputs()
+            voice(fixture).use { synchronousOutputSelection(it, fixture, animated, ANSWER) }
+        }
+    }
+
+    /** Source-supported AbsSpinner old-position edge; no idle/layout between the two calls. */
+    private fun <A : Activity> crossOverloadBeforeLayout(
+        scenario: ActivityScenario<A>, fixture: Fixture, expectedText: String,
+    ) {
+        lateinit var selector: Spinner
+        lateinit var originalListener: AdapterView.OnItemSelectedListener
+        scenario.onActivity {
+            selector = it.findViewById(R.id.full_speech_headsets)
+            selector.setSelection(1)
+            originalListener = checkNotNull(selector.onItemSelectedListener)
+        }
+        UiTestViewport.reveal(R.id.full_speech_read)
+        until {
+            var laidOut = false
+            scenario.onActivity {
+                laidOut = selector.isLaidOut && selector.selectedItemPosition == 1 &&
+                    (selector.selectedView as? TextView)?.text?.toString() == "Synthetic first wired"
+            }
+            laidOut
+        }
+        val first = open(scenario)
+        scenario.onActivity { activity ->
+            assertEquals(1, selector.selectedItemPosition)
+            selector.setSelection(2)
+            assertEquals(2, selector.selectedItemPosition)
+            selector.setSelection(1, false)
+            assertEquals("The final real request must win without a layout turn", 1, selector.selectedItemPosition)
+            assertNull(activity.findViewById<View>(R.id.full_speech_consent_panel))
+            first.positive.performClick()
+        }
+        fixture.noSpeech(); assertFalse(AudioRuntime.isBusy())
+        val current = open(scenario, 1)
+        scenario.onActivity { activity ->
+            // Explicit controlled old-payload replay, not an asserted OS-queued callback.
+            originalListener.onItemSelected(selector, selector.selectedView, 2, selector.adapter.getItemId(2))
+            originalListener.onNothingSelected(selector)
+            assertEquals(1, selector.selectedItemPosition)
+            assertSame(current.panel, activity.findViewById<View>(R.id.full_speech_consent_panel))
+            first.positive.performClick(); first.negative.performClick()
+            assertSame(current.panel, activity.findViewById<View>(R.id.full_speech_consent_panel))
+        }
+        fixture.noSpeech()
+        scenario.onActivity { current.positive.performClick() }
+        until { fixture.driver.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
+        assertEquals(1, fixture.factories.get()); assertEquals(listOf(expectedText), fixture.driver.chunks.toList())
+        assertTrue(fixture.driver.configuredOutputs.isNotEmpty())
+        assertTrue(fixture.driver.configuredOutputs.all { it == HEADSET })
+    }
+
+    @Test fun crossOverloadBeforeLayoutKeepsFinalOutputOnMemory() {
+        Fixture().use { fixture ->
+            twoOutputs(); memory().use { crossOverloadBeforeLayout(it, fixture, NOTE) }
+        }
+    }
+
+    @Test fun crossOverloadBeforeLayoutKeepsFinalOutputOnLocalAnswer() {
+        Fixture().use { fixture ->
+            twoOutputs(); local(fixture).use { crossOverloadBeforeLayout(it, fixture, ANSWER) }
+        }
+    }
+
+    @Test fun crossOverloadBeforeLayoutKeepsFinalOutputOnVoiceAnswer() {
+        Fixture().use { fixture ->
+            twoOutputs(); voice(fixture).use { crossOverloadBeforeLayout(it, fixture, ANSWER) }
         }
     }
 
