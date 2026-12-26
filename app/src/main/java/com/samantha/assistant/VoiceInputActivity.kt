@@ -255,6 +255,8 @@ class VoiceInputActivity : Activity() {
         handler.post(update)
     }
 
+    override fun onResume() { super.onResume(); questionActions?.onResume() }
+    override fun onPause() { questionActions?.onPause(); super.onPause() }
     override fun onStop() {
         active = false
         handler.removeCallbacks(update)
@@ -265,6 +267,7 @@ class VoiceInputActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        questionActions?.onFocusChanged(hasFocus)
         if (questionMode && !hasFocus && !unlocked() && ::transcript.isInitialized) cancelAndClear()
     }
 

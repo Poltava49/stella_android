@@ -34,6 +34,12 @@ class LocalAnswerActivity : Activity() {
     }
     private val coordinator by lazy { LocalLlmCoordinator.get(applicationContext) }
     private var subscription: Long? = null
+    internal lateinit var fullSpeechControls: FullSpeechControls
+    private var answerGeneration = Any()
+    private var cachedAnswer = ""
+    private fun clearReading() {
+        fullSpeechControls.clear(); answerGeneration = Any(); cachedAnswer = ""
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(null)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -53,6 +59,7 @@ class LocalAnswerActivity : Activity() {
         layout.addView(voiceQuestion)
         install = button(R.id.llm_install, R.string.llm_install) {
             if (canStart()) {
+                clearReading()
                 try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
@@ -62,7 +69,7 @@ class LocalAnswerActivity : Activity() {
             }
         }
         layout.addView(install)
-        delete = button(R.id.llm_delete, R.string.llm_delete) { if (canStart()) subscription?.let { coordinator.delete(it) } }
+        delete = button(R.id.llm_delete, R.string.llm_delete) { if (canStart()) subscription?.let { clearReading(); coordinator.delete(it) } }
         layout.addView(delete)
         question = EditText(this).apply {
             id = R.id.llm_question
@@ -78,6 +85,7 @@ class LocalAnswerActivity : Activity() {
         layout.addView(question)
         ask = button(R.id.llm_ask, R.string.llm_ask) {
             if (canStart()) subscription?.let {
+                clearReading()
                 answer.text = ""
                 coordinator.answer(it, question.text.toString())
             }
@@ -99,6 +107,7 @@ class LocalAnswerActivity : Activity() {
             setTextIsSelectable(false)
         }, 18f)
         layout.addView(answer)
+        fullSpeechControls = FullSpeechControls(this, layout, "local-answer")
         UiStyle.install(this, layout)
     }
     override fun onStart() {
@@ -133,11 +142,17 @@ class LocalAnswerActivity : Activity() {
                 LocalLlmCoordinator.Status.INVALID -> R.string.llm_invalid
             }
         })
-        if (text != null) answer.text = text
+        if (text != null) { cachedAnswer = text; answer.text = text }
+        if (!state.busy && state.status in setOf(LocalLlmCoordinator.Status.DONE, LocalLlmCoordinator.Status.LIMIT)) {
+            fullSpeechControls.offer(answerGeneration, cachedAnswer)
+        } else fullSpeechControls.clear()
     }
     private fun canStart(): Boolean = unlocked() && !coordinator.snapshot().busy &&
         !InferenceRuntime.isBusy() && !AudioRuntime.isBusy() && !AudioRuntime.ownership.snapshot.quarantined
+    override fun onResume() { super.onResume(); fullSpeechControls.onResume() }
+    override fun onPause() { fullSpeechControls.onPause(); super.onPause() }
     override fun onStop() {
+        clearReading()
         uiHandler.removeCallbacks(refresh)
         subscription?.let { coordinator.unsubscribe(it) }
         subscription = null
@@ -148,6 +163,7 @@ class LocalAnswerActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) { /* Deliberately save no private screen state. */ }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (::fullSpeechControls.isInitialized) fullSpeechControls.onFocusChanged(hasFocus)
         if (!hasFocus && !unlocked() && ::question.isInitialized) {
             subscription?.let { coordinator.cancel(it) }
             question.text.clear()

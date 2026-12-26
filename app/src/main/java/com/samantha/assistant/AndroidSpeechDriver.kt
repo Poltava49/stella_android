@@ -31,6 +31,8 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
     private var tts: TextToSpeech? = null
     private var initializationStarted = false
     private var initialized = false
+    private var chosenVoice: VoiceDescriptor? = null
+    @Volatile internal var fullSpeechAuthorized: (() -> Boolean)? = null
     private var closed = false
     private var selected: AudioDeviceInfo? = null
     private var deviceListenerRegistered = false
@@ -88,6 +90,7 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
             if (engine.setAudioAttributes(attributes) != TextToSpeech.SUCCESS ||
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String) = post { it.onStarted(utteranceId) }
+                    override fun onStop(utteranceId: String, interrupted: Boolean) = post { it.onStopped(utteranceId) }
                     override fun onDone(utteranceId: String) = post { it.onDone(utteranceId) }
                     @Deprecated("Required compatibility callback")
                     override fun onError(utteranceId: String) = post { it.onError(utteranceId) }
@@ -96,6 +99,7 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
                 listener?.onInitialized(SpeechError.INIT_ERROR)
                 return
             }
+            chosenVoice = chosen
             initialized = true
             listener?.onInitialized(null)
         } catch (_: RuntimeException) {
@@ -165,6 +169,37 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
         }
     }
 
+    override fun maxTextLength(): Int { checkWorker(); return TextToSpeech.getMaxSpeechInputLength() }
+
+    override fun speakText(chunk: String, utteranceId: String): Boolean {
+        checkWorker()
+        if (!initialized || closed || !validChunk(chunk) || utteranceId.isBlank() ||
+            chunk.length > maxTextLength()) return false
+        return try {
+            val engine = tts ?: return false
+            val chosen = chosenVoice ?: return false
+            FullSpeechVoiceBoundary.send(
+                chosen,
+                { initialized && !closed && fullSpeechAuthorized?.invoke() == true },
+                { engine.voice?.let(::describe) },
+                { engine.voices?.map(::describe).orEmpty() },
+                { engine.speak(chunk, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId) == TextToSpeech.SUCCESS },
+            )
+        } catch (_: RuntimeException) { false }
+    }
+
+    private fun validChunk(text: String): Boolean {
+        if (text.isEmpty() || text.length > 512) return false
+        var index = 0
+        while (index < text.length) {
+            val char = text[index++]
+            if (Character.isHighSurrogate(char)) {
+                if (index >= text.length || !Character.isLowSurrogate(text[index++])) return false
+            } else if (Character.isLowSurrogate(char)) return false
+        }
+        return true
+    }
+
     override fun stop(): Boolean {
         checkWorker()
         val engine = tts ?: return true
@@ -175,6 +210,8 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
         checkWorker()
         closed = true
         initialized = false
+        chosenVoice = null
+        fullSpeechAuthorized = null
         listener = null
         val engine = tts ?: return true
         return try {

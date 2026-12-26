@@ -1,0 +1,9 @@
+<resources>
+    <item name="full_speech_status" type="id" />
+    <item name="full_speech_headsets" type="id" />
+    <item name="full_speech_read" type="id" />
+    <item name="full_speech_stop" type="id" />
+    <item name="full_speech_refresh" type="id" />
+    <item name="full_speech_bluetooth" type="id" />
+    <item name="full_speech_note_read" type="id" />
+</resources>

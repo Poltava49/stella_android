@@ -33,6 +33,7 @@ class MemoryActivity : Activity() {
     private val gate = MemoryAccessGate()
     private var pending: MemoryNote? = null
     private var dialog: AlertDialog? = null
+    internal lateinit var fullSpeechControls: FullSpeechControls
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,6 +85,7 @@ class MemoryActivity : Activity() {
             id = R.id.memory_results
             orientation = LinearLayout.VERTICAL
         }
+        fullSpeechControls = FullSpeechControls(this, layout, "memory")
         layout.addView(results)
         UiStyle.install(this, layout, Destination.MEMORY)
     }
@@ -129,6 +131,7 @@ class MemoryActivity : Activity() {
             showLocked()
             return
         }
+        fullSpeechControls.clear()
         val request = gate.enter(unlocked()) ?: return showLocked()
         val search = query.text.toString()
         setBusy(true)
@@ -203,6 +206,14 @@ class MemoryActivity : Activity() {
                     UiStyle.text(this, 14f, Palette.MUTED)
                 })
                 addView(Button(this@MemoryActivity).apply {
+                    id = R.id.full_speech_note_read
+                    text = "Выбрать для чтения"
+                    isAllCaps = false
+                    UiStyle.button(this)
+                    contentDescription = "Выбрать заметку ${index + 1} для чтения"
+                    setOnClickListener { if (active && unlocked()) fullSpeechControls.offer(note, note.text) }
+                })
+                addView(Button(this@MemoryActivity).apply {
                     setText(R.string.memory_delete)
                     isAllCaps = false
                     UiStyle.button(this)
@@ -211,12 +222,15 @@ class MemoryActivity : Activity() {
                         if (!unlocked()) {
                             showLocked()
                         } else {
+                            fullSpeechControls.clear()
                             dialog = AlertDialog.Builder(this@MemoryActivity)
                                 .setMessage(R.string.memory_delete_question)
                                 .setNegativeButton(R.string.memory_cancel, null)
                                 .setPositiveButton(R.string.memory_delete) { _, _ ->
                                     execute(R.string.memory_deleted, { repository.delete(note.id) })
-                                }.show()
+                                }.show().also { confirmation ->
+                                    confirmation.setOnDismissListener { fullSpeechControls.clear() }
+                                }
                         }
                     }
                 })
@@ -231,6 +245,7 @@ class MemoryActivity : Activity() {
     }
 
     private fun clearScreen() {
+        fullSpeechControls.clear()
         input.text.clear()
         query.text.clear()
         results.removeAllViews()
@@ -244,6 +259,13 @@ class MemoryActivity : Activity() {
         super.onStart()
         active = true
         execute(R.string.memory_count)
+    }
+
+    override fun onResume() { super.onResume(); fullSpeechControls.onResume() }
+    override fun onPause() { fullSpeechControls.onPause(); super.onPause() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (::fullSpeechControls.isInitialized) fullSpeechControls.onFocusChanged(hasFocus)
     }
 
     override fun onStop() {
