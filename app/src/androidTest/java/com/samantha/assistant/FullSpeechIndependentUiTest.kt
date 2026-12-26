@@ -356,4 +356,41 @@ class FullSpeechIndependentUiTest {
         }
     }
 
+    @Test fun cancelledOverflowErrorAndInvalidQuestionNeverOfferPartialText() {
+        val data = byteArrayOf(49, 6)
+        val hash = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
+        val store = LocalModelStore(File(context.noBackupFilesDir, "independent49-invalidstates"), LocalModelStore.Spec(data.size.toLong(), hash))
+        store.install(data.inputStream(), null) { false }
+        val result = AtomicInteger(2)
+        val engine = object : LocalLlmCoordinator.Engine {
+            override fun create() = 1L
+            override fun load(handle: Long, path: String) = true
+            override fun generate(handle: Long, prompt: ByteArray, callback: (ByteArray) -> Unit): Int {
+                callback("Partial synthetic result must not be read".toByteArray()); return result.get()
+            }
+            override fun cancel(handle: Long) {}
+            override fun close(handle: Long) {}
+        }
+        val llm = LocalLlmCoordinator(context.applicationContext as Application, store, { engine })
+        LocalLlmCoordinator.setForTests(llm)
+        val d = Driver(); val factories = AtomicInteger(); install(d, factories)
+        try {
+            ActivityScenario.launch(LocalAnswerActivity::class.java).use { a ->
+                for ((code, status) in listOf(2 to LocalLlmCoordinator.Status.CANCELLED, 3 to LocalLlmCoordinator.Status.OVERFLOW, 4 to LocalLlmCoordinator.Status.ERROR)) {
+                    result.set(code)
+                    a.onActivity { it.findViewById<EditText>(R.id.llm_question).setText("Synthetic question"); it.findViewById<Button>(R.id.llm_ask).performClick() }
+                    until { llm.snapshot().status == status && !llm.snapshot().busy }
+                    instrumentation.waitForIdleSync()
+                    a.onActivity { assertFalse(it.findViewById<Button>(R.id.full_speech_read).isEnabled) }
+                    assertEquals(0, factories.get()); assertTrue(d.chunks.isEmpty())
+                }
+                a.onActivity { it.findViewById<EditText>(R.id.llm_question).setText("q".repeat(2049)); it.findViewById<Button>(R.id.llm_ask).performClick() }
+                until { llm.snapshot().status == LocalLlmCoordinator.Status.INVALID && !llm.snapshot().busy }
+                instrumentation.waitForIdleSync()
+                a.onActivity { assertFalse(it.findViewById<Button>(R.id.full_speech_read).isEnabled) }
+                assertEquals(0, factories.get()); assertTrue(d.chunks.isEmpty())
+            }
+        } finally { reset(); LocalLlmCoordinator.setForTests(null); llm.shutdownForTests() }
+    }
+
 }
