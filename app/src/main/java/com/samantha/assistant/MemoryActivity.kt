@@ -85,8 +85,8 @@ class MemoryActivity : Activity() {
             id = R.id.memory_results
             orientation = LinearLayout.VERTICAL
         }
-        fullSpeechControls = FullSpeechControls(this, layout, "memory")
         layout.addView(results)
+        fullSpeechControls = FullSpeechControls(this, layout, "memory")
         UiStyle.install(this, layout, Destination.MEMORY)
     }
 
