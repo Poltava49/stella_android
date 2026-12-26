@@ -349,6 +349,9 @@ class FullSpeechIndependentUiTest {
             assertEquals(0, f.get())
             grant.set(android.content.pm.PackageManager.PERMISSION_GRANTED)
             a.onActivity { it.fullSpeechControls.reloadHeadsets() }
+            assertEquals(0, f.get()); assertTrue(d.chunks.isEmpty())
+            // Grant cannot restore an offer cleared while access was denied; select a fresh source.
+            a.onActivity { it.findViewById<Button>(R.id.full_speech_note_read).performClick() }
             openConsent(a); assertEquals(0, f.get()); assertTrue(d.chunks.isEmpty())
             device.findObject(By.res("android", "button1")).click()
             until({ diagnostic(a, d, f) }) { d.chunks.isNotEmpty() && !AudioRuntime.isBusy() }
