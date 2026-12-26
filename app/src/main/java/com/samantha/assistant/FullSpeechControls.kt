@@ -65,7 +65,11 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         }
         override fun setSelection(position: Int, animate: Boolean) {
             if (!selectionReady) { super.setSelection(position, animate); return }
-            changeSelection(position) { super.setSelection(it, animate) }
+            changeSelection(position) {
+                // AbsSpinner may skip the two-arg write when position equals its old layout position.
+                super.setSelection(it)
+                super.setSelection(it, animate)
+            }
         }
         override fun performClick(): Boolean =
             if (FullSpeechConfirmation.blocksUserActions(activity)) false else super.performClick()
