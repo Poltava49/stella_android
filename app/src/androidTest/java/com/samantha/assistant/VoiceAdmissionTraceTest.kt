@@ -1,5 +1,12 @@
 package com.samantha.assistant
 
+import android.app.Application
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
+import com.samantha.core.InferenceOwnership
+import com.samantha.core.InferenceKind
+import com.samantha.core.LocalAnswerPolicy
 import android.content.ComponentCallbacks2
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
@@ -18,6 +25,37 @@ class VoiceAdmissionTraceTest {
     }
     private fun cancel(context: VoiceAdmissionTraceContext, reason: VoiceAdmissionReason? = null, host: Int? = -7, current: Boolean? = true) {
         VoiceAdmissionTrace.mark(context, VoiceAdmissionEvent.CANCEL, VoiceAdmissionOrigin.LLM, reason = reason, host = host, current = current)
+    }
+    private class TraceEngine(blocked: Boolean) : LocalLlmCoordinator.Engine {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(if (blocked) 1 else 0)
+        val creates = AtomicInteger(); val loads = AtomicInteger(); val generates = AtomicInteger()
+        val cancels = AtomicInteger(); val closes = AtomicInteger()
+        override fun create(): Long { creates.incrementAndGet(); entered.countDown(); check(release.await(5, TimeUnit.SECONDS)); return 7L }
+        override fun load(handle: Long, path: String): Boolean { loads.incrementAndGet(); return true }
+        override fun generate(handle: Long, prompt: ByteArray, callback: (ByteArray) -> Unit): Int { generates.incrementAndGet(); callback("synthetic answer".toByteArray()); return 0 }
+        override fun cancel(handle: Long) { cancels.incrementAndGet() }
+        override fun close(handle: Long) { closes.incrementAndGet() }
+    }
+    private class LlmFixture(val coordinator: LocalLlmCoordinator, val engine: TraceEngine,
+        val gate: InferenceOwnership, val prompts: AtomicInteger, val factories: AtomicInteger)
+    private fun withLlmFixture(blocked: Boolean, broken: Boolean = false, body: (LlmFixture) -> Unit) {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val dir = Files.createTempDirectory(app.cacheDir.toPath(), "admission55-").toFile()
+        val bytes = byteArrayOf(1, 2, 3)
+        val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val store = LocalModelStore(dir, LocalModelStore.Spec(3L, sha))
+        store.modelFile.writeBytes(if (broken) byteArrayOf(4, 5, 6) else bytes)
+        val engine = TraceEngine(blocked); val gate = InferenceOwnership()
+        val prompts = AtomicInteger(); val factories = AtomicInteger()
+        val coordinator = LocalLlmCoordinator(app, store, engineFactory = { factories.incrementAndGet(); engine },
+            inference = gate, promptBuilder = { question ->
+                prompts.incrementAndGet()
+                if (question == "PRIVATE_INVALID_PROMPT") throw IllegalArgumentException()
+                LocalAnswerPolicy.prompt(question)
+            })
+        try { body(LlmFixture(coordinator, engine, gate, prompts, factories)) }
+        finally { engine.release.countDown(); try { coordinator.shutdownForTests() } finally { dir.deleteRecursively() } }
     }
     @Test fun debugOffDoesNotRetainOrEmit() {
         assertNull(VoiceAdmissionTrace.capture()); VoiceAdmissionTrace.mark(null, VoiceAdmissionEvent.CANCEL, VoiceAdmissionOrigin.TEST); assertNull(VoiceAdmissionTrace.capture())
@@ -50,10 +88,86 @@ class VoiceAdmissionTraceTest {
         observed { c -> val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as SamanthaApplication; app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW - 1); val records = VoiceAdmissionTrace.snapshot(c).records; assertTrue(records.any { it.origin == VoiceAdmissionOrigin.APPLICATION && it.trim == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW - 1 }); assertFalse(records.any { it.event == VoiceAdmissionEvent.CANCEL }) }
     }
     @Test fun admissionOutcomesDoNotCreateAuthority() {
-        observed { c -> for (result in listOf(VoiceAdmissionResult.REJECTED, VoiceAdmissionResult.ACCEPTED)) VoiceAdmissionTrace.mark(c, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionOrigin.LLM, result = result); val records = VoiceAdmissionTrace.snapshot(c).records; assertEquals(listOf(VoiceAdmissionResult.REJECTED, VoiceAdmissionResult.ACCEPTED), records.filter { it.event == VoiceAdmissionEvent.ADMISSION }.map { it.result }); assertFalse(records.any { it.event == VoiceAdmissionEvent.NATIVE_CREATE }) }
+        observed { context ->
+            review(context)
+            withLlmFixture(blocked = true) { f ->
+                assertFalse(f.coordinator.answer(-1L, "Синтетический вопрос", context, -7))
+                assertEquals(0, f.prompts.get())
+                val owner = f.coordinator.subscribe { _, _ -> }
+                assertFalse(f.coordinator.answer(owner, "PRIVATE_INVALID_PROMPT", context, -7))
+                assertEquals(1, f.prompts.get()); assertEquals(0, f.factories.get())
+                val held = requireNotNull(f.gate.acquire(InferenceKind.LLM))
+                try {
+                    assertFalse(f.coordinator.answer(owner, "Синтетический вопрос", context, -7))
+                    assertEquals(0, f.factories.get())
+                } finally { assertTrue(f.gate.complete(held, true)) }
+                assertTrue(f.coordinator.answer(owner, "Синтетический вопрос", context, -7))
+                assertTrue(f.engine.entered.await(5, TimeUnit.SECONDS))
+                assertFalse(f.coordinator.answer(owner, "Второй синтетический вопрос", context, -7))
+                assertEquals(4, f.prompts.get()); assertEquals(1, f.factories.get())
+                f.coordinator.cancel(owner, VoiceAdmissionReason.USER_CANCEL, context, -7)
+                f.engine.release.countDown(); f.coordinator.workerBarrierForTests()
+                assertEquals(LocalLlmCoordinator.Status.CANCELLED, f.coordinator.snapshot().status)
+                assertEquals(1, f.engine.creates.get()); assertEquals(0, f.engine.loads.get())
+                assertEquals(0, f.engine.generates.get()); assertEquals(1, f.engine.closes.get())
+                assertTrue(f.engine.cancels.get() > 0)
+                val records = VoiceAdmissionTrace.snapshot(context).records
+                assertEquals(listOf(VoiceAdmissionReason.NO_SUBSCRIBER, VoiceAdmissionReason.INVALID_PROMPT, VoiceAdmissionReason.INFERENCE_BUSY, VoiceAdmissionReason.BUSY),
+                    records.filter { it.event == VoiceAdmissionEvent.ADMISSION && it.result == VoiceAdmissionResult.REJECTED }.map { it.reason })
+                assertEquals(1, records.count { it.event == VoiceAdmissionEvent.ADMISSION && it.result == VoiceAdmissionResult.ACCEPTED })
+                assertTrue(records.any { it.event == VoiceAdmissionEvent.CANCEL && it.reason == VoiceAdmissionReason.USER_CANCEL && it.current == true })
+            }
+        }
     }
     @Test fun workerMilestonesSeparateVerifyAndCreate() {
-        observed { c -> for (event in listOf(VoiceAdmissionEvent.WORKER, VoiceAdmissionEvent.VERIFY, VoiceAdmissionEvent.FACTORY, VoiceAdmissionEvent.CREATE, VoiceAdmissionEvent.NATIVE_CREATE)) VoiceAdmissionTrace.mark(c, event, VoiceAdmissionOrigin.LLM, stage = VoiceAdmissionStage.ENTER); assertEquals(VoiceAdmissionEvent.NATIVE_CREATE, VoiceAdmissionTrace.snapshot(c).records.last().event) }
+        observed { context ->
+            review(context)
+            withLlmFixture(blocked = false, broken = true) { f ->
+                val owner = f.coordinator.subscribe { _, _ -> }
+                assertTrue(f.coordinator.answer(owner, "Синтетический вопрос", context, -7))
+                f.coordinator.workerBarrierForTests()
+                assertEquals(LocalLlmCoordinator.Status.ERROR, f.coordinator.snapshot().status)
+                assertEquals(0, f.factories.get()); assertEquals(0, f.engine.creates.get())
+                assertEquals(0, f.engine.loads.get()); assertEquals(0, f.engine.generates.get()); assertEquals(0, f.engine.closes.get())
+                val records = VoiceAdmissionTrace.snapshot(context).records
+                assertTrue(records.any { it.event == VoiceAdmissionEvent.VERIFY && it.stage == VoiceAdmissionStage.BEGIN })
+                assertTrue(records.any { it.event == VoiceAdmissionEvent.VERIFY && it.reason == VoiceAdmissionReason.VERIFY_FAILURE && it.result == VoiceAdmissionResult.FAILED })
+                assertFalse(records.any { it.event == VoiceAdmissionEvent.FACTORY || it.event == VoiceAdmissionEvent.CREATE })
+            }
+        }
+        for (blocked in listOf(true, false)) observed { context ->
+            review(context)
+            withLlmFixture(blocked) { f ->
+                val owner = f.coordinator.subscribe { _, _ -> }
+                assertTrue(f.coordinator.answer(owner, "Синтетический вопрос", context, -7))
+                assertTrue(f.engine.entered.await(5, TimeUnit.SECONDS))
+                if (blocked) {
+                    val prefix = VoiceAdmissionTrace.snapshot(context).records
+                    assertTrue(prefix.any { it.event == VoiceAdmissionEvent.VERIFY && it.stage == VoiceAdmissionStage.END })
+                    assertTrue(prefix.any { it.event == VoiceAdmissionEvent.CREATE && it.stage == VoiceAdmissionStage.ENTER })
+                    assertFalse(prefix.any { it.event == VoiceAdmissionEvent.LOAD || it.event == VoiceAdmissionEvent.GENERATE })
+                    f.coordinator.cancel(owner, VoiceAdmissionReason.TEST_SHUTDOWN, context, -7)
+                }
+                f.engine.release.countDown(); f.coordinator.workerBarrierForTests()
+                assertEquals(1, f.factories.get()); assertEquals(1, f.engine.creates.get()); assertEquals(1, f.engine.closes.get())
+                val records = VoiceAdmissionTrace.snapshot(context).records
+                fun at(event: VoiceAdmissionEvent, stage: VoiceAdmissionStage): Int = records.indexOfFirst { it.event == event && it.stage == stage }.also { assertTrue("Missing milestone", it >= 0) }
+                assertTrue(at(VoiceAdmissionEvent.WORKER, VoiceAdmissionStage.ENTER) < at(VoiceAdmissionEvent.VERIFY, VoiceAdmissionStage.BEGIN))
+                assertTrue(at(VoiceAdmissionEvent.VERIFY, VoiceAdmissionStage.END) < at(VoiceAdmissionEvent.FACTORY, VoiceAdmissionStage.ENTER))
+                assertTrue(at(VoiceAdmissionEvent.FACTORY, VoiceAdmissionStage.EXIT) < at(VoiceAdmissionEvent.CREATE, VoiceAdmissionStage.ENTER))
+                if (blocked) {
+                    assertEquals(0, f.engine.loads.get()); assertEquals(0, f.engine.generates.get())
+                    assertEquals(LocalLlmCoordinator.Status.CANCELLED, f.coordinator.snapshot().status)
+                    assertTrue(records.any { it.stage == VoiceAdmissionStage.CHECK_CANCEL && it.cancelled == true })
+                } else {
+                    assertEquals(1, f.engine.loads.get()); assertEquals(1, f.engine.generates.get())
+                    assertEquals(LocalLlmCoordinator.Status.DONE, f.coordinator.snapshot().status)
+                    assertTrue(at(VoiceAdmissionEvent.CREATE, VoiceAdmissionStage.HANDLE_PUBLISHED) < at(VoiceAdmissionEvent.LOAD, VoiceAdmissionStage.BEGIN))
+                    assertTrue(at(VoiceAdmissionEvent.LOAD, VoiceAdmissionStage.END) < at(VoiceAdmissionEvent.GENERATE, VoiceAdmissionStage.BEGIN))
+                    assertTrue(at(VoiceAdmissionEvent.GENERATE, VoiceAdmissionStage.END) < at(VoiceAdmissionEvent.WORKER, VoiceAdmissionStage.FINALLY))
+                }
+            }
+        }
     }
     @Test fun firstCauseSequencesDoNotInventRootCause() {
         for (reason in listOf(VoiceAdmissionReason.APP_TRIM, VoiceAdmissionReason.AUTHORIZATION, VoiceAdmissionReason.DEADLINE, VoiceAdmissionReason.OWNER_CLEAR, null)) observed { c -> review(c); cancel(c, reason); cancel(c, VoiceAdmissionReason.USER_CANCEL); val s = VoiceAdmissionTrace.finish(c, VoiceAdmissionResult.CANCELLED); assertEquals(reason, s.records.single { it.seq == s.records.last().first_cancel_seq }.reason) }
