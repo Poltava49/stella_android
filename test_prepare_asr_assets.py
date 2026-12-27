@@ -240,6 +240,92 @@ class PrepareAsrAssetsTest(unittest.TestCase):
             assets.publish(stage, destination)
         self.assertEqual("preserve", (destination / "private").read_text())
 
+    def pinned_preparation_inputs(self, config: bytes) -> tuple[Path, Path, Path]:
+        members = [("conf/mfcc.conf", config), ("am/model", b"public test weight")]
+        members.extend((f"test/file-{i}", bytes([i])) for i in range(12))
+        archive = self.archive(
+            [("vosk-model-small-ru-0.22/" + name, data) for name, data in members]
+        )
+        wav = self.root / "fixture"
+        wav.write_bytes(b"licensed fixture placeholder")
+        notices = self.root / "notices"
+        notices.mkdir()
+        (notices / "notice.txt").write_bytes(b"unchanged upstream attribution")
+        return archive, wav, notices
+
+    def test_pinned_model_derives_only_mfcc_and_manifest_deterministically(
+        self,
+    ) -> None:
+        stock = (
+            b"--sample-frequency=16000\n--use-energy=false\n--num-mel-bins=40\n"
+            b"--num-ceps=40\n--low-freq=20\n--high-freq=7600\n--allow-downsample=true\n"
+        )
+        self.assertEqual(
+            "1e2228006d01d805ad1c267fee9f79709ca87ac51bd82b0e3f5c69ba543f0fc4",
+            hashlib.sha256(stock).hexdigest(),
+        )
+        archive, wav, notices = self.pinned_preparation_inputs(stock)
+        archive_hash = assets.digest(archive)
+        output, test_output = self.root / "main", self.root / "tests"
+        snapshots = []
+        for _ in range(2):
+            with patch.object(assets, "download", side_effect=[archive, wav]):
+                assets.prepare_assets(self.root / "cache", output, test_output, notices)
+            self.assertEqual(
+                stock + b"--dither=0\n",
+                (output / "model-ru/conf/mfcc.conf").read_bytes(),
+            )
+            manifest_bytes = (output / "model-manifest.json").read_bytes()
+            snapshots.append(manifest_bytes)
+            manifest = json.loads(manifest_bytes)
+            self.assertEqual({"version", "archiveSha256", "files"}, set(manifest))
+            self.assertEqual(1, manifest["version"])
+            self.assertEqual(assets.MODEL_SHA, manifest["archiveSha256"])
+            self.assertEqual(14, len(manifest["files"]))
+            with zipfile.ZipFile(archive) as source:
+                for entry in manifest["files"]:
+                    original = source.read("vosk-model-small-ru-0.22/" + entry["path"])
+                    expected = (
+                        original + b"--dither=0\n"
+                        if entry["path"] == "conf/mfcc.conf"
+                        else original
+                    )
+                    installed = (output / "model-ru" / entry["path"]).read_bytes()
+                    self.assertEqual(expected, installed)
+                    self.assertEqual(len(expected), entry["size"])
+                    self.assertEqual(
+                        hashlib.sha256(expected).hexdigest(), entry["sha256"]
+                    )
+            self.assertEqual(
+                b"unchanged upstream attribution",
+                (output / "third_party/notice.txt").read_bytes(),
+            )
+            self.assertEqual(
+                wav.read_bytes(), (test_output / "asr-fixture.wav").read_bytes()
+            )
+            self.assertEqual(archive_hash, assets.digest(archive))
+        self.assertEqual(snapshots[0], snapshots[1])
+
+    def test_unexpected_pinned_mfcc_cannot_replace_previous_publication(self) -> None:
+        archive, wav, notices = self.pinned_preparation_inputs(
+            b"unexpected source configuration\n"
+        )
+        output, test_output = self.root / "main", self.root / "tests"
+        for directory in (output, test_output):
+            directory.mkdir()
+            (directory / assets.MARKER).write_text(assets.MARKER_CONTENT)
+            (directory / "previous").write_bytes(b"previous complete publication")
+        with patch.object(assets, "download", side_effect=[archive, wav]):
+            with self.assertRaisesRegex(ValueError, "MFCC"):
+                assets.prepare_assets(self.root / "cache", output, test_output, notices)
+        for directory in (output, test_output):
+            self.assertEqual(
+                b"previous complete publication", (directory / "previous").read_bytes()
+            )
+            self.assertEqual(
+                {assets.MARKER, "previous"}, {item.name for item in directory.iterdir()}
+            )
+
     def test_preparation_publishes_only_complete_model_fixture_and_notices(
         self,
     ) -> None:
