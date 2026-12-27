@@ -1,4 +1,4 @@
-# #68: source audit и передача C68 1.0
+# #68: source audit и передача C68 1.1
 
 Writer/аналитик `asr_repeatability_spec`, база `9514a8acc37ae7c5de88e70fd022e2fb2736af92`, `feat/68-search-controller`. Прочитаны AGENTS.md, agents/technical-writer/INSTRUCTIONS.md, TOOLS.md и agents/templates/handoff.md; файлы действительно открыты, наличие каталога не считается загрузкой роли.
 
@@ -29,3 +29,9 @@ API согласуется с отдельным tester `asr_repeatability_revie
 Сейчас только read-only source audit, Markdown/local links и diff checks. Будущий tester готовит отдельный независимый план шести AC с literal event/time/identity/outcome/error fixtures; reviewer принимает точные SHA/hashes spec+plan до dependent code. Новая функция не порождает fake RED отсутствующего класса. Existing tools.process/роли сохраняются, runtime AC пока NOT_CHECKED. Hardware/live provider отдельно отложены, parent #51 полностью открыт.
 
 Риски: пропущенный Tick/ложный cleanup fact/второй instance не предотвращаются pure API; сохранённые caller snapshots не стираются из heap. Реальный adapter обязан recheck после blocking credential read и перед IO, исполнять once effects и сохранять process ownership. Эти ограничения раскрыты, не подменены новыми проверками сети или расширением scope.
+
+## Уточнение 1.1 до плана и кода
+
+Родитель docs-коммита: `59c742d76b5924f5a6417643c350af9dbaa50693`. Tester `activation_test_planner` обнаружил отсутствие явного outcome первого negative revision; root определил общий fail-closed путь. Любой initial Attach/Credentials с revision<0 даёт sticky RestartRequired, отзыв разрешений/private payload, без Start/dispatch. Это не bootstrap; strict revision/consent/clock/Error правила сохраняются.
+
+Проверены числовые bootstrap границы: Long.MIN_VALUE/-1 отвергаются, 0/Long.MAX_VALUE допустимы как первый authoritative snapshot; отрицательный wrap не разрешает change. Generation остаётся положительным без reuse/wrap, clock0 допустим, negative/backwards/сложение deadline с overflow уже fail-closed. Tester добавляет literal fixtures в отдельный план; автор не меняет план или код и не заявляет runtime PASS. Нужен новый exact-doc independent review после фиксации C68 1.1.
