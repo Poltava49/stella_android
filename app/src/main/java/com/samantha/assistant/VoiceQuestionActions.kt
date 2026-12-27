@@ -15,9 +15,18 @@ internal class VoiceQuestionActions(
     private val activity: Activity,
     layout: LinearLayout,
     private val authorized: (DictationSession) -> Boolean,
-    private val revoke: () -> Unit,
+    private val revoke: (VoiceAdmissionReason) -> Unit,
 ) {
     private val coordinator = LocalLlmCoordinator.get(activity.applicationContext)
+    private val traceContext = VoiceAdmissionTrace.capture()
+    private val traceHost: Int? = traceContext?.let { System.identityHashCode(activity) }
+    private fun trace(event: VoiceAdmissionEvent, stage: VoiceAdmissionStage? = null,
+        reason: VoiceAdmissionReason? = null, result: VoiceAdmissionResult? = null,
+        status: LocalLlmCoordinator.Status? = null) {
+        VoiceAdmissionTrace.mark(traceContext, event, VoiceAdmissionOrigin.VOICE_ACTIONS,
+            stage = stage, reason = reason, host = traceHost, result = result,
+            current = owner != null, submitted = submitted, status = status)
+    }
     private var subscriber: Long? = null
     @Volatile private var owner: DictationSession? = null
     private var presented: DictationSession? = null
@@ -39,14 +48,18 @@ internal class VoiceQuestionActions(
         id = R.id.voice_question_ask
         setText(R.string.voice_question_ask)
         isSaveEnabled = false
-        setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(activity)) send() }
+        setOnClickListener {
+            if (!FullSpeechConfirmation.blocksUserActions(activity)) send()
+            else trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.REJECT,
+                VoiceAdmissionReason.MODAL_BLOCKED, VoiceAdmissionResult.REJECTED)
+        }
         UiStyle.button(this, primary = true)
     }
     private val stop = Button(activity).apply {
         id = R.id.voice_question_stop
         setText(R.string.llm_stop)
         isSaveEnabled = false
-        setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(activity)) revoke() }
+        setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(activity)) revoke(VoiceAdmissionReason.USER_CANCEL) }
         UiStyle.button(this)
     }
     private val status = UiStyle.text(TextView(activity).apply {
@@ -79,9 +92,9 @@ internal class VoiceQuestionActions(
         subscriber = coordinator.subscribe { state, text ->
             val source = owner
             if (!active || source == null) return@subscribe
-            if (!authorized(source)) { revoke(); return@subscribe }
+            if (!authorized(source)) { revoke(VoiceAdmissionReason.AUTHORIZATION); return@subscribe }
             if (submitted && state.status in setOf(LocalLlmCoordinator.Status.STOPPING, LocalLlmCoordinator.Status.CANCELLED)) {
-                revoke()
+                revoke(VoiceAdmissionReason.OWNER_CLEAR)
                 return@subscribe
             }
             if (submitted) {
@@ -106,7 +119,7 @@ internal class VoiceQuestionActions(
     fun onFocusChanged(value: Boolean) = fullSpeechControls.onFocusChanged(value)
     fun stop() {
         active = false
-        clear()
+        clear(VoiceAdmissionReason.OWNER_UNSUBSCRIBE)
         subscriber?.let { coordinator.unsubscribe(it) }
         subscriber = null
     }
@@ -125,7 +138,7 @@ internal class VoiceQuestionActions(
     }
     fun refresh() {
         val source = owner
-        if (source != null && !authorized(source)) { revoke(); return }
+        if (source != null && !authorized(source)) { revoke(VoiceAdmissionReason.AUTHORIZATION); return }
         val state = coordinator.snapshot()
         val available = source != null && active && !submitted
         input.isEnabled = available && !state.busy
@@ -141,11 +154,16 @@ internal class VoiceQuestionActions(
             available -> status.setText(reviewIssue ?: R.string.voice_question_review)
         }
     }
-    fun clear() {
+    fun clear(reason: VoiceAdmissionReason = VoiceAdmissionReason.OWNER_CLEAR) {
+        val wasCurrent = owner != null
+        val wasSubmitted = submitted
         fullSpeechControls.clear()
         answerGeneration = Any(); cachedAnswer = ""
-        subscriber?.let { coordinator.cancel(it) }
+        subscriber?.let { coordinator.cancel(it, traceReason = reason, observation = if (wasCurrent) traceContext else null, traceHost = traceHost) }
         owner = null
+        if (wasCurrent) VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.UI_CLEAR,
+            VoiceAdmissionOrigin.VOICE_ACTIONS, stage = VoiceAdmissionStage.EXIT, reason = reason,
+            host = traceHost, current = true, submitted = wasSubmitted)
         submitted = false
         reviewIssue = null
         input.text.clear()
@@ -158,27 +176,56 @@ internal class VoiceQuestionActions(
         // Keep presented identity consumed so repeated ASR delivery never restores private text.
     }
     private fun send() {
-        val source = owner ?: return
-        val token = subscriber ?: return
-        if (!active || !authorized(source)) { revoke(); return }
-        if (submitted) return
-        if (InferenceRuntime.isQuarantined()) { status.setText(R.string.inference_cleanup_error); return }
+        trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.ENTER)
+        val source = owner ?: run {
+            trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.REJECT, VoiceAdmissionReason.NO_OWNER, VoiceAdmissionResult.REJECTED)
+            return
+        }
+        val token = subscriber ?: run {
+            trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.REJECT, VoiceAdmissionReason.NO_SUBSCRIBER, VoiceAdmissionResult.REJECTED)
+            return
+        }
+        if (!active) {
+            trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.REJECT, VoiceAdmissionReason.INACTIVE, VoiceAdmissionResult.REJECTED)
+            revoke(VoiceAdmissionReason.INACTIVE); return
+        }
+        if (!authorized(source)) {
+            trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.REJECT, VoiceAdmissionReason.AUTHORIZATION, VoiceAdmissionResult.REJECTED)
+            revoke(VoiceAdmissionReason.AUTHORIZATION); return
+        }
+        if (submitted) {
+            trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.REJECT, VoiceAdmissionReason.SUBMITTED, VoiceAdmissionResult.REJECTED)
+            return
+        }
+        if (InferenceRuntime.isQuarantined()) {
+            trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.REJECT, VoiceAdmissionReason.QUARANTINE, VoiceAdmissionResult.REJECTED)
+            status.setText(R.string.inference_cleanup_error); return
+        }
         val state = coordinator.snapshot()
-        if (!state.installed) { status.setText(R.string.voice_question_model_missing); return }
+        if (!state.installed) {
+            trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.REJECT, VoiceAdmissionReason.MODEL_MISSING, VoiceAdmissionResult.REJECTED, state.status)
+            status.setText(R.string.voice_question_model_missing); return
+        }
         if (state.busy || InferenceRuntime.isBusy() || AudioRuntime.isBusy() ||
             AudioRuntime.ownership.snapshot.quarantined || VoiceMemoryActions.isWorkerBusy()) {
+            trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.REJECT, VoiceAdmissionReason.BUSY, VoiceAdmissionResult.REJECTED, state.status)
             status.setText(R.string.voice_busy)
             return
         }
         val question = input.text.toString()
         try { LocalAnswerPolicy.prompt(question).fill(0) } catch (_: Exception) {
+            trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.REJECT, VoiceAdmissionReason.INVALID_PROMPT, VoiceAdmissionResult.REJECTED)
             reviewIssue = R.string.llm_invalid
             status.setText(R.string.llm_invalid)
             return
         }
-        if (!authorized(source)) { revoke(); return }
+        if (!authorized(source)) {
+            trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.REJECT, VoiceAdmissionReason.AUTHORIZATION, VoiceAdmissionResult.REJECTED)
+            revoke(VoiceAdmissionReason.AUTHORIZATION); return
+        }
         fullSpeechControls.clear(); answerGeneration = Any(); cachedAnswer = ""
-        if (coordinator.answer(token, question)) {
+        if (coordinator.answer(token, question, observation = traceContext, traceHost = traceHost)) {
+            trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.ACCEPT, result = VoiceAdmissionResult.ACCEPTED)
             reviewIssue = null
             submitted = true
             ask.isEnabled = false
@@ -187,6 +234,7 @@ internal class VoiceQuestionActions(
             answer.text = ""
             refresh()
         } else {
+            trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.REJECT, VoiceAdmissionReason.BUSY, VoiceAdmissionResult.REJECTED)
             status.setText(R.string.voice_busy)
             refresh()
         }

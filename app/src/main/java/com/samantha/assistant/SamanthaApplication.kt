@@ -10,8 +10,8 @@ class SamanthaApplication : Application() {
             reason = VoiceAdmissionReason.APP_TRIM, trim = level)
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            DictationCoordinator.cancelActive()
-            LocalLlmCoordinator.get(this).cancel()
+            DictationCoordinator.cancelActive(VoiceAdmissionReason.APP_TRIM)
+            LocalLlmCoordinator.get(this).cancel(traceReason = VoiceAdmissionReason.APP_TRIM)
         }
     }
     override fun onLowMemory() {
@@ -19,7 +19,7 @@ class SamanthaApplication : Application() {
             VoiceAdmissionOrigin.APPLICATION, stage = VoiceAdmissionStage.ENTER,
             reason = VoiceAdmissionReason.APP_LOW_MEMORY)
         super.onLowMemory()
-        DictationCoordinator.cancelActive()
-        LocalLlmCoordinator.get(this).cancel()
+        DictationCoordinator.cancelActive(VoiceAdmissionReason.APP_LOW_MEMORY)
+        LocalLlmCoordinator.get(this).cancel(traceReason = VoiceAdmissionReason.APP_LOW_MEMORY)
     }
 }

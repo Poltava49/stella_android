@@ -36,7 +36,10 @@ class VoiceQuestionRuntimeTest {
         val context = instrumentation.targetContext
         val diagnostics = VoiceRuntimeDiagnostics()
         var scenarioEntered = false
+        var traceContext: VoiceAdmissionTraceContext? = null
+        var traceHost: Int? = null
         try {
+        traceContext = checkNotNull(VoiceAdmissionTrace.arm(VoiceAdmissionCase.VOICE_QUESTION_RUNTIME))
         val device = UiDevice.getInstance(instrumentation)
         listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT,
             Manifest.permission.POST_NOTIFICATIONS).forEach {
@@ -57,10 +60,27 @@ class VoiceQuestionRuntimeTest {
         var ownedPcm: CapturedPcm? = null
         val engine = object : LocalLlmCoordinator.Engine {
             override fun create(): Long {
+                VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CREATE, VoiceAdmissionOrigin.TEST,
+                    stage = VoiceAdmissionStage.ENTER, host = traceHost)
+                try {
                 assertFalse("Vosk worker must have released its ownership before Qwen starts", DictationCoordinator.isBusy())
+                VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CREATE, VoiceAdmissionOrigin.TEST,
+                    stage = VoiceAdmissionStage.AFTER_DICTATION, host = traceHost)
                 assertFalse("Audio must already be released before Qwen starts", AudioRuntime.isBusy())
+                VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CREATE, VoiceAdmissionOrigin.TEST,
+                    stage = VoiceAdmissionStage.AFTER_AUDIO, host = traceHost)
                 assertTrue("The owned PCM must be wiped before publishing review", checkNotNull(ownedPcm).bytes.all { it == 0.toByte() })
+                VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CREATE, VoiceAdmissionOrigin.TEST,
+                    stage = VoiceAdmissionStage.AFTER_PCM, host = traceHost)
+                } catch (failure: AssertionError) {
+                    VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CREATE, VoiceAdmissionOrigin.TEST,
+                        stage = VoiceAdmissionStage.EXIT, reason = VoiceAdmissionReason.CREATE_ASSERTION,
+                        result = VoiceAdmissionResult.FAILED, host = traceHost)
+                    throw failure
+                }
                 created.incrementAndGet()
+                VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.NATIVE_CREATE, VoiceAdmissionOrigin.TEST,
+                    stage = VoiceAdmissionStage.BEGIN, host = traceHost)
                 return native.create()
             }
             override fun load(handle: Long, path: String) = native.load(handle, path)
@@ -100,12 +120,16 @@ class VoiceQuestionRuntimeTest {
                 .putExtra(VoiceInputActivity.EXTRA_LOCAL_QUESTION, true)).use { scenario ->
                 scenarioEntered = true
                 var bodyPassed = false
+                var bodyFailure: Throwable? = null
                 try {
                 instrumentation.waitForIdleSync()
                 lateinit var captured: CapturedPcm
                 scenario.onActivity { activity ->
                     liveActivity = activity
-                    val owner = checkNotNull(DictationCoordinator.reserve { source, proposal ->
+                    traceHost = System.identityHashCode(activity)
+                    VoiceAdmissionTrace.bindHost(checkNotNull(traceContext), checkNotNull(traceHost))
+                    val owner = checkNotNull(DictationCoordinator.reserve(observation = traceContext,
+                        traceHost = traceHost) { source, proposal ->
                         entered.incrementAndGet()
                         matches.set(source === retained)
                         try { activity.showProposal(source, proposal) }
@@ -131,6 +155,8 @@ class VoiceQuestionRuntimeTest {
                     if (reviewObserved) VoiceRuntimeDiagnostics.Outcome.pass else VoiceRuntimeDiagnostics.Outcome.fail,
                     ::baseSnapshot, { diagnostics.sampleViews(liveActivity) })
                 assertTrue("Real Vosk must publish a review through the production callback", reviewObserved)
+                VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.REVIEW_READY, VoiceAdmissionOrigin.TEST,
+                    host = traceHost)
                 scenario.onActivity { activity ->
                     val input = activity.findViewById<EditText>(R.id.voice_question_input)
                     val recognized = input.text.toString()
@@ -144,8 +170,16 @@ class VoiceQuestionRuntimeTest {
                     input.setText(confirmedText)
                     val ask = activity.findViewById<Button>(R.id.voice_question_ask)
                     assertTrue(ask.isEnabled)
+                    VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CLICK_BEFORE, VoiceAdmissionOrigin.TEST,
+                        host = traceHost)
                     ask.performClick()
+                    VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CLICK_AFTER, VoiceAdmissionOrigin.TEST,
+                        host = traceHost)
+                    VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CLICK_BEFORE, VoiceAdmissionOrigin.TEST,
+                        host = traceHost)
                     ask.performClick()
+                    VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CLICK_AFTER, VoiceAdmissionOrigin.TEST,
+                        host = traceHost)
                 }
                 assertTrue("Actual Qwen must finish and close after explicit confirmation", closed.await(120, TimeUnit.SECONDS))
                 coordinator.workerBarrierForTests()
@@ -165,12 +199,23 @@ class VoiceQuestionRuntimeTest {
                     AndroidMemoryStorage.FILE_NAME).exists())
                 assertFalse(AudioRuntime.isBusy())
                 bodyPassed = true
+                } catch (failure: Throwable) {
+                    bodyFailure = failure
+                    throw failure
                 } finally {
                     diagnostics.report(VoiceRuntimeDiagnostics.Point.test_exit,
                         if (bodyPassed) VoiceRuntimeDiagnostics.Outcome.pass else VoiceRuntimeDiagnostics.Outcome.fail,
                         ::baseSnapshot, { diagnostics.sampleViews(liveActivity) })
-                    diagnostics.close()
-                    liveActivity = null
+                    try {
+                        VoiceAdmissionTraceAssertions.emit(VoiceAdmissionTrace.finish(checkNotNull(traceContext),
+                            if (bodyPassed) VoiceAdmissionResult.SUCCESS else VoiceAdmissionResult.FAILED))
+                    } catch (failure: Throwable) {
+                        val original = bodyFailure
+                        if (original == null) throw failure else original.addSuppressed(failure)
+                    } finally {
+                        diagnostics.close()
+                        liveActivity = null
+                    }
                 }
             }
         } finally {
@@ -182,9 +227,13 @@ class VoiceQuestionRuntimeTest {
             store.delete()
         }
         } finally {
-            if (!scenarioEntered) diagnostics.report(VoiceRuntimeDiagnostics.Point.setup,
-                VoiceRuntimeDiagnostics.Outcome.unknown, { VoiceRuntimeDiagnostics.Snapshot() })
-            diagnostics.close()
+            try {
+                if (!scenarioEntered) diagnostics.report(VoiceRuntimeDiagnostics.Point.setup,
+                    VoiceRuntimeDiagnostics.Outcome.unknown, { VoiceRuntimeDiagnostics.Snapshot() })
+                diagnostics.close()
+            } finally {
+                traceContext?.let { VoiceAdmissionTrace.disarm(it) }
+            }
         }
     }
 
