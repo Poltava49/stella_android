@@ -341,4 +341,65 @@ class WebSearchCredentialStoreTest {
         }
     }
 
+    @Test fun actualProbeAdmissionRejectsBusyBeforeWorkerReleaseWithoutFaultIpc() {
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val held = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val replies = java.util.concurrent.ArrayBlockingQueue<android.os.Message>(2)
+        val overflow = java.util.concurrent.atomic.AtomicBoolean()
+        val callbackThread = android.os.HandlerThread("probe-admission-test-replies").apply { start() }
+        val receiver = android.os.Messenger(android.os.Handler(callbackThread.looper) { message ->
+            val copy = android.os.Message.obtain().apply {
+                what = message.what; data = android.os.Bundle(message.data)
+            }
+            if (!replies.offer(copy)) overflow.set(true)
+            true
+        })
+        val service = WebSearchStoreProbeService()
+        var created = false
+        var worker: android.os.Handler? = null
+        try {
+            instrumentation.runOnMainSync { service.onCreate(); created = true }
+            // Own debug class field only: no framework/hidden API or IPC-controlled fault.
+            val field = WebSearchStoreProbeService::class.java.getDeclaredField("worker").apply { isAccessible = true }
+            worker = field.get(service) as android.os.Handler
+            assertTrue(worker.post {
+                held.countDown()
+                if (!release.await(5, java.util.concurrent.TimeUnit.SECONDS)) overflow.set(true)
+            })
+            assertTrue("Admission worker hold timeout", held.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val endpoint = android.os.Messenger(service.onBind(null))
+            endpoint.send(android.os.Message.obtain(null, WebSearchStoreProbeService.STATUS).apply { replyTo = receiver })
+            // Local Messenger queues on the real main Handler before this barrier.
+            instrumentation.runOnMainSync { }
+            endpoint.send(android.os.Message.obtain(null, WebSearchStoreProbeService.PID).apply { replyTo = receiver })
+            val rejected = replies.poll(5, java.util.concurrent.TimeUnit.SECONDS)
+            assertNotNull("BUSY must be returned while worker is held", rejected)
+            val busyReply = checkNotNull(rejected)
+            assertEquals(WebSearchStoreProbeService.PID, busyReply.what)
+            assertEquals(setOf("ok", "configured", "revision", "pid", "error"), busyReply.data.keySet())
+            assertFalse(busyReply.data.getBoolean("ok"))
+            assertEquals(WebSearchStoreProbeService.BUSY, busyReply.data.getInt("error"))
+            assertEquals(1L, release.count)
+            release.countDown()
+            val first = replies.poll(5, java.util.concurrent.TimeUnit.SECONDS)
+            assertNotNull("First admitted command must drain after release", first)
+            assertEquals(WebSearchStoreProbeService.STATUS, checkNotNull(first).what)
+            // This local service is intentionally unattached: STATUS cannot access Android storage.
+            // Only the real admission/queue path is under test; separate bound-process tests prove IO.
+            assertFalse(first.data.getBoolean("ok"))
+            assertEquals(WebSearchStoreProbeService.STORAGE_FAILURE, first.data.getInt("error"))
+            assertFalse(overflow.get())
+        } finally {
+            release.countDown()
+            try {
+                if (created) instrumentation.runOnMainSync { service.onDestroy() }
+                worker?.looper?.thread?.let { thread -> thread.join(5000); assertFalse("Probe worker must terminate", thread.isAlive) }
+            } finally {
+                callbackThread.quitSafely(); callbackThread.join(5000)
+                assertFalse("Reply thread must terminate", callbackThread.isAlive)
+            }
+        }
+    }
+
 }
