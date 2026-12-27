@@ -155,4 +155,190 @@ class WebSearchCredentialStoreTest {
         assertArrayEquals(bytes, file.readBytes())
     }
 
+    private class ProbeReply(val ok: Boolean, val configured: Boolean, val revision: Long, val pid: Int, val error: Int)
+
+    /** One outstanding IPC; a reply is never used as evidence of process death. */
+    private inner class ProbeClient : AutoCloseable {
+        private val connected = java.util.concurrent.CountDownLatch(1)
+        private val died = java.util.concurrent.CountDownLatch(1)
+        private val binder = java.util.concurrent.atomic.AtomicReference<android.os.IBinder>()
+        private val callbackFailure = java.util.concurrent.atomic.AtomicReference<Throwable>()
+        private val replies = java.util.concurrent.ArrayBlockingQueue<android.os.Message>(1)
+        private val outstanding = java.util.concurrent.atomic.AtomicBoolean()
+        private val callbackThread = android.os.HandlerThread("web-probe-test-replies").apply { start() }
+        private val receiver = android.os.Messenger(android.os.Handler(callbackThread.looper) { message ->
+            val copy = android.os.Message.obtain().apply {
+                what = message.what; arg1 = message.arg1; arg2 = message.arg2; obj = message.obj
+                data = android.os.Bundle(message.data)
+            }
+            if (!replies.offer(copy)) callbackFailure.compareAndSet(null, AssertionError("Unexpected duplicate probe reply"))
+            true
+        })
+        private val death = android.os.IBinder.DeathRecipient { died.countDown() }
+        private var bound = false
+        private var closed = false
+        private val connection = object : android.content.ServiceConnection {
+            override fun onServiceConnected(name: android.content.ComponentName, service: android.os.IBinder) {
+                // Android may reconnect before unbind; the original Binder remains the death subject.
+                if (binder.compareAndSet(null, service)) {
+                    try { service.linkToDeath(death, 0) }
+                    catch (failure: android.os.RemoteException) { callbackFailure.set(failure) }
+                    finally { connected.countDown() }
+                }
+            }
+            override fun onServiceDisconnected(name: android.content.ComponentName) = Unit
+            override fun onNullBinding(name: android.content.ComponentName) {
+                callbackFailure.set(AssertionError("Unexpected null probe binding")); connected.countDown()
+            }
+            override fun onBindingDied(name: android.content.ComponentName) = Unit
+        }
+        init {
+            try {
+                val component = android.content.ComponentName(context, WebSearchStoreProbeService::class.java)
+                @Suppress("DEPRECATION")
+                val info = context.packageManager.getServiceInfo(component, 0)
+                assertFalse(info.exported)
+                assertEquals(context.packageName + ":webStoreProbe", info.processName)
+                assertEquals(android.os.Process.myUid(), info.applicationInfo.uid)
+                bound = context.bindService(android.content.Intent().setComponent(component), connection, Context.BIND_AUTO_CREATE)
+                assertTrue("Probe binding must be accepted", bound)
+                assertTrue("Probe bind timeout", connected.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                assertNull("Probe connection failure", callbackFailure.get())
+                assertTrue(checkNotNull(binder.get()).isBinderAlive)
+            } catch (failure: Throwable) { close(); throw failure }
+        }
+        @Suppress("DEPRECATION")
+        fun request(command: Int, data: android.os.Bundle? = null, arg1: Int = 0, arg2: Int = 0,
+            obj: Any? = null): ProbeReply {
+            check(!closed && outstanding.compareAndSet(false, true))
+            try {
+                val message = android.os.Message.obtain(null, command).apply {
+                    replyTo = receiver; this.arg1 = arg1; this.arg2 = arg2; this.obj = obj
+                    if (data != null) this.data = data
+                }
+                android.os.Messenger(checkNotNull(binder.get())).send(message)
+                val response = replies.poll(5, java.util.concurrent.TimeUnit.SECONDS)
+                assertNotNull("Probe reply timeout", response)
+                val reply = checkNotNull(response)
+                assertNull(callbackFailure.get())
+                assertEquals(command, reply.what); assertEquals(0, reply.arg1); assertEquals(0, reply.arg2); assertNull(reply.obj)
+                val payload = reply.data
+                assertEquals(setOf("ok", "configured", "revision", "pid", "error"), payload.keySet())
+                assertTrue(payload.get("ok") is Boolean); assertTrue(payload.get("configured") is Boolean)
+                assertTrue(payload.get("revision") is Long); assertTrue(payload.get("pid") is Int); assertTrue(payload.get("error") is Int)
+                val result = ProbeReply(payload.getBoolean("ok"), payload.getBoolean("configured"), payload.getLong("revision"),
+                    payload.getInt("pid"), payload.getInt("error"))
+                assertTrue(result.revision >= 0); assertTrue(result.pid > 0)
+                assertNotEquals(android.os.Process.myPid(), result.pid)
+                assertTrue(result.error in setOf(WebSearchStoreProbeService.OK, WebSearchStoreProbeService.BUSY,
+                    WebSearchStoreProbeService.INVALID_REQUEST, WebSearchStoreProbeService.STORAGE_FAILURE))
+                return result
+            } finally { outstanding.set(false) }
+        }
+        fun withoutReply(command: Int) {
+            check(!closed && !outstanding.get())
+            android.os.Messenger(checkNotNull(binder.get())).send(android.os.Message.obtain(null, command))
+        }
+        fun exitAndObserveDeath() {
+            val result = request(WebSearchStoreProbeService.EXIT)
+            assertTrue(result.ok); assertEquals(WebSearchStoreProbeService.OK, result.error)
+            assertTrue("EXIT ACK does not prove death: original Binder must die", died.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertFalse(checkNotNull(binder.get()).isBinderAlive)
+        }
+        fun stopForCleanup() {
+            if (!closed && binder.get()?.isBinderAlive == true) exitAndObserveDeath()
+        }
+        override fun close() {
+            if (closed) return
+            closed = true
+            try {
+                binder.get()?.let { try { it.unlinkToDeath(death, 0) } catch (_: java.util.NoSuchElementException) { } }
+            } finally {
+                try { if (bound) { context.unbindService(connection); bound = false } }
+                finally {
+                    callbackThread.quitSafely(); callbackThread.join(5000)
+                    assertFalse("Reply callback thread must terminate", callbackThread.isAlive)
+                }
+            }
+        }
+    }
+    private fun removeProbeFixtureOnly() {
+        val probeFile = File(context.noBackupFilesDir, WebSearchStoreProbeService.FILE_NAME)
+        for (path in listOf(probeFile, File(probeFile.path + ".bak"), File(probeFile.path + ".new"))) {
+            assertTrue("Synthetic probe file cleanup failed", !path.exists() || path.delete())
+        }
+        val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (keys.containsAlias(WebSearchStoreProbeService.ALIAS)) keys.deleteEntry(WebSearchStoreProbeService.ALIAS)
+        assertFalse(keys.containsAlias(WebSearchStoreProbeService.ALIAS))
+    }
+    @Test fun actualProbeDeathNewPidPreservesKeyAndTombstoneWithoutReseeding() {
+        val originalPid = android.os.Process.myPid()
+        var client: ProbeClient? = null
+        try {
+            client = ProbeClient()
+            val initial = client.request(WebSearchStoreProbeService.STATUS)
+            assertTrue(initial.ok); assertEquals(WebSearchStoreProbeService.OK, initial.error)
+            val seed = client.request(WebSearchStoreProbeService.SEED)
+            assertTrue(seed.ok && seed.configured); assertTrue(seed.revision > initial.revision)
+            val read = client.request(WebSearchStoreProbeService.READ_MATCH)
+            assertTrue(read.ok && read.configured); assertEquals(seed.revision, read.revision)
+            assertEquals(WebSearchStoreProbeService.OK, read.error)
+            val before = client.request(WebSearchStoreProbeService.PID).pid
+            client.exitAndObserveDeath(); client.close(); client = null
+            assertEquals(originalPid, android.os.Process.myPid())
+            client = ProbeClient()
+            val after = client.request(WebSearchStoreProbeService.STATUS)
+            assertNotEquals(before, after.pid); assertTrue(after.ok && after.configured); assertEquals(seed.revision, after.revision)
+            val persisted = client.request(WebSearchStoreProbeService.READ_MATCH)
+            assertTrue(persisted.ok); assertEquals(WebSearchStoreProbeService.OK, persisted.error); assertEquals(seed.revision, persisted.revision)
+            val tombstone = client.request(WebSearchStoreProbeService.DELETE)
+            assertTrue(tombstone.ok); assertFalse(tombstone.configured); assertTrue(tombstone.revision > seed.revision)
+            val secondPid = tombstone.pid
+            client.exitAndObserveDeath(); client.close(); client = null
+            assertEquals(originalPid, android.os.Process.myPid())
+            client = ProbeClient()
+            val deleted = client.request(WebSearchStoreProbeService.STATUS)
+            assertNotEquals(secondPid, deleted.pid); assertTrue(deleted.ok); assertFalse(deleted.configured)
+            assertEquals(tombstone.revision, deleted.revision)
+            val absent = client.request(WebSearchStoreProbeService.READ_MATCH)
+            assertFalse(absent.ok); assertFalse(absent.configured); assertEquals(WebSearchStoreProbeService.OK, absent.error)
+            assertEquals(tombstone.revision, absent.revision)
+            val next = client.request(WebSearchStoreProbeService.SEED)
+            assertTrue(next.ok && next.configured); assertTrue(next.revision > tombstone.revision)
+            assertEquals(originalPid, android.os.Process.myPid())
+        } finally {
+            client?.let { active ->
+                try { active.stopForCleanup() } finally { active.close() }
+                removeProbeFixtureOnly()
+            }
+        }
+    }
+    @Test fun probeClosedProtocolRejectsUnknownDataArgsObjAndMissingReplyWithoutMutation() {
+        var client: ProbeClient? = null
+        try {
+            client = ProbeClient()
+            val initial = client.request(WebSearchStoreProbeService.STATUS)
+            assertTrue(initial.ok); assertEquals(WebSearchStoreProbeService.OK, initial.error)
+            val bad = listOf(
+                client.request(999),
+                client.request(WebSearchStoreProbeService.SEED, android.os.Bundle().apply { putString("key", "not accepted") }),
+                client.request(WebSearchStoreProbeService.DELETE, arg1 = 1),
+                client.request(WebSearchStoreProbeService.SEED, arg2 = 1),
+                client.request(WebSearchStoreProbeService.SEED, obj = android.os.Bundle()),
+            )
+            bad.forEach { assertFalse(it.ok); assertEquals(WebSearchStoreProbeService.INVALID_REQUEST, it.error) }
+            client.withoutReply(WebSearchStoreProbeService.SEED)
+            // Same Binder/one-way sender ordering puts STATUS after the rejected no-reply request.
+            val after = client.request(WebSearchStoreProbeService.STATUS)
+            assertTrue(after.ok); assertEquals(WebSearchStoreProbeService.OK, after.error)
+            assertEquals(initial.configured, after.configured); assertEquals(initial.revision, after.revision)
+            assertEquals(initial.pid, after.pid)
+        } finally {
+            client?.let { active ->
+                try { active.stopForCleanup() } finally { active.close() }
+                removeProbeFixtureOnly()
+            }
+        }
+    }
+
 }
