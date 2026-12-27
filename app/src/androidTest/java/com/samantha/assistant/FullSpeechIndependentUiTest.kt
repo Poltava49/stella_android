@@ -328,10 +328,17 @@ class FullSpeechIndependentUiTest {
                 assertTrue(device.hasObject(By.res(context.packageName, "full_speech_consent_panel")))
                 assertEquals(0, factories.get()); assertTrue(d.chunks.isEmpty())
                 // This is the ordinary production Ask body with the original subscription/busy guards.
-                a.onActivity { it.submitQuestion("Different second question") }
+                a.onActivity {
+                    it.submitQuestion("Different second question")
+                    assertNull(it.findViewById<android.view.View>(R.id.full_speech_consent_panel))
+                }
                 assertTrue(secondEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                until { !device.hasObject(By.res(context.packageName, "full_speech_consent_panel")) }
                 assertFalse(device.hasObject(By.res(context.packageName, "full_speech_consent_panel")))
-                a.onActivity { stalePositive.performClick() }
+                a.onActivity {
+                    assertTrue(llm.snapshot().busy)
+                    stalePositive.performClick()
+                }
                 instrumentation.waitForIdleSync()
                 assertTrue(unreadable()); assertEquals(0, factories.get()); assertTrue(d.chunks.isEmpty())
                 secondRelease.countDown()
