@@ -99,4 +99,60 @@ class WebSearchCredentialStoreTest {
         assertFalse(child.toString().contains("synthetic"))
         assertEquals("obstacle", file.readText())
     }
+    @Test fun explicitSyncFaultsNeverReportSuccessAndReconcileActualRevision() {
+        success(store().replace("old-test".toCharArray()))
+        val prior = file.readBytes()
+        var attempts = 0
+        val beforeRename = AndroidWebSearchCredentialStore(context, file, alias,
+            syncFile = { descriptor -> assertTrue(descriptor.valid()); attempts++; throw java.io.SyncFailedException("controlled") })
+        val input = "replacement".toCharArray()
+        assertSame(CredentialResult.Failure, beforeRename.replace(input))
+        assertTrue(input.all { it == '\u0000' }); assertEquals(1, attempts)
+        assertArrayEquals(prior, file.readBytes()); assertEquals(1L, success(store().status()).revision)
+        val afterRename = AndroidWebSearchCredentialStore(context, file, alias,
+            syncParent = { attempts++; throw java.io.SyncFailedException("controlled") })
+        assertSame(CredentialResult.Failure, afterRename.replace("replacement".toCharArray()))
+        assertEquals(2, attempts)
+        val actual = success(store().status())
+        assertEquals(2L, actual.revision); assertTrue(actual.configured)
+        assertSame(CredentialResult.Failure, afterRename.delete())
+        assertEquals(3, attempts)
+        val tombstone = success(store().status())
+        assertEquals(3L, tombstone.revision); assertFalse(tombstone.configured)
+        assertEquals(4L, success(store().replace("fresh-consent-key".toCharArray())).revision)
+    }
+
+    @Test fun syncOrderingUsesActualDescriptorsBeforeSuccessAndDelete() {
+        val phases = ArrayList<String>()
+        val durable = AndroidWebSearchCredentialStore(context, file, alias,
+            syncFile = { descriptor -> assertTrue(descriptor.valid()); descriptor.sync(); phases.add("data") },
+            syncParent = { directory ->
+                assertTrue(file.isFile); phases.add("renamed")
+                val fd = android.system.Os.open(directory.path,
+                    android.system.OsConstants.O_RDONLY or android.system.OsConstants.O_DIRECTORY, 0)
+                try { android.system.Os.fsync(fd); phases.add("directory") } finally { android.system.Os.close(fd) }
+            })
+        success(durable.replace("synthetic".toCharArray()))
+        assertEquals(listOf("data", "renamed", "directory"), phases)
+        phases.clear()
+        assertFalse(success(durable.delete()).configured)
+        assertEquals(listOf("data", "renamed", "directory"), phases)
+    }
+    @Test fun authenticatedMaximumRevisionCannotWrapOrOverwrite() {
+        success(store().replace("test".toCharArray()))
+        val key = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(alias, null)
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+        val aad = ByteBuffer.allocate(17).putInt(0x53574331).putInt(1).putLong(Long.MAX_VALUE).put(1.toByte()).array()
+        cipher.updateAAD(aad)
+        val encrypted = cipher.doFinal("test".toByteArray(Charsets.US_ASCII))
+        val bytes = ByteBuffer.allocate(25 + cipher.iv.size + encrypted.size)
+            .put(aad).putInt(cipher.iv.size).putInt(encrypted.size).put(cipher.iv).put(encrypted).array()
+        file.writeBytes(bytes)
+        assertEquals(Long.MAX_VALUE, success(store().status()).revision)
+        assertSame(CredentialResult.Failure, store().replace("new-test".toCharArray()))
+        assertSame(CredentialResult.Failure, store().delete())
+        assertArrayEquals(bytes, file.readBytes())
+    }
+
 }
