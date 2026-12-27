@@ -57,6 +57,110 @@ class VoiceAdmissionTraceTest {
         try { body(LlmFixture(coordinator, engine, gate, prompts, factories)) }
         finally { engine.release.countDown(); try { coordinator.shutdownForTests() } finally { dir.deleteRecursively() } }
     }
+    private class EdgeEngine(val edge: Int) : LocalLlmCoordinator.Engine {
+        val factoryEntered = CountDownLatch(1); val factoryRelease = CountDownLatch(if (edge == 1) 1 else 0)
+        val loadEntered = CountDownLatch(1); val loadRelease = CountDownLatch(if (edge == 2) 1 else 0)
+        val generateEntered = CountDownLatch(1); val generateRelease = CountDownLatch(if (edge == 3) 1 else 0)
+        val closeEntered = CountDownLatch(1); val closeRelease = CountDownLatch(if (edge == 2) 1 else 0)
+        val cancelled = CountDownLatch(1)
+        val factories = AtomicInteger(); val creates = AtomicInteger(); val loads = AtomicInteger()
+        val generates = AtomicInteger(); val cancels = AtomicInteger(); val closes = AtomicInteger()
+        override fun create(): Long { creates.incrementAndGet(); return 17L }
+        override fun load(handle: Long, path: String): Boolean { loads.incrementAndGet(); loadEntered.countDown(); check(loadRelease.await(5, TimeUnit.SECONDS)); return true }
+        override fun generate(handle: Long, prompt: ByteArray, callback: (ByteArray) -> Unit): Int { generates.incrementAndGet(); generateEntered.countDown(); check(generateRelease.await(5, TimeUnit.SECONDS)); return 0 }
+        override fun cancel(handle: Long) { cancels.incrementAndGet(); cancelled.countDown() }
+        override fun close(handle: Long) { closes.incrementAndGet(); closeEntered.countDown(); check(closeRelease.await(5, TimeUnit.SECONDS)) }
+        fun releaseAll() { factoryRelease.countDown(); loadRelease.countDown(); generateRelease.countDown(); closeRelease.countDown() }
+    }
+    private fun verifyWorkerCancellationEdges() {
+        for (edge in 0..3) observed { trace ->
+            review(trace)
+            val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+            val dir = Files.createTempDirectory(app.cacheDir.toPath(), "admission55-edge-").toFile()
+            val bytes = byteArrayOf(1, 2, 3)
+            val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            val store = LocalModelStore(dir, LocalModelStore.Spec(3, hash))
+            store.modelFile.writeBytes(bytes)
+            val engine = EdgeEngine(edge)
+            val coordinator = LocalLlmCoordinator(app, store, engineFactory = {
+                engine.factories.incrementAndGet(); engine.factoryEntered.countDown()
+                check(engine.factoryRelease.await(5, TimeUnit.SECONDS)); engine
+            }, deadlineMillis = if (edge == 3) 40L else LocalAnswerPolicy.DEADLINE_MILLIS, inference = InferenceOwnership())
+            val queueEntered = CountDownLatch(1); val queueRelease = CountDownLatch(1)
+            val blockerFailure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+            try {
+                val owner = coordinator.subscribe { _, _ -> }
+                if (edge == 0) {
+                    // Test-only reflection queues before the actual request; no production seam.
+                    val field = LocalLlmCoordinator::class.java.getDeclaredField("worker").apply { isAccessible = true }
+                    val worker = field.get(coordinator) as java.util.concurrent.ExecutorService
+                    worker.execute {
+                        try { queueEntered.countDown(); check(queueRelease.await(5, TimeUnit.SECONDS)) }
+                        catch (failure: Throwable) { blockerFailure.set(failure) }
+                    }
+                    assertTrue(queueEntered.await(5, TimeUnit.SECONDS))
+                }
+                if (edge == 3) {
+                    // Admit on main, then let the engine reach generate before dispatching its queued deadline.
+                    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                        assertTrue(coordinator.answer(owner, "Синтетический вопрос", trace, -7))
+                        assertTrue(engine.generateEntered.await(5, TimeUnit.SECONDS))
+                    }
+                    assertTrue(engine.cancelled.await(5, TimeUnit.SECONDS))
+                    engine.generateRelease.countDown()
+                } else {
+                    assertTrue(coordinator.answer(owner, "Синтетический вопрос", trace, -7))
+                    if (edge == 1) assertTrue(engine.factoryEntered.await(5, TimeUnit.SECONDS))
+                    if (edge == 2) assertTrue(engine.loadEntered.await(5, TimeUnit.SECONDS))
+                    coordinator.cancel(if (edge == 1) null else owner,
+                        if (edge == 1) VoiceAdmissionReason.EXTERNAL_CANCEL else VoiceAdmissionReason.USER_CANCEL, trace, -7)
+                    queueRelease.countDown(); engine.factoryRelease.countDown(); engine.loadRelease.countDown()
+                    if (edge == 2) {
+                        assertTrue(engine.closeEntered.await(5, TimeUnit.SECONDS))
+                        assertTrue(coordinator.snapshot().busy)
+                        assertFalse(coordinator.answer(owner, "Нельзя начать до close", trace, -7))
+                        assertEquals(1, engine.closes.get())
+                        assertEquals(0, engine.generates.get())
+                        engine.closeRelease.countDown()
+                    }
+                }
+                coordinator.workerBarrierForTests()
+                assertNull(blockerFailure.get())
+                assertFalse(coordinator.snapshot().busy)
+                assertEquals(LocalLlmCoordinator.Status.CANCELLED, coordinator.snapshot().status)
+                val records = VoiceAdmissionTrace.snapshot(trace).records
+                fun at(event: VoiceAdmissionEvent, stage: VoiceAdmissionStage): Int = records.indexOfFirst { it.event == event && it.stage == stage }.also { assertTrue("Missing controlled milestone", it >= 0) }
+                val reason = when (edge) { 1 -> VoiceAdmissionReason.EXTERNAL_CANCEL; 3 -> VoiceAdmissionReason.DEADLINE; else -> VoiceAdmissionReason.USER_CANCEL }
+                val cancellation = records.single { it.event == VoiceAdmissionEvent.CANCEL && it.reason == reason && it.current == true }
+                assertEquals(-7, cancellation.host)
+                if (edge == 0) {
+                    assertTrue(cancellation.seq < records[at(VoiceAdmissionEvent.WORKER, VoiceAdmissionStage.ENTER)].seq)
+                    assertTrue(at(VoiceAdmissionEvent.WORKER, VoiceAdmissionStage.ENTER) < at(VoiceAdmissionEvent.VERIFY, VoiceAdmissionStage.BEGIN))
+                    assertTrue(records.any { it.event == VoiceAdmissionEvent.VERIFY && it.reason == VoiceAdmissionReason.CANCELLED_CHECK && it.result == VoiceAdmissionResult.CANCELLED })
+                    assertEquals(0, engine.factories.get()); assertEquals(0, engine.creates.get()); assertEquals(0, engine.closes.get())
+                    assertFalse(records.any { it.event == VoiceAdmissionEvent.FACTORY || it.event == VoiceAdmissionEvent.CREATE })
+                } else {
+                    assertEquals(1, engine.factories.get()); assertEquals(1, engine.creates.get()); assertEquals(1, engine.closes.get())
+                    assertTrue(engine.cancels.get() > 0)
+                    if (edge == 1) {
+                        assertTrue(records[at(VoiceAdmissionEvent.FACTORY, VoiceAdmissionStage.ENTER)].seq < cancellation.seq)
+                        assertTrue(cancellation.seq < records[at(VoiceAdmissionEvent.FACTORY, VoiceAdmissionStage.EXIT)].seq)
+                        assertTrue(at(VoiceAdmissionEvent.FACTORY, VoiceAdmissionStage.EXIT) < at(VoiceAdmissionEvent.CREATE, VoiceAdmissionStage.ENTER))
+                        assertEquals(0, engine.loads.get())
+                    } else {
+                        assertEquals(1, engine.loads.get())
+                        assertTrue(at(VoiceAdmissionEvent.LOAD, VoiceAdmissionStage.BEGIN) < at(VoiceAdmissionEvent.LOAD, VoiceAdmissionStage.END))
+                    }
+                    if (edge != 3) assertTrue(records.any { it.stage == VoiceAdmissionStage.CHECK_CANCEL && it.cancelled == true })
+                }
+                assertEquals(if (edge == 3) 1 else 0, engine.generates.get())
+                assertEquals(0, VoiceAdmissionTrace.snapshot(trace).dropped)
+            } finally {
+                queueRelease.countDown(); engine.releaseAll()
+                try { coordinator.shutdownForTests() } finally { dir.deleteRecursively() }
+            }
+        }
+    }
     @Test fun debugOffDoesNotRetainOrEmit() {
         assertNull(VoiceAdmissionTrace.capture()); VoiceAdmissionTrace.mark(null, VoiceAdmissionEvent.CANCEL, VoiceAdmissionOrigin.TEST); assertNull(VoiceAdmissionTrace.capture())
     }
@@ -228,6 +332,7 @@ class VoiceAdmissionTraceTest {
                 }
             }
         }
+        verifyWorkerCancellationEdges()
     }
     @Test fun firstCauseSequencesDoNotInventRootCause() {
         for (reason in listOf(VoiceAdmissionReason.APP_TRIM, VoiceAdmissionReason.AUTHORIZATION, VoiceAdmissionReason.DEADLINE, VoiceAdmissionReason.OWNER_CLEAR, null)) observed { c -> review(c); cancel(c, reason); cancel(c, VoiceAdmissionReason.USER_CANCEL); val s = VoiceAdmissionTrace.finish(c, VoiceAdmissionResult.CANCELLED); assertEquals(reason, s.records.single { it.seq == s.records.last().first_cancel_seq }.reason) }
