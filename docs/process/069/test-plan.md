@@ -1,11 +1,11 @@
-# План независимых проверок #69 — 1.0
+# План независимых проверок #69 — 1.2
 
 ## Версия и независимость
 
 Tester `/root/asr_repeatability_reviewer` не пишет проверяемую реализацию и не принимает собственный план.
-Вход: [S69 1.1](../../specs/069-wake-invocation.md) и [notes](spec-notes.md), writer HEAD `3462c09c2578fbc7896d9237ce5286580dae8392`.
-Spec SHA256 `e82416a2e437534ce26eea1ef6e17b6798c4e364fad1a0be4ecf459d0ce301bd`;
-notes SHA256 `396d8f74eabc30fed0d360db719e8092dcc4c629f44950b98dd1d03b7247aa77`.
+Вход: [S69 1.2](../../specs/069-wake-invocation.md) и [notes](spec-notes.md), writer HEAD `a190343e1b2fc63aef3f6c6d4f560fa3e26ede66`.
+Spec SHA256 `be5e98d9d1ba5e1470985891bad1e310fc5c15015a2c8b82c96cf928f5448c68`;
+notes SHA256 `47835c21c8c5a050af8909f5373a3dc48d000c1c2f07a4a0835df4dfaaf5696a`.
 База `9514a8acc37ae7c5de88e70fd022e2fb2736af92`. AGENTS, tester INSTRUCTIONS/TOOLS и шаблон прочитаны.
 NOT EXECUTED / NOT ACCEPTED. Полный коммит плана фиксирует root после коммита; отдельный reviewer принимает точные байты обоих документов до кода.
 
@@ -28,7 +28,7 @@ AllFacts: resumed/unlocked/interactive/permissionsReady/notificationsReady/heads
 quarantined/knownInterruption=false; targetResumed/trustedTargetAck=true. Все 12 аргументов явные, без defaults.
 
 - C01: default EMPTY/null/null; begin1 → ARMED/1/null, begin2 отзывает прежний token/reservation. Отдельно 0, -1, same/lower g → DENIED/REVOKED с прежним accepted g и reads0; fresh invalid g сохраняет null. Long.MAX_VALUE допустим последним g, повтор MAX отвергнут без wrap. Valid begin с clock failure не меняет прежний g. ERROR sticky, в том числе для нового valid begin и revoke.
-- C01 API: Invocation final, не data class, нет публичного constructor/copy/factory/id/mutable fields/field equality/serialization. Snapshot tokenless и immutable; policy проверяет текущую identity и owner-instance/generation. Это audit API usage, не защита от hostile reflection.
+- C01 API: Invocation — public sealed interface, не final class; выданный Token — private final implementation внутри policy. У caller нет доступного issuer/constructor/copy/id/payload/mutable fields; Token не data class, без field equality/serialization. Только private issuing path policy создаёт выданный Token, без глобальной factory closure. Snapshot tokenless и immutable; policy проверяет текущую identity через `===` и owner-instance/generation. Foreign handle DENIED inert/reads0 в READY и CONSUMED, чужой handle не отзывает собственный token/reserve. Это audit API usage, не защита от hostile reflection; не требовать final у sealed interface.
 - C02: begin1 → recordMatch(1,AUTO,true) → WAIT_CLEANUP. До ack никакая операция не выдаёт Invocation. cleanupConfirmed(1,true,AllFacts) при1000 → ISSUED(token1), READY/1/6000. Duplicate ack не выдаёт второй token и не меняет expiry; stale g и phase-ineligible callbacks inert.
 - C02: current ARMED listening=false → DENIED, snapshot прежний, reads0; повторный match после accepted match также inert/reads0. cleanup false → sticky ERROR/null expiry; поздний true ack, новый begin и revoke не снимают ERROR. Stop/revoke перед ack запрещает выдачу. Supplied success означает внешний своевременный cleanup ack, а не доказанный lease release.
 - C03: на issuance, consume и authorizeBegin отдельно изменить каждый из восьми positive facts на false и каждую из двух hazards на true. Текущая допустимая операция → DENIED/REVOKED/null expiry; восстановление facts не возвращает token/reserve. Не заменять таблицу общим all-false case.
@@ -48,10 +48,16 @@ quarantined/knownInterruption=false; targetResumed/trustedTargetAck=true. Все
 
 ## Выполнение и пределы
 
-До кода независимый reviewer принимает S69 1.1 и этот план. Отсутствие нового класса не RED; для найденного существующего дефекта нужен настоящий исходный контрпример, а не намеренно сломанный новый adapter.
+До кода независимый reviewer принимает S69 1.2 и этот план. Отсутствие нового класса не RED; для найденного существующего дефекта нужен настоящий исходный контрпример, а не намеренно сломанный новый adapter.
 После реализации root снимает inventory прежних core tests на базе и запускает target: `./gradlew --no-daemon :core:test --tests 'com.samantha.core.WakeInvocationPolicyTest'`.
 Затем root запускает `./gradlew --no-daemon :core:test :core:jacocoTestCoverageVerification` и обязательные repository checks/Android gates/собственный CI точного candidate по процессу проекта, без снижения порогов.
 Tester независимо сверяет exact SHA, реальные команды/exit/log/XML IDs, cases C01–C06 и старый inventory; первичный отказ и GREEN хранятся отдельно. Source audit дополняет, но не заменяет runtime обязательных unit cases.
 Среда — закреплённые версии проекта, fake clock без реального ожидания TTL. Здесь выполнена только подготовка документов, а не продуктовые проверки. Непроверенный обязательный case блокирует приёмку.
 Supplied facts/cleanup ack не доказывают платформенные права, физический cleanup или доверие caller; serialized API не обещает thread safety и atomicity core→Android.
 Полные S52/P52, keyword/native provenance, cleanup5s, target ack1s, trusted navigation, NotificationOffer60s, ASUS/BT/battery остаются открытыми. Срез #69 не закрывает родителя и аппаратные AC.
+
+## Изменение 1.2 до возобновления реализации
+
+Реальный compiler blocker private nested factory сохранён отдельно интегратором; это не runtime RED поведения policy. S69 1.2 меняет только представление handle/issued Token; C02–C06, сроки, факты, переходы и oracle ошибок не меняются.
+Независимый reviewer должен заново принять точные S69/P69 1.2 до зависимого изменения кода. Наличие двух untracked файлов разработчика не означает принятия либо разрешения продолжить реализацию; tester их не меняет и не включает в docs commit.
+После принятия root отдельно проверит actual Kotlin compile/API и runtime fixtures на новом exact candidate; прежний compiler failure не выдаётся за исправленный до новых доказательств.
