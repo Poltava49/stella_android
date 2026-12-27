@@ -16,6 +16,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.vosk.LibVosk
 import org.vosk.Model
 
 /** Temporary exact-ABI metadata observation; no speech or recognizer. */
@@ -33,12 +34,62 @@ class VoskNativeObservationTest {
     private fun gate(abi: Boolean, sha: String, schema: String, sdk: Int, size: Int, little: Boolean) {
         valid(abi && sha == SO && schema == CONTRACT && sdk == 33 && size == 8 && little)
     }
-    private data class Region(val start: Long, val end: Long, val readable: Boolean)
-    private fun maps() = File("/proc/self/maps").readLines().map { line ->
-        val fields = line.split(Regex("\\s+"), limit = 3)
+    private var stage = "guards"
+    private sealed interface MapRow
+    private data class Region(val start: Long, val end: Long, val readable: Boolean) : MapRow
+    private object ExcludedHighRange : MapRow
+    private data class Invalid(val reason: String) : MapRow
+    private fun parseMap(line: String): MapRow {
+        if (line.length > 4096) return Invalid("line")
+        val fields = line.trim().split(Regex("\\s+"), limit = 3)
+        if (fields.size < 2) return Invalid("fields")
         val range = fields[0].split('-')
-        Region(range[0].toLong(16), range[1].toLong(16), fields[1].startsWith('r'))
+        if (range.size != 2 || range.any { !it.matches(Regex("[0-9a-fA-F]{1,16}")) }) return Invalid("range")
+        if (!fields[1].matches(Regex("[r-][w-][x-][ps]"))) return Invalid("permissions")
+        val start = java.lang.Long.parseUnsignedLong(range[0], 16)
+        val end = java.lang.Long.parseUnsignedLong(range[1], 16)
+        if (java.lang.Long.compareUnsigned(end, start) <= 0) return Invalid("order")
+        if (start < 0) return ExcludedHighRange
+        if (end < 0) return Invalid("crossing")
+        return Region(start, end, fields[1][0] == 'r')
     }
+    private fun parsedMaps(lines: List<String>): List<Region> = lines.mapNotNull { line ->
+        when (val row = parseMap(line)) {
+            is Region -> row
+            ExcludedHighRange -> null
+            is Invalid -> error("Invalid maps")
+        }
+    }
+    private fun maps(): List<Region> {
+        val caller = stage
+        stage = "mapsparse"
+        val result = parsedMaps(File("/proc/self/maps").readLines())
+        stage = caller
+        return result
+    }
+    private fun covered(address: Long, size: Long, regions: List<Region>): Boolean {
+        var cursor = address
+        val end = address + size
+        for (region in regions.sortedBy { it.start }) {
+            if (region.end <= cursor) continue
+            if (region.start > cursor || !region.readable) break
+            cursor = minOf(end, region.end)
+            if (cursor == end) break
+        }
+        return cursor == end
+    }
+    private fun category(problem: Throwable): String = when (problem) {
+        is UnsatisfiedLinkError -> "UnsatisfiedLinkError"
+        is ExceptionInInitializerError -> "ExceptionInInitializerError"
+        is NumberFormatException -> "NumberFormatException"
+        is SecurityException -> "SecurityException"
+        is java.util.concurrent.CancellationException -> "CancellationException"
+        is IllegalStateException -> "IllegalStateException"
+        is java.io.IOException -> "IOException"
+        is org.json.JSONException -> "JSONException"
+        else -> "Other"
+    }
+    private fun retainFirstFailure(previous: String?, at: String, problem: Throwable) = previous ?: "$at:${category(problem)}"
     private fun add(a: Long, b: Long): Long { valid(a > 0 && b >= 0 && a <= Long.MAX_VALUE - b); return a + b }
     private class Reader(val readable: (Long, Long) -> Boolean, val byte: (Long, Int) -> Long, val stop: () -> Unit) {
         private val owner = Thread.currentThread()
@@ -113,6 +164,40 @@ class VoskNativeObservationTest {
         var closes = 0
         rejected { try { error("Lifecycle") } finally { closes++; closed.live = false } }
         rejected { closed.read(8, 8) }; valid(closes == 1 && closed.reads == 0)
+        val high = "ffffffffff600000-ffffffffff601000 r-xp"
+        val low = "0-20 r--p"
+        valid(parseMap(high) === ExcludedHighRange)
+        valid(parseMap("0-7fffffffffffffff ---p") is Region)
+        valid(parseMap("7ffffffffffffffe-7fffffffffffffff r--s") is Region)
+        val regions = parsedMaps(listOf(high, low))
+        valid(regions.size == 1 && covered(8, 8, regions))
+        valid(!covered(8, 40, regions))
+        valid(covered(8, 32, parsedMaps(listOf("0-20 r--p", "20-30 r--p"))))
+        valid(!covered(8, 32, parsedMaps(listOf(low, "20-30 ---p"))))
+        valid(!covered(8, 32, parsedMaps(listOf(low, "28-30 r--p"))))
+        for (line in listOf("", "-1-2 r--p", "1-1 r--p", "2-1 r--p", "1-2-3 r--p",
+            "g-2 r--p", "1-10000000000000000 r--p", "1-2 rwp", "1-2 rwxpq", "1-2 rwxq",
+            "7fffffffffffffff-8000000000000000 r--p", "ffffffffffffffff-8000000000000000 r--p",
+            "ffffffffff600000-ffffffffff601000 xxxx", "x".repeat(4097))) {
+            valid(parseMap(line) is Invalid)
+            rejected { parsedMaps(listOf(line)) }
+        }
+        val exceptions = listOf(
+            UnsatisfiedLinkError("private") to "UnsatisfiedLinkError",
+            ExceptionInInitializerError("private") to "ExceptionInInitializerError",
+            NumberFormatException("private") to "NumberFormatException",
+            SecurityException("private") to "SecurityException",
+            java.util.concurrent.CancellationException("private") to "CancellationException",
+            IllegalStateException("private") to "IllegalStateException",
+            java.io.IOException("private") to "IOException",
+            org.json.JSONException("private") to "JSONException",
+            RuntimeException("private", Throwable("private")) to "Other")
+        for ((exception, expected) in exceptions) {
+            valid(category(exception) == expected)
+            val primary = retainFirstFailure(null, "voskload", exception)
+            valid(primary == "voskload:$expected")
+            valid(retainFirstFailure(primary, "cleanup", RuntimeException("private")) == primary)
+        }
         println("SAMANTHA_NATIVE_OBSERVATION_GUARDS verified")
     }
 
@@ -121,7 +206,6 @@ class VoskNativeObservationTest {
         var owned: File? = null
         var complete = false
         var failure = false
-        var stage = "guards"
         var firstFailure: String? = null
         try {
             negatives(); cancelled()
@@ -157,33 +241,31 @@ class VoskNativeObservationTest {
                     valid(hash(output.readBytes()) == if (variant == 1 && name == CONF) derivedSha else entry.getString("sha256"))
                 }
             }
-            stage = "symbols"
-            val library = NativeLibrary.getInstance("vosk")
+            stage = "voskload"
+            val library = NativeLibrary.getInstance("vosk", LibVosk::class.java.classLoader)
+            stage = "vtable"
             val vtable = library.getGlobalVariableAddress("_ZTVN5kaldi5nnet323GeneralDropoutComponentE")
+            stage = "setter"
             val setter = library.getFunction("_ZN5kaldi5nnet318SetDropoutTestModeEbPNS0_4NnetE")
+            stage = "dlload"
             val dladdr = NativeLibrary.getInstance("dl").getFunction("dladdr")
             fun base(symbol: Pointer): Long = Memory(32).use { out ->
                 out.clear(); valid(dladdr.invokeInt(arrayOf(symbol, out)) != 0)
                 Pointer.nativeValue(out.getPointer(8)).also { valid(it > 0) }
             }
+            stage = "dladdr"
             val module = base(vtable); valid(base(setter) == module)
+            stage = "modulegate"
             valid(Pointer.nativeValue(vtable) == add(module, 0x9ca130) && Pointer.nativeValue(setter) == add(module, 0x74bab0))
             fun reader(): Reader = Reader({ address, size ->
-                var cursor = address
-                val end = address + size
-                for (region in maps().sortedBy { it.start }) {
-                    if (region.end <= cursor) continue
-                    if (region.start > cursor || !region.readable) break
-                    cursor = minOf(end, region.end)
-                    if (cursor == end) break
-                }
-                cursor == end
+                covered(address, size, maps())
             }, { address, size ->
                 val ptr = Pointer(address)
                 when (size) { 8 -> ptr.getLong(0); 4 -> ptr.getInt(0).toLong() and 0xffffffffL; else -> ptr.getByte(0).toLong() and 255L }
             }, { cancelled() })
             reader().span(Pointer.nativeValue(vtable), 24, 8)
             reader().span(Pointer.nativeValue(setter), 1)
+            stage = "header"
             emit(JSONObject().put("kind", "header").put("runtime", "com.alphacephei:vosk-android:0.3.75@aar")
                 .put("aarSha", AAR).put("nativeSha", nativeSha).put("sdk", Build.VERSION.SDK_INT)
                 .put("abis", JSONArray(Build.SUPPORTED_ABIS.toList())).put("pointerBytes", Native.POINTER_SIZE)
@@ -217,21 +299,14 @@ class VoskNativeObservationTest {
             complete = true
         } catch (problem: Throwable) {
             failure = true
-            val category = when (problem) {
-                is SecurityException -> "SecurityException"
-                is java.util.concurrent.CancellationException -> "CancellationException"
-                is IllegalStateException -> "IllegalStateException"
-                is java.io.IOException -> "IOException"
-                else -> "Other"
-            }
-            firstFailure = "$stage:$category"
+            firstFailure = retainFirstFailure(firstFailure, stage, problem)
             println("SAMANTHA_NATIVE_OBSERVATION_FAILURE $firstFailure")
         }
         finally {
             val removed = try { owned?.let { it.deleteRecursively() && !it.exists() } ?: true } catch (_: Throwable) { false }
             if (!removed) {
                 failure = true
-                if (firstFailure == null) firstFailure = "cleanup:Other"
+                firstFailure = retainFirstFailure(firstFailure, "cleanup", RuntimeException())
                 println("SAMANTHA_NATIVE_OBSERVATION_CLEANUP_FAILURE")
             }
             emit(JSONObject().put("kind", "summary").put("status", if (failure) "INVALID" else "OBSERVED")

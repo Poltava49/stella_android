@@ -1,4 +1,4 @@
-name: Vosk native observation
+name: Vosk native bootstrap observation
 'on':
   workflow_dispatch: null
 permissions:
@@ -37,7 +37,7 @@ jobs:
     - if: always()
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
-        name: samantha-native-observation
+        name: samantha-native-observation-v3
         path: 'app/build/ui-screenshots/
 
           app/build/reports/androidTests/
