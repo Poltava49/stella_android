@@ -1,7 +1,7 @@
-# План проверки alpha memory journey #60 — 1.0
+# План проверки alpha memory journey #60 — 1.1
 
 Tester `/root/asr_repeatability_reviewer` не пишет проверяемый test и не принимает свой план.
-Вход: [spec 1.0](../../specs/060-alpha-memory.md) и [audit](scenario-audit.md), commit `58c2161a2406c1a018ecba2602aa08c904372efb`; база main `9b153ba84e3866496f8857dd0050b9a6685c63eb`.
+Вход: [spec 1.1](../../specs/060-alpha-memory.md) и [audit](scenario-audit.md), commit `7f5fa04c20ce7a940c732a9e165265679511ef03`; база main `9b153ba84e3866496f8857dd0050b9a6685c63eb`.
 AGENTS/tester INSTRUCTIONS/TOOLS и шаблон прочитаны. NOT EXECUTED / NOT ACCEPTED; отдельный reviewer принимает exact docs commits/SHA-256 до кода.
 Только будущий новый AlphaMemoryJourneyTest.kt, без product/core/старых tests/workflow/timeout/pins/guards изменений. Gap — связное покрытие, не доказанный дефект; missing class не RED.
 
@@ -41,8 +41,9 @@ Assertions снимаются после наблюдаемого completion, н
 ## Команды и независимая поставка
 
 До реализации reviewer принимает exact spec/audit/этот plan; root выдаёт code authorization. Fresh inventory baseline Android IDs фиксируется до изменений, старые UI tests не заменяются journey.
-После создания класса root компилирует exact candidate; targeted runner: `./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.samantha.assistant.AlphaMemoryJourneyTest`.
+После создания класса root компилирует exact candidate и выполняет обязательную CI с неизменённой full UI Orchestrator suite. Локального эмулятора нет; class может исполниться в existing full suite, отдельный filtered run необязателен. При наличии окружения optional selector: `./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.samantha.assistant.AlphaMemoryJourneyTest`.
 Tester source review проверяет один launcher launch, реальные navigation/repository/controllers, отсутствие seed/bypass/AndroidSpeechDriver и finally resets; после run сам читает raw XML/logs/реальные assertions/counters для exact SHA.
+Доказательство #60: XML нового метода exact candidate с 0 failures/errors/skips, всеми обязательными checkpoints и raw logs. Отказ full suite, включая #59, сохраняется отдельно; PASS нового метода не означает whole-candidate PASS.
 Full обязательные проверки/own CI/merge и postmerge организует root по действующим правилам. Здесь команды продукта/build/CI не запускались.
 Сохранить первый actual failure XML/log/причину; при product-дефекте остановить test-only scope до отдельного согласования, не ослаблять asserts/guards/старые tests. Скриншот не заменяет assertions.
 Fake ASR/TTS/API33 journey не принимает native Vosk/микрофон/BT/ASUS/другие устройства/main-H/#51/#52; соответствующие AC открыты. Plan не объявляет product-ready/PASS.
