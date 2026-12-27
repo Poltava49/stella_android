@@ -63,6 +63,7 @@ private class MemoryProbeRequest {
 internal class MemoryProbeSession(
     val epoch: Long, val pid: Int, val gen: Int, private val clock: MemoryProbeClock,
     private val provider: MemoryProbeProvider, initialRequests: Int = 0, initialDropped: Int = 0,
+    private val requestAdmissionForTests: (() -> Unit)? = null,
 ) {
     private val slots = Array(64) { MemoryProbeSlot() }
     private val requests = Array(16) { MemoryProbeRequest() }
@@ -70,6 +71,7 @@ internal class MemoryProbeSession(
     private val stopped = AtomicBoolean(false)
     private val frozen = AtomicBoolean(false)
     private val dropped = AtomicInteger(initialDropped)
+    private val requestAdmissions = AtomicInteger(0)
     private val requestCount = AtomicInteger(initialRequests)
     private val stages = AtomicInteger(0)
     private val active = AtomicInteger(0)
@@ -119,7 +121,20 @@ internal class MemoryProbeSession(
         finally { writing.set(false); changed.release() }
     }
     fun request(token: Long) {
-        if (!matches(token) || frozen.get() || stopped.get()) return
+        var admitted = false
+        repeat(4) {
+            if (!admitted) {
+                val state = requestAdmissions.get()
+                if (state < 0) return
+                if (state == Int.MAX_VALUE) { drop(); return }
+                admitted = requestAdmissions.compareAndSet(state, state + 1)
+            }
+        }
+        if (!admitted) { drop(); return }
+        try {
+        if (!matches(token)) return
+        if (frozen.get() || stopped.get()) { drop(); return }
+        requestAdmissionForTests?.invoke()
         val seq = (token and 255).toInt()
         val marker = slots[seq - 1]
         if (!marker.ready.get() || marker.request != null) return
@@ -142,8 +157,10 @@ internal class MemoryProbeSession(
         val index = requestCount.getAndUpdate { if (it < 16) it + 1 else it }
         if (index >= requests.size) { drop(); limitMarker(seq, null); return }
         val entry = requests[index]; entry.marker = seq; entry.start = null
+        if (frozen.get() || stopped.get()) { drop(); return }
         if (active.compareAndSet(0, index + 1) || pending.compareAndSet(0, index + 1)) wake.release()
         else { entry.limited.set(true); drop(); limitMarker(seq, null) }
+        } finally { requestAdmissions.decrementAndGet(); changed.release() }
     }
     private fun limitMarker(seq: Int, start: Long?) {
         val marker = slots[seq - 1]
@@ -194,17 +211,17 @@ internal class MemoryProbeSession(
         }
         return true
     }
-    fun hasExited(): Boolean = exited.count == 0L && !writing.get()
+    fun hasExited(): Boolean = exited.count == 0L && !writing.get() && (requestAdmissions.get() and Int.MAX_VALUE) == 0
     fun awaitExited(timeoutMillis: Long): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis.coerceIn(0, 1000))
         if (!exited.await(timeoutMillis.coerceIn(0, 1000), TimeUnit.MILLISECONDS)) return false
-        while (writing.get()) {
+        while (writing.get() || (requestAdmissions.get() and Int.MAX_VALUE) != 0) {
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0 || !changed.tryAcquire(remaining, TimeUnit.NANOSECONDS)) return false
         }
         return true
     }
-    fun stop() { stopped.set(true); frozen.set(true); wake.release() }
+    fun stop() { requestAdmissions.getAndUpdate { it or Int.MIN_VALUE }; stopped.set(true); frozen.set(true); wake.release() }
     fun recordsForTests(): List<MemoryProbeRecord> {
         val copied = ArrayList<MemoryProbeRecord>(64)
         for (index in 0 until count.coerceAtMost(64)) {
@@ -215,22 +232,26 @@ internal class MemoryProbeSession(
     }
     fun finish(): MemoryProbeSnapshot {
         val idle = try { awaitIdle(1000) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); false }
+        val admissionsAtFreeze = requestAdmissions.getAndUpdate { it or Int.MIN_VALUE }
         stopped.set(true)
-        if (!idle) {
+        val idleAtFreeze = idle && active.get() == 0 && pending.get() == 0
+        if (!idleAtFreeze) {
             for (index in intArrayOf(active.get(), pending.get())) if (index != 0) {
                 val entry = requests[index - 1]
                 if (entry.limited.compareAndSet(false, true)) { drop(); limitMarker(entry.marker, entry.start) }
             }
         }
         frozen.set(true)
-        val producerInFlight = writing.get()
+        val producerInFlight = writing.get() || (admissionsAtFreeze and Int.MAX_VALUE) != 0
         wake.release()
         val copied = ArrayList<MemoryProbeRecord>(64)
         for (index in 0 until count.coerceAtMost(64)) {
             if (!slots[index].ready.get()) break
             copied.add(slots[index].copy())
         }
-        val incomplete = !idle || producerInFlight || copied.size != count || dropped.get() > 0
+        val sampledRequests = copied.mapNotNull { it.request }.distinct().size
+        val unaccountedRequest = sampledRequests < requestCount.get().coerceAtMost(16)
+        val incomplete = !idleAtFreeze || producerInFlight || unaccountedRequest || copied.size != count || dropped.get() > 0
         return MemoryProbeSnapshot(pid, copied.toList(), dropped.get(), incomplete)
     }
 }
@@ -307,13 +328,14 @@ internal object MemoryResourceProbe {
         return armForTests(AndroidMemoryProbeProvider(context.applicationContext), clock, gen, Process.myPid())
     }
     fun armForTests(provider: MemoryProbeProvider, clock: MemoryProbeClock, gen: Int = 1, pid: Int = 123,
-        initialRequests: Int = 0, initialDropped: Int = 0): Boolean = synchronized(this) {
+        initialRequests: Int = 0, initialDropped: Int = 0,
+        requestAdmissionForTests: (() -> Unit)? = null): Boolean = synchronized(this) {
         require(initialRequests in 0..16 && initialDropped >= 0)
         val old = retiring
         if (old != null && !old.hasExited()) return@synchronized false
         retiring = null
         if (active != null || gen <= 0 || pid <= 0 || epoch == Long.MAX_VALUE.ushr(8)) return@synchronized false
-        val session = MemoryProbeSession(++epoch, pid, gen, clock, provider, initialRequests, initialDropped)
+        val session = MemoryProbeSession(++epoch, pid, gen, clock, provider, initialRequests, initialDropped, requestAdmissionForTests)
         active = session
         try { session.startWorker(); starts++; true } catch (_: Throwable) { active = null; false }
     }

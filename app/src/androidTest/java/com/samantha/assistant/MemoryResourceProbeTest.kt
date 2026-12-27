@@ -202,6 +202,24 @@ class MemoryResourceProbeTest {
             assertEquals(before, MemoryResourceProbeAssertions.lines(frozen))
             assertTrue(MemoryResourceProbe.recordsForTests().isEmpty())
         } finally { release.countDown(); MemoryResourceProbe.disarm() }
+        assertTrue(MemoryResourceProbe.awaitRetirementForTests())
+        val admissionEntered = CountDownLatch(1); val admissionRelease = CountDownLatch(1)
+        val producerDone = CountDownLatch(1); val sampleCalls = AtomicInteger()
+        assertTrue(MemoryResourceProbe.armForTests(MemoryProbeProvider { sampleCalls.incrementAndGet(); metrics }, Clock(),
+            requestAdmissionForTests = { admissionEntered.countDown(); check(admissionRelease.await(5, TimeUnit.SECONDS)) }))
+        val trimToken = MemoryResourceProbe.applicationTrim(10)
+        val producer = Thread { try { MemoryResourceProbe.afterApplicationTrim(trimToken) } finally { producerDone.countDown() } }
+        try {
+            producer.start(); assertTrue(admissionEntered.await(5, TimeUnit.SECONDS))
+            val snapshot = checkNotNull(MemoryResourceProbe.finish())
+            assertTrue(snapshot.truncated)
+            val before = MemoryResourceProbeAssertions.lines(snapshot)
+            assertFalse(MemoryResourceProbe.armForTests(MemoryProbeProvider { metrics }, Clock()))
+            admissionRelease.countDown(); assertTrue(producerDone.await(5, TimeUnit.SECONDS))
+            assertTrue(MemoryResourceProbe.awaitRetirementForTests())
+            assertEquals(0, sampleCalls.get())
+            assertEquals(before, MemoryResourceProbeAssertions.lines(snapshot))
+        } finally { admissionRelease.countDown(); producer.join(1000); MemoryResourceProbe.disarm() }
     }
 
     @Test fun diagnosticFailuresPreserveOriginalOutcomeAndDisarm() {
