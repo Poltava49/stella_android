@@ -1,0 +1,21 @@
+<resources>
+    <string name="speech_intro">Короткий голосовой результат. Текст заметок не озвучивается.</string>
+    <string name="speech_start">Озвучить результат</string>
+    <string name="speech_stop">Остановить озвучивание</string>
+    <string name="speech_no_headset">Для озвучивания выберите гарнитуру выше.</string>
+    <string name="speech_busy">Аудио ещё занято.</string>
+    <string name="speech_ready">Можно озвучить результат. Автовоспроизведения нет.</string>
+    <string name="speech_initializing">Проверяю локальный русский голос…</string>
+    <string name="speech_connecting">Выбираю маршрут гарнитуры…</string>
+    <string name="speech_speaking">Озвучивание запущено.</string>
+    <string name="speech_stopping">Останавливаю озвучивание…</string>
+    <string name="speech_completed">Озвучивание завершено.</string>
+    <string name="speech_cancelled">Озвучивание отменено.</string>
+    <string name="speech_voice_unavailable">Локальный русский голос недоступен. Проверьте голосовые данные в настройках Android.</string>
+    <string name="speech_timeout">Истёк срок ожидания речи. Останавливаю аудио.</string>
+    <string name="speech_route_error">Маршрут выбранной гарнитуры недоступен. Озвучивание остановлено.</string>
+    <string name="speech_focus_error">Другое приложение запросило звук. Озвучивание остановлено.</string>
+    <string name="speech_access_lost">Доступ к озвучиванию отозван.</string>
+    <string name="speech_engine_error">Движок речи недоступен. Текстовый результат сохранён.</string>
+    <string name="speech_cleanup_error">Остановка аудио не подтверждена. Остановите Саманту через настройки Android, затем запустите снова.</string>
+</resources>

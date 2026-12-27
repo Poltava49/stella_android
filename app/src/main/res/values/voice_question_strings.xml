@@ -1,0 +1,10 @@
+<resources>
+    <string name="voice_question_title">Голосовой вопрос</string>
+    <string name="voice_question_intro">Нажмите «Начать фразу» и задайте вопрос через гарнитуру. До 20 секунд. Проверьте и исправьте текст, затем нажмите «Ответить». Ответ появится здесь. Модель может ошибаться. Вопрос и ответ не сохраняются и не озвучиваются.</string>
+    <string name="voice_question_hint">Распознанный вопрос</string>
+    <string name="voice_question_ask">Ответить</string>
+    <string name="voice_question_review">Проверьте и исправьте вопрос. Модель запустится только после нажатия «Ответить».</string>
+    <string name="voice_question_model_missing">Модель не установлена. Вернитесь в «Локальный ответ» и выберите файл модели. Вопрос пока не отправлен.</string>
+    <string name="voice_question_sent">Вопрос отправлен. Для следующего вопроса начните новую фразу.</string>
+    <string name="inference_cleanup_error">Освобождение ресурсов не подтверждено. Остановите Саманту через настройки Android, затем запустите снова.</string>
+</resources>

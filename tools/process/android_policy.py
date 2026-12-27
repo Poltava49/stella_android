@@ -1,0 +1,135 @@
+"""Static Android gates pinned to the accepted application baseline 757187e."""
+
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+from .common import canonical
+
+MARKERS = ("app/build.gradle.kts", "settings.gradle.kts", "gradlew")
+PYTHON_FILES = "PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_llm_assets.py"
+SOURCES = "checks,tools.process,tools.prepare_asr_assets,tools.prepare_llm_assets"
+RECIPES = {
+    "android-check": "./gradlew --no-daemon :core:test :core:jacocoTestCoverageVerification "
+    ":app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest "
+    ":app:assembleRelease || { cat "
+    "app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt; "
+    "exit 1; }",
+    "ui-check": "@status=0; ./gradlew --no-daemon :app:connectedDebugAndroidTest || status=$$?; mkdir "
+    "-p app/build/ui-screenshots; adb pull /sdcard/Download/samantha-ui "
+    "app/build/ui-screenshots || status=1; exit $$status",
+}
+JOBS = {
+    "android": {
+        "runs-on": "ubuntu-24.04",
+        "steps": [
+            {
+                "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+                "with": {
+                    "persist-credentials": False,
+                    "ref": "${{ github.event.pull_request.head.sha || github.sha }}",
+                },
+            },
+            {"run": "make android-check"},
+            {
+                "if": "always()",
+                "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+                "with": {
+                    "if-no-files-found": "error",
+                    "name": "samantha-audio-debug",
+                    "path": "app/build/outputs/apk/debug/*.apk\n"
+                    "core/build/reports/jacoco/\n"
+                    "app/build/reports/lint-results-debug.html\n",
+                },
+            },
+        ],
+        "timeout-minutes": 25,
+    },
+    "ui": {
+        "runs-on": "ubuntu-24.04",
+        "steps": [
+            {
+                "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+                "with": {
+                    "persist-credentials": False,
+                    "ref": "${{ github.event.pull_request.head.sha || github.sha }}",
+                },
+            },
+            {
+                "name": "Free disposable runner disk space",
+                "run": "sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk",
+            },
+            {
+                "name": "Enable KVM",
+                "run": 'echo \'KERNEL=="kvm", GROUP="kvm", MODE="0666", '
+                'OPTIONS+="static_node=kvm"\' | sudo tee '
+                "/etc/udev/rules.d/99-kvm4all.rules\n"
+                "sudo udevadm control --reload-rules\n"
+                "sudo udevadm trigger --name-match=kvm\n",
+            },
+            {
+                "name": "Build APKs before starting emulator",
+                "run": "./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest",
+            },
+            {
+                "name": "Prepare pinned Qwen only for real JNI test",
+                "run": "CI=true python3 tools/prepare_llm_assets.py --qwen-output "
+                ".llm-cache/qwen-ci.gguf",
+            },
+            {
+                "uses": "reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d",
+                "with": {
+                    "api-level": 33,
+                    "arch": "x86_64",
+                    "disable-animations": True,
+                    "disk-size": "4096M",
+                    "emulator-boot-timeout": 300,
+                    "emulator-options": "-no-window -gpu swiftshader_indirect -noaudio "
+                    "-no-boot-anim -camera-back none -memory 4096",
+                    "script": "adb push .llm-cache/qwen-ci.gguf "
+                    "/data/local/tmp/samantha-qwen-ci.gguf\n"
+                    "adb shell chmod 644 /data/local/tmp/samantha-qwen-ci.gguf\n"
+                    "make ui-check\n",
+                    "target": "google_apis",
+                },
+            },
+            {
+                "if": "always()",
+                "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+                "with": {
+                    "if-no-files-found": "warn",
+                    "name": "samantha-ui-results",
+                    "path": "app/build/ui-screenshots/\n"
+                    "app/build/reports/androidTests/\n"
+                    "app/build/outputs/androidTest-results/\n",
+                },
+            },
+        ],
+        "timeout-minutes": 35,
+    },
+}
+
+
+def valid_jobs(jobs: dict[str, Any]) -> bool:
+    """Require both exact jobs; allow only optional integer fetch-depth zero."""
+    if set(jobs) != {"check", "android", "ui"}:
+        return False
+    for name in JOBS:
+        actual = copy.deepcopy(jobs[name])
+        if type(actual) is not dict:
+            return False
+        steps = actual.get("steps")
+        if type(steps) is not list or not steps or type(steps[0]) is not dict:
+            return False
+        checkout = steps[0].get("with")
+        if type(checkout) is not dict:
+            return False
+        if "fetch-depth" in checkout:
+            depth = checkout.pop("fetch-depth")
+            if type(depth) is not int or depth != 0:
+                return False
+        # JSON encoding distinguishes YAML booleans from integers.
+        if canonical(actual) != canonical(JOBS[name]):
+            return False
+    return True

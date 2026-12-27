@@ -13,3 +13,10 @@ local.properties
 *.db
 .gradle/
 build/
+
+.android-sdk/
+
+.asr-cache/
+
+.llm-cache/
+.cxx/

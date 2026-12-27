@@ -1,0 +1,6 @@
+<resources>
+    <item type="id" name="llm_open_button" />
+    <item type="id" name="llm_install" /><item type="id" name="llm_delete" />
+    <item type="id" name="llm_question" /><item type="id" name="llm_answer" />
+    <item type="id" name="llm_ask" /><item type="id" name="llm_stop" /><item type="id" name="llm_status" />
+</resources>

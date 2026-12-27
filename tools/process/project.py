@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from . import android_policy
 from .common import Failure, canonical, parse_json
 
 OPS = {
@@ -101,7 +102,7 @@ def _registry(data: bytes) -> bool:
     return True
 
 
-def _workflow(data: bytes) -> bool:
+def _workflow(data: bytes, *, android: bool = False) -> bool:
     obj = yaml.load(data, Loader=PolicyLoader)  # noqa: S506 - SafeLoader subclass only.
     if type(obj) is not dict or set(obj) != {"name", "on", "permissions", "jobs"}:
         return False
@@ -145,6 +146,8 @@ def _workflow(data: bytes) -> bool:
         or type(checkout["persist-credentials"]) is not bool
     ):
         return False
+    if android:
+        return android_policy.valid_jobs(jobs)
     for name, extra in jobs.items():
         if name == "check":
             continue
@@ -174,9 +177,10 @@ def _workflow(data: bytes) -> bool:
     return True
 
 
-def _make(data: bytes) -> bool:
+def _make(data: bytes, *, android: bool = False) -> bool:
     targets: dict[str, list[str]] = {}
     current: list[str] = []
+    dependencies: dict[str, list[str]] = {}
     python_scope = False
     phony: set[str] = set()
     for line in data.decode("utf-8").splitlines():
@@ -190,7 +194,7 @@ def _make(data: bytes) -> bool:
             for target in current:
                 targets[target].append(line[1:])
             continue
-        if line == PYTHON_FILES:
+        if line == (android_policy.PYTHON_FILES if android else PYTHON_FILES):
             if python_scope:
                 return False
             python_scope = True
@@ -216,9 +220,13 @@ def _make(data: bytes) -> bool:
             if target.startswith(".") or target in targets:
                 return False
             targets[target] = []
+            dependencies[target] = prerequisites
     check = targets.get("check", [])
     process = targets.get("process-check", [])
-    if not {"setup", "check", "process-check"} <= phony:
+    required_phony = {"setup", "check", "process-check"}
+    if android:
+        required_phony |= {"android-check", "ui-check"}
+    if not required_phony <= phony:
         return False
     if not python_scope or targets.get("setup") != ["uv sync --locked"]:
         return False
@@ -244,9 +252,36 @@ def _make(data: bytes) -> bool:
     required[5] = check[5]
     if check != required:
         return False
+    if android:
+        if set(targets) != {
+            "setup",
+            "format",
+            "check",
+            "process-check",
+            "android-check",
+            "ui-check",
+        }:
+            return False
+        for name, recipe in android_policy.RECIPES.items():
+            if targets[name] != [recipe] or dependencies[name]:
+                return False
+        if (
+            dependencies["setup"]
+            or dependencies["format"] != ["setup"]
+            or dependencies["check"] != ["setup"]
+        ):
+            return False
+        if dependencies["process-check"] not in ([], ["setup"]):
+            return False
+        if targets["format"] != [
+            ".venv/bin/ruff format $(PYTHON_FILES)",
+            ".venv/bin/python checks.py --format",
+        ]:
+            return False
+    sources = android_policy.SOURCES if android else "checks,tools.process"
     return process == [
         ".venv/bin/python -m tools.process.project --repo .",
-        ".venv/bin/coverage run --branch --source=checks,tools.process -m unittest discover -v",
+        f".venv/bin/coverage run --branch --source={sources} -m unittest discover -v",
     ]
 
 
@@ -254,10 +289,26 @@ def validate_project(root: Path) -> list[str]:
     """Return sorted, stable diagnostics without executing project content."""
     errors: set[str] = set()
     root = root.absolute()
+    android = any(
+        (root / marker).exists() or (root / marker).is_symlink()
+        for marker in android_policy.MARKERS
+    )
+    try:
+        make_data = _read(root, "Makefile").decode("utf-8")
+        android |= any(
+            re.search(r"\b(?:android-check|ui-check)\b", line) is not None
+            for line in make_data.splitlines()
+            if line and not line.startswith("\t") and not line.lstrip().startswith("#")
+        )
+        if android:
+            for marker in android_policy.MARKERS:
+                _read(root, marker)
+    except (OSError, ValueError, UnicodeError):
+        errors.add("Makefile: invalid policy")
     for relative, validator in (
         ("agents/tools.json", _registry),
-        ("Makefile", _make),
-        (WORKFLOW, _workflow),
+        ("Makefile", lambda data: _make(data, android=android)),
+        (WORKFLOW, lambda data: _workflow(data, android=android)),
     ):
         try:
             valid = validator(_read(root, relative))

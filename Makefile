@@ -1,5 +1,5 @@
 .PHONY: setup format check process-check
-PYTHON_FILES := checks.py test_checks.py tools test_process*.py
+PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_llm_assets.py
 
 setup:
 	uv sync --locked
@@ -20,4 +20,12 @@ check: setup
 
 process-check:
 	.venv/bin/python -m tools.process.project --repo .
-	.venv/bin/coverage run --branch --source=checks,tools.process -m unittest discover -v
+	.venv/bin/coverage run --branch --source=checks,tools.process,tools.prepare_asr_assets,tools.prepare_llm_assets -m unittest discover -v
+
+.PHONY: android-check
+android-check:
+	./gradlew --no-daemon :core:test :core:jacocoTestCoverageVerification :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease || { cat app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt; exit 1; }
+
+.PHONY: ui-check
+ui-check:
+	@status=0; ./gradlew --no-daemon :app:connectedDebugAndroidTest || status=$$?; mkdir -p app/build/ui-screenshots; adb pull /sdcard/Download/samantha-ui app/build/ui-screenshots || status=1; exit $$status
