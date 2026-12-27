@@ -232,7 +232,7 @@ class ShellUiTest {
             } finally {
                 backObservation = null
                 observation.finish(primary) { line ->
-                    println(ShellBackObservation.render(line))
+                    ShellBackObservation.exportFile(line) { device.executeShellCommand(it) }
                 }
             }
         }

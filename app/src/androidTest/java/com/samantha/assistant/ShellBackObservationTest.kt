@@ -226,7 +226,7 @@ class ShellBackObservationTest {
         }
     }
 
-    @Test fun prettyExportReassemblesAll64ClosedRecordsWithoutTruncation() {
+    @Test fun fileExportRoundTripsAll64ClosedRecordsWithoutTruncation() {
         val probe = ShellBackObservation(clock = { Long.MAX_VALUE }, pid = { Int.MAX_VALUE })
         val callback = probe.wrap(delegate { _, _ -> null }, ShellBackObservation.Owner.OTHER)
         main { repeat(64) { callback.onWindowFocusChanged(false) } }
@@ -258,18 +258,117 @@ class ShellBackObservationTest {
                 }
             }
         }
-        val rendered = ShellBackObservation.render(ShellBackObservation.PREFIX + original.toString())
-        val lines = rendered.lines()
-        assertTrue(lines.size > 64)
-        assertTrue(lines.all { it.toByteArray(Charsets.UTF_8).size < 4096 })
-        assertEquals(1, Regex(ShellBackObservation.PREFIX).findAll(rendered).count())
-        val reassembled = lines.joinToString("\n").removePrefix(ShellBackObservation.PREFIX)
-        assertClosedValuesEqual(original, JSONObject(reassembled))
-        val oversized = JSONObject(original.toString()).put("invalidFixturePayload", "x".repeat(4096))
+        val payload = ShellBackObservation.PREFIX + original.toString()
+        var calls = 0
+        ShellBackObservation.exportFile(payload) { command ->
+            calls++
+            assertEquals("mkdir -p /sdcard/Download/samantha-ui && rm -f ${ShellBackObservation.EXPORT_PATH} && " +
+                "printf '%s' '$payload' > ${ShellBackObservation.EXPORT_PATH} && cat ${ShellBackObservation.EXPORT_PATH}", command)
+            payload
+        }
+        assertEquals(1, calls)
+        assertTrue(payload.toByteArray(Charsets.UTF_8).size <= 32768)
+        assertClosedValuesEqual(original, JSONObject(payload.removePrefix(ShellBackObservation.PREFIX)))
+    }
+    private fun payload(count: Int): String {
+        val probe = ShellBackObservation(clock = { Long.MAX_VALUE }, pid = { Int.MAX_VALUE })
+        val callback = probe.wrap(delegate { _, _ -> null }, ShellBackObservation.Owner.UNKNOWN)
+        main { repeat(count) { callback.onWindowFocusChanged(false) } }
+        return ShellBackObservation.PREFIX + probe.result()
+    }
+
+    @Test fun fileSinkRejectsInvalidSchemaAndTransportBeforeShell() {
+        val valid = payload(1)
+        val prefix = ShellBackObservation.PREFIX
+        fun mutated(change: (JSONObject) -> Unit): String {
+            val json = JSONObject(valid.removePrefix(prefix)); change(json)
+            return prefix + json.toString()
+        }
+        val invalid = mutableListOf(
+            "", valid + "\n", valid + " ", valid + valid, "\uFEFF" + valid,
+            valid + "'", valid + "\u0000", valid + "\u001F", valid + "\u007F", valid + "\u009F",
+            valid + "\u00A0", valid + "А", prefix + JSONObject(valid.removePrefix(prefix)).toString(2),
+            valid.replace("\"schemaVersion\":1", "\"schemaVersion\":1,\"schemaVersion\":1"),
+            valid.replace("\"schemaVersion\":1", "\"schemaVersion\":1.0"),
+            valid.replace(Long.MAX_VALUE.toString(), "9223372036854775808"),
+            mutated { it.put("unknown", 1) }, mutated { it.remove("status") },
+            mutated { it.put("schemaVersion", "1") }, mutated { it.put("overflow", "false") },
+            mutated { it.put("status", "UNKNOWN") }, mutated { it.put("overflow", true) },
+            mutated { it.put("records", JSONObject.NULL) },
+        )
+        val rowChanges: List<(JSONObject) -> Unit> = listOf(
+            { it.put("unknown", 1) }, { it.remove("stage") }, { it.put("seq", 2) },
+            { it.put("kind", "INVALID") }, { it.put("activity", "INVALID") },
+            { it.put("focused", JSONObject.NULL) }, { it.put("focused", "false") },
+            { it.put("testPid", 0) }, { it.put("testPid", Int.MAX_VALUE.toLong() + 1) },
+            { it.put("testPid", "1") }, { it.put("elapsedRealtimeMs", -1) },
+            { it.put("elapsedRealtimeMs", "9223372036854775808") },
+            { it.put("stage", "RESUMED") }, { it.put("resumed", false) },
+            { it.put("command", 1) }, { it.put("commandStatus", "REQUESTED") },
+            { it.put("backAction", "DOWN") }, { it.put("activity", "\\u0027") },
+            { it.put("activity", "\\u0410") },
+        )
+        rowChanges.forEach { change -> invalid.add(mutated { change(it.getJSONArray("records").getJSONObject(0)) }) }
+        invalid.add(mutated {
+            val rows = it.getJSONArray("records")
+            repeat(64) { rows.put(JSONObject(rows.getJSONObject(0).toString()).put("seq", rows.length() + 1)) }
+        })
+        invalid.forEachIndexed { index, candidate ->
+            var calls = 0
+            try {
+                ShellBackObservation.exportFile(candidate) { calls++; candidate }
+                fail("Guard case $index accepted")
+            } catch (error: AssertionError) {
+                assertEquals("Guard case $index", "Invalid observation export", error.message)
+            }
+            assertEquals("Guard case $index", 0, calls)
+        }
+        ShellBackObservation.transportGuard("x".repeat(32768))
+        try { ShellBackObservation.transportGuard("x".repeat(32769)); fail("Cap exceeded") }
+        catch (_: IllegalArgumentException) { /* Transport guard is independently bounded. */ }
+    }
+
+    @Test fun exactReadbackOnlyAndExportFailuresPreservePrimary() {
+        for (count in listOf(0, 1, 64)) {
+            val valid = payload(count)
+            var calls = 0
+            ShellBackObservation.exportFile(valid) { calls++; valid }
+            assertEquals(1, calls)
+            for (badReadback in listOf("", ShellBackObservation.PREFIX, valid.dropLast(1), valid + "\n",
+                valid + " ", valid + valid, "shell error", payload(if (count == 0) 1 else 0))) {
+                calls = 0
+                try {
+                    ShellBackObservation.exportFile(valid) { calls++; badReadback }
+                    fail("Mismatched readback accepted")
+                } catch (_: IllegalStateException) { /* No retry or alternate sink. */ }
+                assertEquals(1, calls)
+            }
+        }
+        for (cleanupFails in listOf(false, true)) {
+            val valid = payload(0)
+            for (guardFails in listOf(false, true)) {
+                val primary = AssertionError("body")
+                val probe = ShellBackObservation(post = { if (cleanupFails) false else { it.run(); true } })
+                var calls = 0
+                try {
+                    try { throw primary } finally {
+                        probe.finish(primary) {
+                            ShellBackObservation.exportFile(if (guardFails) "invalid" else valid) {
+                                calls++; throw IllegalStateException("private shell text")
+                            }
+                        }
+                    }
+                } catch (caught: Throwable) { assertSame(primary, caught) }
+                assertEquals(if (guardFails) 0 else 1, calls)
+                assertEquals(1, primary.suppressed.size)
+                assertFalse(primary.suppressed[0].toString().contains("private shell text"))
+            }
+        }
+        val probe = ShellBackObservation(post = { it.run(); true })
         try {
-            ShellBackObservation.render(ShellBackObservation.PREFIX + oversized.toString())
-            fail("Oversized physical lines must fail, never truncate")
-        } catch (_: IllegalStateException) { /* Bound is enforced before println. */ }
+            probe.finish(null) { ShellBackObservation.exportFile(payload(0)) { throw IllegalStateException("shell") } }
+            fail("Export failure without primary accepted")
+        } catch (error: AssertionError) { assertEquals("Observation export failed", error.message) }
     }
 
 }

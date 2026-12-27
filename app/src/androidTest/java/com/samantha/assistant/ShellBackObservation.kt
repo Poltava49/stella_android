@@ -181,15 +181,76 @@ internal class ShellBackObservation(
 
     companion object {
         const val PREFIX = "SHELL_BACK_OBSERVATION_V1 "
+        internal const val EXPORT_PATH = "/sdcard/Download/samantha-ui/shell-back-observation-v1.txt"
 
-        /** JSON whitespace keeps a single logical export below each physical log-line limit. */
-        internal fun render(line: String): String {
-            require(line.startsWith(PREFIX))
-            val rendered = PREFIX + JSONObject(line.removePrefix(PREFIX)).toString(2)
-            check(rendered.lineSequence().all { it.toByteArray(Charsets.UTF_8).size < 4096 }) {
-                "Shell observation line exceeds export bound"
+        internal fun transportGuard(line: String) {
+            require(line.toByteArray(Charsets.UTF_8).size <= 32768) { "Invalid observation export" }
+            require(line.all { it.code in 32..126 && it != '\'' }) { "Invalid observation export" }
+        }
+
+        /** Only called by finish's sink, after the body outcome and cleanup attempt. */
+        internal fun exportFile(line: String, shell: (String) -> String) {
+            try {
+                transportGuard(line)
+                require(line.startsWith(PREFIX))
+                val raw = line.removePrefix(PREFIX)
+                val summary = JSONObject(raw)
+                // Reject duplicate keys, alternate spellings, trailing data and noncompact input.
+                require(summary.toString() == raw)
+                validateSummary(summary)
+            } catch (_: Exception) { throw AssertionError("Invalid observation export") }
+            val command = "mkdir -p /sdcard/Download/samantha-ui && rm -f $EXPORT_PATH && " +
+                "printf '%s' '$line' > $EXPORT_PATH && cat $EXPORT_PATH"
+            val readback = try { shell(command) }
+                catch (_: Exception) { throw AssertionError("Observation export failed") }
+            check(readback == line && readback.toByteArray(Charsets.UTF_8).contentEquals(line.toByteArray(Charsets.UTF_8))) {
+                "Observation export readback mismatch"
             }
-            return rendered
+        }
+
+        private fun keys(value: JSONObject, expected: Set<String>) {
+            require(value.keys().asSequence().toSet() == expected)
+        }
+        private fun integer(value: Any, min: Long, max: Long): Long {
+            require(value is Int || value is Long)
+            val number = (value as Number).toLong()
+            require(number in min..max)
+            return number
+        }
+        private fun validateSummary(summary: JSONObject) {
+            keys(summary, setOf("schemaVersion", "status", "overflow", "dropped", "observerError", "cleanupError", "records"))
+            integer(summary.get("schemaVersion"), 1, 1)
+            val flags = listOf("overflow", "dropped", "observerError", "cleanupError").map {
+                val value = summary.get(it); require(value is Boolean); value
+            }
+            require(!flags[0] || flags[1])
+            require(summary.get("status") == if (flags.any { it }) "INCOMPLETE" else "COMPLETE")
+            val rows = summary.get("records") as? JSONArray ?: error("Invalid schema")
+            require(rows.length() <= 64)
+            repeat(rows.length()) { index ->
+                val row = rows.get(index) as? JSONObject ?: error("Invalid schema")
+                keys(row, setOf("seq", "elapsedRealtimeMs", "testPid", "kind", "activity", "stage", "resumed", "focused", "backAction", "command", "commandStatus"))
+                integer(row.get("seq"), (index + 1).toLong(), (index + 1).toLong())
+                integer(row.get("elapsedRealtimeMs"), 0, Long.MAX_VALUE)
+                integer(row.get("testPid"), 1, Int.MAX_VALUE.toLong())
+                val kind = Kind.valueOf(row.get("kind") as String)
+                Owner.valueOf(row.get("activity") as String)
+                val lifecycle = kind == Kind.LIFECYCLE || kind == Kind.SNAPSHOT
+                val stage = if (row.isNull("stage")) null else Stage.valueOf(row.get("stage") as String)
+                require(lifecycle || stage == null)
+                require(if (stage == null) row.isNull("resumed") else row.get("resumed") == (stage == Stage.RESUMED))
+                if (kind == Kind.FOCUS || kind == Kind.SNAPSHOT) require(row.get("focused") is Boolean)
+                else require(row.isNull("focused"))
+                if (kind == Kind.BACK_CALLBACK) Action.valueOf(row.get("backAction") as String)
+                else require(row.isNull("backAction"))
+                if (kind == Kind.COMMAND_BEGIN || kind == Kind.COMMAND_END) {
+                    require(row.get("activity") == "UNKNOWN")
+                    integer(row.get("command"), 1, 2)
+                    val status = CommandStatus.valueOf(row.get("commandStatus") as String)
+                    require(if (kind == Kind.COMMAND_BEGIN) status == CommandStatus.REQUESTED
+                        else status == CommandStatus.RETURNED || status == CommandStatus.THREW)
+                } else require(row.isNull("command") && row.isNull("commandStatus"))
+            }
         }
     }
 }
