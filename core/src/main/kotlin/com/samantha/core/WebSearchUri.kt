@@ -11,6 +11,16 @@ class WebSearchUri private constructor(val ascii: String) {
     companion object {
         fun validate(input: String): WebSearchUri? {
             if (input.any { Character.getType(it) == Character.CONTROL.toInt() }) return null
+            // Reject malformed UTF-16 before URI.toASCIIString invokes its UTF-8 encoder.
+            var index = 0
+            while (index < input.length) {
+                val char = input[index]
+                if (char.isHighSurrogate()) {
+                    if (index + 1 >= input.length || !input[index + 1].isLowSurrogate()) return null
+                    index++
+                } else if (char.isLowSurrogate()) return null
+                index++
+            }
             val uri = try { URI(input) } catch (_: URISyntaxException) { return null }
             if (!uri.isAbsolute || !uri.scheme.equals("https", ignoreCase = true)) return null
             if (uri.rawUserInfo != null || uri.port !in listOf(-1, 443)) return null
