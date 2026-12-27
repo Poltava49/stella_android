@@ -1,0 +1,256 @@
+package com.samantha.assistant
+
+import android.app.Instrumentation
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.TextView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import com.samantha.core.WebSearchController as Core
+import com.samantha.core.WebSearchResult
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class WebSearchProductUiTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val device = UiDevice.getInstance(instrumentation)
+    private fun fixture(store: WebSearchTestStore = WebSearchTestStore(), calls: AtomicInteger = AtomicInteger(),
+        outcome: Core.Outcome = Core.Outcome.Empty): WebSearchCoordinator = webMain {
+        WebSearchCoordinator(store, SearchTransport { request, _, cancellation, gate ->
+            if (cancellation.isCancelled || !gate.allowed(request)) Core.Outcome.Cancelled
+            else { calls.incrementAndGet(); outcome }
+        })
+    }
+    private fun ready(c: WebSearchCoordinator) = webEventually { webMain { !c.state().busy } }
+    private fun review(scenario: ActivityScenario<WebSearchActivity>) {
+        scenario.onActivity {
+            it.findViewById<EditText>(R.id.web_query).setText("  Синтетический  поиск  ")
+            it.findViewById<Button>(R.id.web_review).performClick()
+        }
+        scenario.onActivity {
+            assertEquals("Синтетический  поиск", it.findViewById<TextView>(R.id.web_review_query).text.toString())
+            assertTrue(it.findViewById<Button>(R.id.web_confirm).isShown)
+            assertTrue(it.findViewById<TextView>(R.id.web_status).text.contains("Brave"))
+        }
+    }
+    private fun assertSecure(activity: android.app.Activity) {
+        assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+    }
+    private fun capture(activity: android.app.Activity, name: String) {
+        assertSecure(activity)
+        val root = activity.findViewById<View>(R.id.os1_root)
+        assertTrue(root.width > 0 && root.height > 0)
+        val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bitmap))
+        val file = File(checkNotNull(context.getExternalFilesDir(null)), name)
+        file.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        bitmap.recycle()
+        assertTrue(file.length() > 8)
+        device.executeShellCommand("mkdir -p /sdcard/Download/samantha-ui")
+        device.executeShellCommand("cp ${file.absolutePath} /sdcard/Download/samantha-ui/$name")
+        assertSecure(activity)
+        // Test-side View.draw, not a compositor capture; FLAG_SECURE was never removed.
+    }
+    @Test fun manualReviewNeedsConfirmationDoubleTapStartsOnceAndRendersPlainResults() {
+        val calls = AtomicInteger()
+        val item = checkNotNull(WebSearchResult.validate("<b>Источник</b>", "https://example.com/a", "Синтетическое описание"))
+        val c = fixture(calls = calls, outcome = Core.Outcome.Success(listOf(item), 0))
+        ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
+            scenario.onActivity { it.bindForTest(c) }; ready(c)
+            review(scenario); assertEquals(0, calls.get())
+            instrumentation.waitForIdleSync()
+            scenario.onActivity { capture(it, "web-search-review.png") }
+            scenario.onActivity { activity ->
+                val confirm = activity.findViewById<Button>(R.id.web_confirm)
+                confirm.performClick(); confirm.performClick()
+            }
+            webEventually { webMain { c.state().state is Core.State.Results } }
+            assertEquals(1, calls.get())
+            instrumentation.waitForIdleSync()
+            scenario.onActivity { activity ->
+                assertSecure(activity)
+                assertEquals("", activity.findViewById<EditText>(R.id.web_query).text.toString())
+                val results = activity.findViewById<ViewGroup>(R.id.web_results)
+                assertTrue((0 until results.childCount).map { results.getChildAt(it) }.filterIsInstance<TextView>().any { it.text.toString() == item.title })
+                capture(activity, "web-search-results.png")
+            }
+        }
+    }
+    @Test fun noConfiguredKeyShowsSetupWithoutNetworkAndRecreateDropsReviewAndText() {
+        val calls = AtomicInteger(); val c = fixture(WebSearchTestStore(false), calls)
+        ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
+            scenario.onActivity { it.bindForTest(c) }; ready(c)
+            scenario.onActivity {
+                it.findViewById<EditText>(R.id.web_query).setText("синтетический")
+                it.findViewById<Button>(R.id.web_review).performClick()
+                assertEquals(it.getString(R.string.web_error_setup_required), it.findViewById<TextView>(R.id.web_status).text.toString())
+            }
+            assertEquals(0, calls.get())
+            scenario.recreate()
+            scenario.onActivity {
+                assertSecure(it)
+                assertEquals("", it.findViewById<EditText>(R.id.web_query).text.toString())
+                assertNull(it.findViewById<Button>(R.id.web_confirm))
+                val field = it.findViewById<EditText>(R.id.web_query)
+                assertFalse(field.isSaveEnabled); assertFalse(field.isSaveFromParentEnabled)
+                assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, field.importantForAutofill)
+                assertTrue(field.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+            }
+        }
+    }
+    @Test fun settingsMaskedEmptyKeyExplicitSaveAndSeparateDeleteConfirmation() {
+        val store = WebSearchTestStore(false); val c = fixture(store)
+        ActivityScenario.launch(WebSearchSettingsActivity::class.java).use { scenario ->
+            scenario.onActivity { it.bindForTest(c) }; ready(c)
+            scenario.onActivity {
+                assertSecure(it)
+                val field = it.findViewById<EditText>(R.id.web_key)
+                assertEquals("", field.text.toString())
+                assertNotNull(field.transformationMethod)
+                assertFalse(field.isSaveEnabled)
+                field.setText("SyntheticKeyOnly")
+                assertEquals(0, store.writes.get())
+                it.findViewById<Button>(R.id.web_save_key).performClick()
+                assertEquals("", field.text.toString())
+            }
+            ready(c); assertEquals(1, store.writes.get())
+            instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                capture(it, "web-search-settings.png")
+                it.findViewById<Button>(R.id.web_delete_key).performClick()
+                assertEquals(1, store.writes.get())
+                it.findViewById<Button>(R.id.web_confirm_delete).performClick()
+            }
+            ready(c); assertEquals(2, store.writes.get()); assertFalse(store.configured)
+            scenario.recreate()
+            scenario.onActivity { assertEquals("", it.findViewById<EditText>(R.id.web_key).text.toString()) }
+        }
+    }
+    @Test fun backgroundDetachCancelsBlockedRequestAndLateCompletionDoesNotRestoreResults() {
+        val entered = CountDownLatch(1); val release = CountDownLatch(1)
+        val c = webMain { WebSearchCoordinator(WebSearchTestStore(), SearchTransport { _, _, _, _ ->
+            entered.countDown(); release.await(5, TimeUnit.SECONDS); Core.Outcome.Empty
+        }) }
+        try {
+            ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
+                scenario.onActivity { it.bindForTest(c) }; ready(c); review(scenario)
+                scenario.onActivity { it.findViewById<Button>(R.id.web_confirm).performClick() }
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                assertTrue(webMain { c.state().state is Core.State.Stopping })
+                release.countDown(); ready(c)
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                scenario.onActivity {
+                    assertEquals("", it.findViewById<EditText>(R.id.web_query).text.toString())
+                    assertNull(it.findViewById<Button>(R.id.web_confirm))
+                }
+                assertTrue(webMain { c.state().state is Core.State.Draft })
+            }
+        } finally { release.countDown() }
+    }
+    @Test fun sourceOpensOnlyOnSeparateTapWithBrowsabilityAndNoPrivateExtras() {
+        val item = checkNotNull(WebSearchResult.validate("Источник", "https://example.com/a", null))
+        val c = fixture(outcome = Core.Outcome.Success(listOf(item), 0))
+        val captured = AtomicReference<Intent>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_VIEW) return null
+                captured.set(Intent(intent)); return Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
+                scenario.onActivity { it.bindForTest(c) }; ready(c); review(scenario)
+                scenario.onActivity { it.findViewById<Button>(R.id.web_confirm).performClick() }
+                webEventually { webMain { c.state().state is Core.State.Results } }
+                assertNull(captured.get())
+                scenario.onActivity {
+                    val box = it.findViewById<ViewGroup>(R.id.web_results)
+                    val button = (0 until box.childCount).map { index -> box.getChildAt(index) }
+                        .filterIsInstance<Button>().first { button -> button.text.toString() == it.getString(R.string.web_open_source) }
+                    button.performClick()
+                }
+                val intent = checkNotNull(captured.get())
+                assertEquals(item.url, intent.dataString)
+                assertTrue(intent.hasCategory(Intent.CATEGORY_BROWSABLE))
+                assertTrue(intent.extras == null || intent.extras!!.isEmpty)
+                assertEquals(0, intent.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+            }
+        } finally { instrumentation.removeMonitor(monitor) }
+    }
+    @Test fun fontTwoImeAndBackKeepReviewControlsTouchableWithoutRemovingSecureFlag() {
+        val oldFont = device.executeShellCommand("settings get system font_scale").trim()
+        val oldKeyboard = device.executeShellCommand("settings get secure show_ime_with_hard_keyboard").trim()
+        try {
+            device.executeShellCommand("settings put system font_scale 2.0")
+            device.executeShellCommand("settings put secure show_ime_with_hard_keyboard 1")
+            webEventually { kotlin.math.abs(context.resources.configuration.fontScale - 2f) < 0.01f }
+            val c = fixture()
+            ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
+                scenario.onActivity { it.bindForTest(c) }; ready(c)
+                scenario.onActivity {
+                    val field = it.findViewById<EditText>(R.id.web_query)
+                    field.requestFocus()
+                    it.getSystemService(InputMethodManager::class.java).showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+                }
+                webEventually {
+                    var visible = false
+                    scenario.onActivity { visible = it.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true }
+                    visible
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity {
+                    assertEquals(2f, it.resources.configuration.fontScale, 0.01f)
+                    capture(it, "web-search-large-font-ime.png")
+                }
+                device.pressBack(); instrumentation.waitForIdleSync()
+                review(scenario)
+                for (id in listOf(R.id.web_confirm, R.id.web_cancel)) {
+                    scenario.onActivity {
+                        val view = it.findViewById<View>(id)
+                        view.requestRectangleOnScreen(Rect(0, 0, view.width, view.height), true)
+                    }
+                    instrumentation.waitForIdleSync()
+                    scenario.onActivity {
+                        val view = it.findViewById<Button>(id); val rect = Rect()
+                        assertTrue(view.getGlobalVisibleRect(rect))
+                        assertTrue(rect.width() >= view.width - 1); assertTrue(rect.height() >= view.height - 1)
+                        assertTrue(view.width >= UiStyle.dp(it, 48)); assertTrue(view.height >= UiStyle.dp(it, 48))
+                        assertTrue(view.layout.height <= view.height - view.compoundPaddingTop - view.compoundPaddingBottom)
+                    }
+                }
+                scenario.onActivity { it.onBackPressed() }
+                assertTrue(webMain { c.state().state is Core.State.Draft })
+            }
+        } finally {
+            restore("system", "font_scale", oldFont)
+            restore("secure", "show_ime_with_hard_keyboard", oldKeyboard)
+        }
+    }
+    private fun restore(table: String, key: String, value: String) {
+        if (value == "null") device.executeShellCommand("settings delete $table $key")
+        else if (value.matches(Regex("[0-9.]+"))) device.executeShellCommand("settings put $table $key $value")
+        else fail("Unexpected numeric test setting")
+    }
+}
