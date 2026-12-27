@@ -47,7 +47,8 @@ internal class LocalLlmCoordinator internal constructor(
     }
     internal enum class Status { IDLE, BUSY, STOPPING, DONE, LIMIT, CANCELLED, OVERFLOW, ERROR, INSTALLED, DELETED, INVALID }
     internal data class State(val busy: Boolean, val installed: Boolean, val status: Status)
-    private class Job(val owner: Long, val lease: InferenceLease) {
+    private class Job(val owner: Long, val lease: InferenceLease,
+        val observation: VoiceAdmissionTraceContext?, val traceHost: Int?) {
         val cancelled = AtomicBoolean(false)
         var engine: Engine? = null
         var handle = 0L
@@ -76,32 +77,78 @@ internal class LocalLlmCoordinator internal constructor(
         publish()
         return token
     }
-    fun unsubscribe(token: Long) { synchronized(lock) { subscribers.remove(token); ownerEpochs.remove(token) }; cancel(token) }
+    fun unsubscribe(token: Long) { synchronized(lock) { subscribers.remove(token); ownerEpochs.remove(token) }; cancel(token, VoiceAdmissionReason.OWNER_UNSUBSCRIBE) }
     fun snapshot(): State = synchronized(lock) { State(job != null, store.exists(), status) }
     private fun epochFor(owner: Long): Epoch? = synchronized(lock) {
         ownerEpochs[owner]?.let { Epoch(cancellationEpoch, it) }
     }
-    fun answer(owner: Long, question: String): Boolean {
-        val epoch = epochFor(owner) ?: return false
+    private fun observe(context: VoiceAdmissionTraceContext?, host: Int?, event: VoiceAdmissionEvent,
+        stage: VoiceAdmissionStage? = null, reason: VoiceAdmissionReason? = null,
+        result: VoiceAdmissionResult? = null, current: Boolean? = null, cancelled: Boolean? = null) {
+        VoiceAdmissionTrace.mark(context, event, VoiceAdmissionOrigin.LLM, stage = stage,
+            reason = reason, host = host, result = result, current = current, cancelled = cancelled)
+    }
+    private fun observe(current: Job, event: VoiceAdmissionEvent, stage: VoiceAdmissionStage,
+        reason: VoiceAdmissionReason? = null, result: VoiceAdmissionResult? = null,
+        cancelled: Boolean? = null) {
+        observe(current.observation, current.traceHost, event, stage, reason, result, true, cancelled)
+    }
+    fun answer(owner: Long, question: String,
+        observation: VoiceAdmissionTraceContext? = VoiceAdmissionTrace.capture(), traceHost: Int? = null): Boolean {
+        observe(observation, traceHost, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.ENTER)
+        val epoch = epochFor(owner) ?: run {
+            observe(observation, traceHost, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.REJECT,
+                VoiceAdmissionReason.NO_SUBSCRIBER, VoiceAdmissionResult.REJECTED)
+            return false
+        }
         val prompt = try { promptBuilder(question) } catch (_: Exception) {
+            observe(observation, traceHost, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.REJECT,
+                VoiceAdmissionReason.INVALID_PROMPT, VoiceAdmissionResult.REJECTED)
             synchronized(lock) { if (job == null) status = Status.INVALID }; publish(); return false
         }
-        val accepted = start(owner, epoch) { current ->
+        val accepted = start(owner, epoch, observation, traceHost) { current ->
             var engine: Engine? = null
             var handle = 0L
             try {
-                store.verify { current.cancelled.get() }
+                observe(current, VoiceAdmissionEvent.VERIFY, VoiceAdmissionStage.BEGIN)
+                try {
+                    store.verify { current.cancelled.get() }
+                } catch (failure: Throwable) {
+                    observe(current, VoiceAdmissionEvent.VERIFY, VoiceAdmissionStage.EXIT,
+                        if (failure is CancellationException) VoiceAdmissionReason.CANCELLED_CHECK else VoiceAdmissionReason.VERIFY_FAILURE,
+                        if (failure is CancellationException) VoiceAdmissionResult.CANCELLED else VoiceAdmissionResult.FAILED)
+                    throw failure
+                }
+                observe(current, VoiceAdmissionEvent.VERIFY, VoiceAdmissionStage.END, result = VoiceAdmissionResult.SUCCESS)
                 checkCancellation(current)
-                engine = engineFactory()
+                observe(current, VoiceAdmissionEvent.FACTORY, VoiceAdmissionStage.ENTER)
+                engine = try { engineFactory() } catch (failure: Throwable) {
+                    observe(current, VoiceAdmissionEvent.FACTORY, VoiceAdmissionStage.EXIT,
+                        VoiceAdmissionReason.FACTORY_FAILURE, VoiceAdmissionResult.FAILED)
+                    throw failure
+                }
+                observe(current, VoiceAdmissionEvent.FACTORY, VoiceAdmissionStage.EXIT, result = VoiceAdmissionResult.SUCCESS)
+                observe(current, VoiceAdmissionEvent.CREATE, VoiceAdmissionStage.ENTER)
                 handle = engine.create()
+                observe(current, VoiceAdmissionEvent.CREATE, VoiceAdmissionStage.EXIT, result = VoiceAdmissionResult.SUCCESS)
                 synchronized(lock) { current.engine = engine; current.handle = handle }
+                observe(current, VoiceAdmissionEvent.CREATE, VoiceAdmissionStage.HANDLE_PUBLISHED)
                 if (current.cancelled.get() && handle != 0L) engine.cancel(handle)
                 checkCancellation(current)
-                if (handle == 0L || !engine.load(handle, store.modelFile.absolutePath)) throw IllegalStateException()
+                if (handle == 0L || !run {
+                    observe(current, VoiceAdmissionEvent.LOAD, VoiceAdmissionStage.BEGIN)
+                    val loaded = engine.load(handle, store.modelFile.absolutePath)
+                    observe(current, VoiceAdmissionEvent.LOAD, VoiceAdmissionStage.END,
+                        result = if (loaded) VoiceAdmissionResult.SUCCESS else VoiceAdmissionResult.FAILED)
+                    loaded
+                }) throw IllegalStateException()
                 checkCancellation(current)
+                observe(current, VoiceAdmissionEvent.GENERATE, VoiceAdmissionStage.BEGIN)
                 val result = engine.generate(handle, prompt) { bytes ->
                     if (!current.cancelled.get()) publish(current, LocalAnswerPolicy.utf8Prefix(bytes))
                 }
+                observe(current, VoiceAdmissionEvent.GENERATE, VoiceAdmissionStage.END,
+                    result = when (result) { 0, 1 -> VoiceAdmissionResult.SUCCESS; 2 -> VoiceAdmissionResult.CANCELLED; else -> VoiceAdmissionResult.FAILED })
                 if (current.cancelled.get() || result == 2) Status.CANCELLED else when (result) {
                     0 -> Status.DONE; 1 -> Status.LIMIT; 3 -> Status.OVERFLOW; else -> Status.ERROR
                 }
@@ -148,15 +195,30 @@ internal class LocalLlmCoordinator internal constructor(
         val epoch = epochFor(owner) ?: return false
         return start(owner, epoch) { current -> checkCancellation(current); store.delete(); Status.DELETED }
     }
-    fun cancel(owner: Long? = null) {
+    fun cancel(owner: Long? = null, traceReason: VoiceAdmissionReason = VoiceAdmissionReason.EXTERNAL_CANCEL,
+        observation: VoiceAdmissionTraceContext? = VoiceAdmissionTrace.capture(), traceHost: Int? = null) {
         val target = synchronized(lock) {
             // Cancel also invalidates requests still preparing their prompt, before job publication.
             if (owner == null) cancellationEpoch++
             else ownerEpochs[owner]?.let { ownerEpochs[owner] = it + 1 }
-            val current = job ?: return
-            if (owner != null && current.owner != owner) return
-            if (current.committed) return
+            val current = job ?: run {
+                observe(observation, traceHost, VoiceAdmissionEvent.CANCEL, VoiceAdmissionStage.REJECT,
+                    traceReason, VoiceAdmissionResult.REJECTED, current = false)
+                return
+            }
+            if (owner != null && current.owner != owner) {
+                observe(observation, traceHost, VoiceAdmissionEvent.CANCEL, VoiceAdmissionStage.REJECT,
+                    traceReason, VoiceAdmissionResult.REJECTED, current = false)
+                return
+            }
+            if (current.committed) {
+                observe(current.observation, current.traceHost, VoiceAdmissionEvent.CANCEL,
+                    VoiceAdmissionStage.REJECT, traceReason, VoiceAdmissionResult.REJECTED, current = false)
+                return
+            }
             current.cancelled.set(true)
+            observe(current, VoiceAdmissionEvent.CANCEL, VoiceAdmissionStage.ACCEPT, traceReason,
+                VoiceAdmissionResult.CANCELLED, cancelled = true)
             status = Status.STOPPING
             Triple(current, current.engine, current.handle)
         }
@@ -219,27 +281,60 @@ internal class LocalLlmCoordinator internal constructor(
         }
         inference.complete(current.lease, current.cleanupSucceeded)
     }
-    private fun start(owner: Long, epoch: Epoch, operation: (Job) -> Status): Boolean {
+    private fun start(owner: Long, epoch: Epoch,
+        observation: VoiceAdmissionTraceContext? = VoiceAdmissionTrace.capture(), traceHost: Int? = null,
+        operation: (Job) -> Status): Boolean {
         val current = synchronized(lock) {
-            if (epoch.global != cancellationEpoch || epoch.owner != ownerEpochs[owner]) return false
-            if (job != null || !subscribers.containsKey(owner) || AudioRuntime.isBusy()) return false
-            val lease = inference.acquire(InferenceKind.LLM) ?: return false
+            if (epoch.global != cancellationEpoch || epoch.owner != ownerEpochs[owner]) {
+                observe(observation, traceHost, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.REJECT,
+                    VoiceAdmissionReason.EPOCH_STALE, VoiceAdmissionResult.REJECTED)
+                return false
+            }
+            if (job != null) {
+                observe(observation, traceHost, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.REJECT,
+                    VoiceAdmissionReason.BUSY, VoiceAdmissionResult.REJECTED)
+                return false
+            }
+            if (!subscribers.containsKey(owner)) {
+                observe(observation, traceHost, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.REJECT,
+                    VoiceAdmissionReason.NO_SUBSCRIBER, VoiceAdmissionResult.REJECTED)
+                return false
+            }
+            if (AudioRuntime.isBusy()) {
+                observe(observation, traceHost, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.REJECT,
+                    VoiceAdmissionReason.AUDIO_BUSY, VoiceAdmissionResult.REJECTED)
+                return false
+            }
+            val lease = inference.acquire(InferenceKind.LLM) ?: run {
+                observe(observation, traceHost, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.REJECT,
+                    VoiceAdmissionReason.INFERENCE_BUSY, VoiceAdmissionResult.REJECTED)
+                return false
+            }
             try {
-                Job(owner, lease).also { job = it; latestJob = it; status = Status.BUSY }
+                Job(owner, lease, observation, traceHost).also { job = it; latestJob = it; status = Status.BUSY
+                    observe(it, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.ACCEPT, result = VoiceAdmissionResult.ACCEPTED)
+                }
             } catch (_: OutOfMemoryError) {
                 inference.complete(lease, true)
                 return false
             }
         }
         publish()
-        val timeout = Runnable { synchronized(lock) { if (job !== current) return@Runnable }; cancel(current.owner) }
+        val timeout = Runnable { synchronized(lock) { if (job !== current) return@Runnable }; cancel(current.owner, VoiceAdmissionReason.DEADLINE, current.observation, current.traceHost) }
         main.postDelayed(timeout, deadlineMillis)
         try {
             worker.execute {
+                observe(current, VoiceAdmissionEvent.WORKER, VoiceAdmissionStage.ENTER)
                 val result = try { operation(current) } catch (_: CancellationException) { Status.CANCELLED }
                     catch (_: Exception) { if (current.cancelled.get()) Status.CANCELLED else Status.ERROR }
                     catch (_: LinkageError) { Status.ERROR }
                     catch (_: OutOfMemoryError) { Status.ERROR }
+                observe(current, VoiceAdmissionEvent.WORKER, VoiceAdmissionStage.FINALLY,
+                    result = when (result) {
+                        Status.DONE, Status.LIMIT, Status.INSTALLED, Status.DELETED -> VoiceAdmissionResult.SUCCESS
+                        Status.CANCELLED -> VoiceAdmissionResult.CANCELLED
+                        else -> VoiceAdmissionResult.FAILED
+                    })
                 main.removeCallbacks(timeout)
                 synchronized(lock) {
                     current.result = result
@@ -249,6 +344,8 @@ internal class LocalLlmCoordinator internal constructor(
                 publish()
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
+            observe(current, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.REJECT,
+                VoiceAdmissionReason.REJECTED_EXECUTOR, VoiceAdmissionResult.REJECTED)
             main.removeCallbacks(timeout)
             synchronized(lock) {
                 current.result = Status.ERROR
@@ -260,7 +357,12 @@ internal class LocalLlmCoordinator internal constructor(
         }
         return true
     }
-    private fun checkCancellation(current: Job) { if (current.cancelled.get()) throw CancellationException() }
+    private fun checkCancellation(current: Job) {
+        val cancelled = current.cancelled.get()
+        observe(current, VoiceAdmissionEvent.WORKER, VoiceAdmissionStage.CHECK_CANCEL,
+            if (cancelled) VoiceAdmissionReason.CANCELLED_CHECK else null, cancelled = cancelled)
+        if (cancelled) throw CancellationException()
+    }
     private fun publish(current: Job? = null, text: String? = null) {
         main.post {
             val delivery = synchronized(lock) {
@@ -273,7 +375,7 @@ internal class LocalLlmCoordinator internal constructor(
     }
     internal fun workerBarrierForTests() { worker.submit {}.get(5, java.util.concurrent.TimeUnit.SECONDS) }
     internal fun shutdownForTests() {
-        cancel()
+        cancel(traceReason = VoiceAdmissionReason.TEST_SHUTDOWN)
         worker.shutdown()
         check(worker.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS))
         closer.shutdown()
