@@ -23,8 +23,6 @@
     <string name="web_delete_warning">Удалить ключ поиска с этого устройства? Для нового поиска потребуется ключ.</string>
     <string name="web_configured">Ключ настроен</string>
     <string name="web_not_configured">Ключ не настроен</string>
-    <string name="web_saved">Ключ сохранён</string>
-    <string name="web_deleted">Ключ удалён</string>
     <string name="web_loading">Проверяю настройки…</string>
     <string name="web_open_source">Открыть источник в браузере</string>
     <string name="web_error_invalid_query">Введите запрос: до 256 символов и 75 слов, без управляющих символов.</string>
