@@ -61,9 +61,11 @@ internal class SearchCancellation {
             val pending = resources.asReversed().toList()
             resources.clear()
             if (pending.isEmpty()) return
-            val closer = Thread({ pending.forEach { it() } }, "samantha-search-close").apply { isDaemon = true }
-            cleanupThread = closer
-            try { closer.start() } catch (_: Throwable) { cleanupFailed = true }
+            try {
+                val closer = Thread({ pending.forEach { it() } }, "samantha-search-close").apply { isDaemon = true }
+                cleanupThread = closer
+                closer.start()
+            } catch (_: Throwable) { cleanupFailed = true }
         }
     }
 
