@@ -5,11 +5,14 @@ import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import android.system.Os
+import android.system.OsConstants
 import com.samantha.core.WebSearchController.Code
 import com.samantha.core.WebSearchController.Outcome
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.io.File
+import java.io.FileDescriptor
 import java.nio.ByteBuffer
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -23,6 +26,8 @@ internal class AndroidWebSearchCredentialStore(
     context: Context,
     private val fileOverride: File? = null,
     private val alias: String = "samantha.websearch.credentials.v1",
+    private val syncFile: (FileDescriptor) -> Unit = { it.sync() },
+    private val syncParent: (File) -> Unit = { syncDirectory(it) },
 ) : WebSearchCredentialStore {
     private class Record(val configured: Boolean, val revision: Long, val key: ByteArray) {
         fun erase() { key.fill(0) }
@@ -58,8 +63,8 @@ internal class AndroidWebSearchCredentialStore(
             try { read() } catch (_: Exception) { return Outcome.Failure(Code.CredentialStorageError) }
         }
         try {
-            if (!record.configured) return Outcome.Failure(Code.SetupRequired)
             if (record.revision != expectedRevision) return Outcome.Cancelled
+            if (!record.configured) return Outcome.Failure(Code.SetupRequired)
             val chars = CharArray(record.key.size) { record.key[it].toInt().toChar() }
             return try { use(chars) } finally { chars.fill('\u0000') }
         } finally { record.erase() }
@@ -79,11 +84,14 @@ internal class AndroidWebSearchCredentialStore(
                 .putInt(MAGIC).putInt(VERSION).putLong(revision).put(if (configured) 1.toByte() else 0.toByte())
                 .putInt(iv.size).putInt(encrypted.size).put(iv).put(encrypted).array()
             check(envelope.size <= MAX_FILE)
-            file.parentFile?.let { check(it.isDirectory || it.mkdirs()) }
+            val parent = checkNotNull(file.parentFile)
+            check(parent.isDirectory || parent.mkdirs())
             val stream = atomic.startWrite()
-            try { stream.write(envelope); atomic.finishWrite(stream) }
+            try { stream.write(envelope); syncFile(stream.fd); atomic.finishWrite(stream) }
             catch (failure: Exception) { atomic.failWrite(stream); throw failure }
-            // AtomicFile's call alone is not a success receipt: authenticate readback.
+            // AtomicFile logs some sync failures; explicitly require data and rename durability.
+            syncParent(parent)
+            // Authentication and exact readback remain necessary after both successful syncs.
             val actual = read()
             try {
                 if (actual.revision != revision || actual.configured != configured ||
@@ -134,6 +142,10 @@ internal class AndroidWebSearchCredentialStore(
     private fun worker() { check(Looper.myLooper() != Looper.getMainLooper()) { "Credential IO requires worker" } }
     override fun toString() = "AndroidWebSearchCredentialStore"
     private companion object {
+        fun syncDirectory(directory: File) {
+            val descriptor = Os.open(directory.path, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
+            try { Os.fsync(descriptor) } finally { Os.close(descriptor) }
+        }
         val lock = Any()
         const val MAGIC = 0x53574331
         const val VERSION = 1
