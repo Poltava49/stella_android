@@ -7,9 +7,52 @@
 - Worktree: `/Users/trofimchukden/Desktop/projects/samantha-back-observation-worktree`.
 - Прочитаны AGENTS.md, agents/technical-writer/INSTRUCTIONS.md, TOOLS.md, agents/README.md, канонические spec/handoff/evidence templates на исходном SHA.
 - Область записи: только `docs/specs/064-shell-back-observation.md` и этот файл.
-- Спецификация: [версия 1.0](../../specs/064-shell-back-observation.md).
+- Спецификация: [версия 1.1](../../specs/064-shell-back-observation.md).
 - План отдельного тестировщика: [test-plan.md](test-plan.md); его авторство и принятие не заявляются писателем.
 - Архитектурный контракт передан основным агентом. Известная причина отказа — UNKNOWN; гонка остаётся гипотезой.
+
+## Текущее изменение v1.1 — до принятия
+
+База документации: `d3e512042cd3c8595b4fca61eccbfbf66aec56e4`.
+Роль этого этапа — writer, только spec064 и notes064. Код, план тестировщика,
+CI, Gradle, эмулятор и сеть на этом этапе не менялись/не запускались.
+
+По переданному интегратором результату run 52174126333 на этой базе завершился
+SUCCESS (244/0, все 7 fixtures PASS), но target logcat сохранил 372 System.out
+строки и оборвал JSON после record 28 без закрывающих ]}. Reviewer подтвердил
+неполноту; verifier BLOCKED, уровень потери UNKNOWN. Писатель не выполнял
+новую проверку сырых артефактов и не присваивает им несуществующие хеши.
+Предыдущий source GREEN не доказывает artifact retention PASS.
+
+S64 v1.1 меняет именно transport: один export-only executeShellCommand после body
+и существующей попытки cleanup пишет PREFIX+compact JSON в фиксированный файл
+screenshot-каталога. Схема v1, cap 64 records, 2 Back, assertions, WAIT_MS,
+forwarding, guards/ASR и CI не меняются. Никаких новых body waits/shell calls.
+Один shell вызов содержит фиксированные mkdir/rm/printf '%s'/cat, readback должен
+совпасть без trim. Payload cap 32768 UTF-8 bytes; closed-schema и apostrophe,
+control/non-ASCII guards выполняются до вызова. Нет fallback JSON в stdout/Logcat.
+
+Основные риски: baseline executeShellCommand не имеет отдельного hard deadline
+или предела чтения аномального stdout; ограничения размера относятся к payload,
+команде и штатному readback. Архитектор подтвердил этот residual bound: hard
+export timeout в данный срез не входит. Навигация и её бюджет не меняются.
+Shared external storage допускает изменение файла после readback; точный run/job
+artifact provenance, весь schema parse до EOF и хеш файла обязательны. SUCCESS
+теста не заменяет проверку извлечённого файла.
+
+AC-01..04 сохраняются. AC-05 расширен transport guard/readback/failure fixtures;
+AC-06 требует полную проверку файла из текущего artifact. Новые AC пока НЕ ПРОВЕРЕНЫ.
+Изменение принято писателем только как проект документа, независимого принятия
+v1.1 ещё нет. Следующие получатели: отдельный tester asr_repeatability_reviewer
+для P64 v1.1, затем независимый reviewer точных doc SHA/хешей. Sink code запрещён
+до принятия. #64 и исходный RED остаются открытыми.
+
+Проверки текущего этапа: diff и границы записи проверены; `git diff --check`
+прошёл. Проверки нормализации текста и существования локальных ссылок обоих
+документов через Python stdlib прошли. Тесты реализации v1.1 не выполнялись.
+Полный commit и SHA-256 передаются отдельно после docs-only коммита.
+
+## История v1.0 (статусы относятся к первоначальному этапу)
 
 ## Исходное доказательство
 
