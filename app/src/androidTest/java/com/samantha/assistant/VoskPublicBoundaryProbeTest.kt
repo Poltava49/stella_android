@@ -36,10 +36,53 @@ class VoskPublicBoundaryProbeTest {
         fields.forEach { (key, value) -> put(key, value ?: JSONObject.NULL) }
     }
     private fun bounded(text: String) { valid(text.toByteArray(Charsets.UTF_8).size <= 1024) }
-    private class Sink(private val output: (String) -> Unit) {
+    private fun schema(o: JSONObject) {
+        fun keys(value: JSONObject, expected: String) = valid(value.keys().asSequence().toSet() == expected.split(' ').toSet())
+        val kind = o.get("kind"); require(kind is String)
+        val fields = when (kind) {
+            "header" -> "kind runtime aarSha nativeSha modelArchiveSha sourceConfigSha derivedConfigSha fixtureSha pcmSha sdk abis chunkBytes maxPairs maxDecodes timeoutMs maxRecords maxBytes jsonLimit textLimit"
+            "accept" -> "kind pair side chunk offset count accepted"
+            "result", "final" -> "kind pair side chunk consumed raw rawSha text textSha"
+            "assembled" -> "kind pair side text sha"
+            "pair" -> "kind pair equal firstObservable firstText"
+            "error" -> "kind stage category"
+            "summary" -> "kind status pairsCompleted decodesCompleted limits"
+            "cleanup" -> "kind pcmWiped chunkWiped ownedDirsRemoved"
+            else -> error("Schema")
+        }
+        keys(o, fields)
+        val ints = setOf("pair", "chunk", "offset", "count", "consumed", "sdk", "chunkBytes", "maxPairs", "maxDecodes", "timeoutMs", "maxRecords", "maxBytes", "jsonLimit", "textLimit", "pairsCompleted", "decodesCompleted")
+        val bools = setOf("accepted", "equal", "pcmWiped", "chunkWiped", "ownedDirsRemoved")
+        for (key in fields.split(' ')) {
+            val value = o.get(key)
+            when {
+                key in ints -> require(value is Int)
+                key in bools -> require(value is Boolean)
+                key == "abis" -> valid(value is JSONArray && value.length() == 1 && value.get(0) == "x86_64")
+                key == "firstObservable" || key == "firstText" -> if (value !== JSONObject.NULL) {
+                    require(value is JSONObject); keys(value, "phase chunk consumed")
+                    require(value.get("chunk") is Int && value.get("consumed") is Int && value.get("phase") is String)
+                    valid(value.getString("phase") in if (key == "firstText") listOf("result", "final") else listOf("accept", "result", "final"))
+                }
+                else -> require(value is String)
+            }
+        }
+        if (o.has("pair")) valid(o.getInt("pair") in 1..8)
+        if (o.has("side")) valid(o.getString("side") in listOf("first", "second"))
+        for (key in listOf("raw", "text")) if (o.has(key)) bounded(o.getString(key))
+        for (key in fields.split(' ').filter { it.endsWith("Sha") || it == "sha" }) valid(o.getString(key).matches(Regex("[0-9a-f]{64}")))
+        if (kind == "error") {
+            valid(o.getString("stage") in listOf("gates", "assets", "model", "recognizer", "accept", "result", "final", "assemble", "trace", "compare", "emit", "cleanup"))
+            valid(o.getString("category") in listOf("UnsatisfiedLinkError", "ExceptionInInitializerError", "NumberFormatException", "SecurityException", "CancellationException", "TranscriptLimitException", "IllegalStateException", "IllegalArgumentException", "IOException", "JSONException", "Other"))
+        }
+        if (kind == "summary") valid(o.getString("status") in listOf("DIVERGENCE_OBSERVED", "INCONCLUSIVE", "INVALID") && o.getString("limits") == "Public API only; observer effect; cause UNKNOWN")
+    }
+    private fun tagged(pass: Pass, pair: Int, side: String): Pass = Pass(pass.events.map { JSONObject(it.toString()).put("pair", pair).put("side", side) }, pass.assembled)
+    private inner class Sink(private val output: (String) -> Unit) {
         var records = 0
         var bytes = 0
         fun add(record: JSONObject, terminal: Boolean = false) {
+            schema(record)
             val line = "SAMANTHA_PUBLIC_BOUNDARY $record"
             val size = line.toByteArray(Charsets.UTF_8).size + 1
             check(size - 1 < 3500 && records + 1 <= if (terminal) 2400 else 2396)
@@ -113,7 +156,11 @@ class VoskPublicBoundaryProbeTest {
             valid(pcmWiped)
         }
     }
-    private fun validate(pass: Pass) {
+    private fun validate(pass: Pass, pair: Int = pass.events.first().getInt("pair"), side: String = pass.events.first().getString("side")) {
+        for (event in pass.events) {
+            schema(event)
+            valid(event.getInt("pair") == pair && event.getString("side") == side)
+        }
         val replay = TranscriptAssembler()
         var index = 0
         for (chunk in 0..70) {
@@ -139,7 +186,7 @@ class VoskPublicBoundaryProbeTest {
         valid(JSONObject(raw).get("text") == text && r.getString("rawSha") == sha(raw) && r.getString("textSha") == sha(text))
     }
     private fun compare(first: Pass, second: Pass, pair: Int): JSONObject {
-        validate(first); validate(second)
+        validate(first, pair, "first"); validate(second, pair, "second")
         var observable: JSONObject? = null
         var text: JSONObject? = null
         fun at(phase: String, chunk: Int, consumed: Int) = JSONObject().put("phase", phase).put("chunk", chunk).put("consumed", consumed)
@@ -165,6 +212,7 @@ class VoskPublicBoundaryProbeTest {
         }
         return "INCONCLUSIVE"
     }
+    private fun retain(previous: Pair<String, String>?, at: String, t: Throwable) = previous ?: (at to category(t))
     private fun category(t: Throwable): String = when (t) {
         is UnsatisfiedLinkError -> "UnsatisfiedLinkError"
         is ExceptionInInitializerError -> "ExceptionInInitializerError"
@@ -180,32 +228,33 @@ class VoskPublicBoundaryProbeTest {
     }
     private fun synthetics() {
         fun rejected(action: () -> Unit) { var failed = false; try { action() } catch (_: Throwable) { failed = true }; valid(failed) }
-        class Fake(val branch: Int = 0, val raw: String = "{\"text\":\" x \"}", val fail: String = "") : Api {
-            var accepts = 0; var results = 0; var finals = 0; var closes = 0
-            override fun accept(bytes: ByteArray, count: Int): Boolean { check(closes == 0); if (fail == "accept") error("fake"); valid(count == if (accepts == 70) 2560 else 3200); return accepts++ == branch }
+        class Fake(val branch: Int = 0, val extraBranch: Int = -1, val raw: String = "{\"text\":\" x \"}", val fail: String = "") : Api {
+            var factories = 0; var accepts = 0; var results = 0; var finals = 0; var closes = 0
+            override fun accept(bytes: ByteArray, count: Int): Boolean { check(closes == 0); if (fail == "accept") error("fake"); valid(count == if (accepts == 70) 2560 else 3200); val index = accepts++; return index == branch || index == extraBranch }
             override fun result(): String { check(closes == 0); results++; if (fail == "result") error("fake"); return raw }
             override fun finalResult(): String { check(closes == 0); finals++; if (fail == "final") error("fake"); return "{\"text\":\" end\"}" }
-            override fun close() { closes++; valid(closes == 1) }
+            override fun close() { closes++; valid(closes == 1); if (fail == "close") error("fake") }
         }
-        fun run(api: Fake, cancel: () -> Unit = {}) = loop(CapturedPcm(ByteArray(226560), 226560), 1, "first", { api }, cancel)
+        fun run(api: Fake, cancel: () -> Unit = {}) = loop(CapturedPcm(ByteArray(226560) { 7 }, 226560), 1, "first", { api.factories++; api }, cancel)
         val earlyPcm = CapturedPcm(ByteArray(226560) { 7 }, 226560)
         var factories = 0
         val earlyCancel: () -> Unit = { throw CancellationException() }
         rejected { own(earlyPcm) { pcm -> earlyCancel(); loop(pcm, 1, "first", { factories++; Fake() }) } }
         valid(factories == 0 && pcmWiped && earlyPcm.bytes.all { it == 0.toByte() })
+        fun compareFake(first: Pass, second: Pass, pair: Int) = compare(tagged(first, pair, "first"), tagged(second, pair, "second"), pair)
         val api = Fake(); val a = run(api); valid(api.accepts == 71 && api.results == 1 && api.finals == 1 && api.closes == 1)
-        valid(compare(a, run(Fake()), 1).getBoolean("equal"))
-        val rawOnly = compare(a, run(Fake(raw = "{ \"text\" : \" x \" }")), 1)
+        valid(compareFake(a, run(Fake()), 1).getBoolean("equal"))
+        val rawOnly = compareFake(a, run(Fake(raw = "{ \"text\" : \" x \" }")), 1)
         valid(rawOnly.getBoolean("equal") && !rawOnly.isNull("firstObservable") && rawOnly.isNull("firstText"))
         val earlyRaw = a.events.map { JSONObject(it.toString()) }
         val raw = "{ \"text\": \" x \" }"
         earlyRaw[1].put("raw", raw).put("rawSha", sha(raw))
-        valid(compare(a, Pass(earlyRaw, a.assembled), 1).getJSONObject("firstObservable").getInt("chunk") == 0)
-        val shifted = compare(a, run(Fake(branch = 1)), 1)
+        valid(compareFake(a, Pass(earlyRaw, a.assembled), 1).getJSONObject("firstObservable").getInt("chunk") == 0)
+        val shifted = compareFake(a, run(Fake(branch = 1)), 1)
         valid(shifted.getJSONObject("firstObservable").getString("phase") == "accept" && shifted.isNull("firstText"))
-        valid(!compare(a, run(Fake(raw = "{\"text\":\"y\"}")), 1).getBoolean("equal"))
-        for (failure in listOf("accept", "result", "final")) { val f = Fake(fail = failure); rejected { run(f) }; valid(f.closes == 1 && pcmWiped && chunkWiped) }
-        for (tick in listOf(1, 2, 72, 73, 74)) { var checks = 0; val f = Fake(); rejected { run(f) { if (++checks == tick) throw CancellationException() } }; valid(pcmWiped && chunkWiped) }
+        valid(!compareFake(a, run(Fake(raw = "{\"text\":\"y\"}")), 1).getBoolean("equal"))
+        for (failure in listOf("accept", "result", "final", "close")) { val f = Fake(fail = failure); rejected { run(f) }; valid(f.closes == 1 && pcmWiped && chunkWiped) }
+        for (tick in listOf(1, 2, 72, 73, 74)) { var checks = 0; val f = Fake(); rejected { run(f) { if (++checks == tick) throw CancellationException() } }; valid(pcmWiped && chunkWiped && f.factories == if (tick == 1) 0 else 1); valid(f.closes == if (tick == 1) 0 else 1); valid(f.finals == if (tick == 74) 1 else 0) }
         for (raw in listOf("bad", "{}", "{\"text\":1}")) rejected { run(Fake(raw = raw)) }
         rejected { validate(Pass(a.events.drop(1), a.assembled)) }
         rejected { validate(Pass(a.events + a.events.last(), a.assembled)) }
@@ -217,18 +266,43 @@ class VoskPublicBoundaryProbeTest {
         for (field in listOf("rawSha", "textSha", "text")) {
             val copy = a.events.map { JSONObject(it.toString()) }; copy[1].put(field, "forged"); rejected { validate(Pass(copy, a.assembled)) }
         }
+        for ((key, value) in listOf("pair" to 2, "side" to "second", "accepted" to "true", "chunk" to "0", "offset" to 0.0, "extra" to 1)) {
+            val copy = a.events.map { JSONObject(it.toString()) }; copy[0].put(key, value)
+            rejected { validate(Pass(copy, a.assembled), 1, "first") }
+        }
+        val sequenceA = run(Fake(extraBranch = 2))
+        val sequenceB = run(Fake(extraBranch = 3, raw = "{ \"text\": \" x \" }"))
+        val chronological = compareFake(sequenceA, sequenceB, 1)
+        valid(chronological.getJSONObject("firstObservable").getString("phase") == "result" && chronological.getJSONObject("firstObservable").getInt("chunk") == 0)
+        var rawCalls = 0; var rawPairs = 0
+        val rawStatus = runPairs({ pair, side -> rawCalls++; tagged(if (side == "first") a else run(Fake(raw = "{ \"text\":\" x \"}")), pair, side) }, { rawPairs++ })
+        valid(rawStatus == "INCONCLUSIVE" && rawCalls == 16 && rawPairs == 8)
+        var invalidCalls = 0; var invalidPairs = 0
+        val invalidStatus = try { runPairs({ _, _ -> invalidCalls++; error("fake") }, { invalidPairs++ }) } catch (_: IllegalStateException) { "INVALID" }
+        valid(invalidStatus == "INVALID" && invalidCalls == 1 && invalidPairs == 0)
+        val factoryPcm = CapturedPcm(ByteArray(226560) { 7 }, 226560)
+        var attempts = 0
+        rejected { loop(factoryPcm, 1, "first", { attempts++; error("factory") }) }
+        valid(attempts == 1 && pcmWiped && chunkWiped && factoryPcm.bytes.all { it == 0.toByte() })
+        rejected { api.result() }; valid(api.closes == 1 && api.results == 1)
+        val secondaryClose = Fake(fail = "close"); var primaryTicks = 0
+        var caughtCategory = ""
+        try { run(secondaryClose) { if (++primaryTicks == 2) throw CancellationException() } } catch (t: Throwable) { caughtCategory = category(t) }
+        valid(caughtCategory == "CancellationException" && secondaryClose.closes == 1 && pcmWiped && chunkWiped)
+        val primary = retain(null, "accept", CancellationException())
+        valid(retain(primary, "cleanup", IllegalStateException()) == primary)
         bounded("я".repeat(512)); rejected { bounded("я".repeat(513)) }
         bounded("x".repeat(1024)); rejected { bounded("x".repeat(1025)) }
         val fakeLines = mutableListOf<String>(); val sink = Sink { fakeLines.add(it) }
         sink.add(json("assembled", "pair" to 1, "side" to "first", "text" to "\"".repeat(1024), "sha" to sha("\"".repeat(1024))))
         rejected { sink.add(json("error", "stage" to "trace", "category" to "x".repeat(3500))) }
-        val cap = Sink {}; repeat(2396) { cap.add(json("error", "stage" to "trace", "category" to "Other")) }; rejected { cap.add(json("error")) }; repeat(4) { cap.add(json("error"), true) }; rejected { cap.add(json("error"), true) }
+        val cap = Sink {}; repeat(2396) { cap.add(json("error", "stage" to "trace", "category" to "Other")) }; rejected { cap.add(json("error", "stage" to "trace", "category" to "Other")) }; repeat(4) { cap.add(json("error", "stage" to "trace", "category" to "Other"), true) }; rejected { cap.add(json("error", "stage" to "trace", "category" to "Other"), true) }
         val byteCap = Sink {}; byteCap.bytes = 8372224
-        rejected { byteCap.add(json("error")) }; byteCap.add(json("error"), true)
+        rejected { byteCap.add(json("error", "stage" to "trace", "category" to "Other")) }; byteCap.add(json("error", "stage" to "trace", "category" to "Other"), true)
         for (mismatchAt in listOf(1, 8, 9)) {
             var calls = 0; var completed = 0
             val other = run(Fake(raw = "{\"text\":\"different\"}"))
-            val outcome = runPairs({ pair, side -> calls++; if (pair == mismatchAt && side == "second") other else a }, { completed++ })
+            val outcome = runPairs({ pair, side -> calls++; tagged(if (pair == mismatchAt && side == "second") other else a, pair, side) }, { completed++ })
             valid(completed == minOf(mismatchAt, 8) && calls == completed * 2)
             valid(outcome == if (mismatchAt == 9) "INCONCLUSIVE" else "DIVERGENCE_OBSERVED")
         }
@@ -298,17 +372,17 @@ class VoskPublicBoundaryProbeTest {
                         } catch (t: Throwable) { model.close(); throw t }
                     }, events = pending)
                     MemoryResourceProbe.asrClosed(observation)
-                    decodes++; stage = "trace"; validate(pass)
+                    decodes++; stage = "trace"; validate(pass, pair, side)
                     stage = "emit"; while (pending.isNotEmpty()) { sink.add(pending[0]); pending.removeAt(0) }
                     pass
                     }
             }, { result -> sink.add(result); pairs++ })
         } catch (t: Throwable) {
-            failure = stage to category(t); status = "INVALID"
+            failure = retain(failure, stage, t); status = "INVALID"
             try { while (pending.isNotEmpty()) { sink.add(pending[0]); pending.removeAt(0) } } catch (_: Throwable) { /* terminal reserve remains */ }
         } finally {
             val removed = try { owned?.let { it.deleteRecursively() && !it.exists() } ?: true } catch (_: Throwable) { false }
-            if (!removed) { if (failure == null) failure = "cleanup" to "Other"; status = "INVALID" }
+            if (!removed) { failure = retain(failure, "cleanup", RuntimeException()); status = "INVALID" }
             failure?.let { sink.add(json("error", "stage" to it.first, "category" to it.second), true) }
             sink.add(json("summary", "status" to status, "pairsCompleted" to pairs, "decodesCompleted" to decodes,
                 "limits" to "Public API only; observer effect; cause UNKNOWN"), true)
