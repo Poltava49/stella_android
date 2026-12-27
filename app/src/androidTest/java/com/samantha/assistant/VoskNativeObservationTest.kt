@@ -51,6 +51,7 @@ class VoskNativeObservationTest {
             check(readable(address, size))
         }
         fun read(address: Long, size: Int): Long {
+            check(size == 1 || size == 4 || size == 8)
             span(address, size.toLong(), if (size == 8) 8 else if (size == 4) 4 else 1)
             reads++
             return byte(address, size)
@@ -90,6 +91,12 @@ class VoskNativeObservationTest {
         for (address in listOf(0L, 9L, Long.MAX_VALUE - 3)) {
             val reader = Reader({ _, _ -> true }, { _, _ -> 0 }, {})
             rejected { reader.read(address, 8) }; valid(reader.reads == 0)
+        }
+        for (size in listOf(0, 2, 3, 16)) {
+            var callbacks = 0
+            val reader = Reader({ _, _ -> true }, { _, _ -> callbacks++; 0 }, {})
+            rejected { reader.read(8, size) }
+            valid(reader.reads == 0 && callbacks == 0)
         }
         val unreadable = Reader({ _, _ -> false }, { _, _ -> 0 }, {})
         rejected { unreadable.read(8, 8) }; valid(unreadable.reads == 0)
