@@ -95,6 +95,33 @@ class LlmTerminalObserverTest {
         assertTrue(failure { missing.awaitSuccess() }.message!!.contains("timeout=true"))
     }
 
+    // BEGIN deterministic timeout/terminal race regression (also runnable with JVM DTO stubs).
+    @Test fun timeoutSnapshotPreservesConcurrentFirstTerminal() {
+        for (status in listOf(LocalLlmCoordinator.Status.DONE, LocalLlmCoordinator.Status.CANCELLED)) {
+            lateinit var observer: LlmTerminalObserver
+            var delivered = false
+            observer = LlmTerminalObserver(now = { 0L }, budgetMillis = 1L, beforeTimeoutSnapshot = {
+                check(!delivered)
+                delivered = true
+                observer.observe(LocalLlmCoordinator.State(false, true, status))
+            })
+            observer.arm(LocalLlmCoordinator.State(false, true, LocalLlmCoordinator.Status.IDLE))
+            var result: LlmTerminalObserver.Outcome? = null
+            var rejection: AssertionError? = null
+            try { result = observer.awaitSuccess() } catch (failure: AssertionError) { rejection = failure }
+            check(delivered)
+            if (status == LocalLlmCoordinator.Status.DONE) {
+                check(rejection == null) { "First DONE replaced: ${rejection?.message}" }
+                check(result?.status == status && !result.timedOut)
+            } else {
+                check(rejection?.message == "LLM terminal status=CANCELLED timeout=false") {
+                    "First CANCELLED replaced: ${rejection?.message}"
+                }
+            }
+        }
+    }
+    // END deterministic timeout/terminal race regression.
+
     @Test fun cleanupFollowsTraceAndPreservesPrimaryAndClosedGate() {
         for (primaryPresent in listOf(false, true)) for (exportFails in listOf(false, true)) {
             val observer = LlmTerminalObserver(now = { 0L })

@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicReference
 internal class LlmTerminalObserver(
     private val now: () -> Long = SystemClock::elapsedRealtime,
     private val budgetMillis: Long = 120_000L,
+    private val beforeTimeoutSnapshot: () -> Unit = {},
 ) {
     internal data class Outcome(val status: LocalLlmCoordinator.Status?, val timedOut: Boolean)
     private data class Gate(val deadline: Long? = null, val outcome: Outcome? = null, val closed: Boolean = false)
@@ -47,7 +48,10 @@ internal class LlmTerminalObserver(
         check(gate.get().deadline != null)
         settled.await(remainingMillis(), TimeUnit.MILLISECONDS)
         while (gate.get().outcome == null) {
+            beforeTimeoutSnapshot()
             val current = gate.get()
+            // The callback may have won since the loop condition; never replace its first result.
+            if (current.outcome != null) break
             if (gate.compareAndSet(current, current.copy(outcome = Outcome(null, true)))) break
         }
         val result = checkNotNull(gate.get().outcome)
