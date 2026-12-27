@@ -32,6 +32,8 @@ class VoiceInputActivity : Activity() {
     private var memoryActions: VoiceMemoryActions? = null
     private var questionActions: VoiceQuestionActions? = null
     private var questionMode = false
+    private val traceContext = VoiceAdmissionTrace.capture()
+    private val traceHost: Int? = traceContext?.let { System.identityHashCode(this) }
     private var available = emptyList<AudioDeviceInfo>()
     private lateinit var devices: Spinner
     private lateinit var status: TextView
@@ -51,7 +53,11 @@ class VoiceInputActivity : Activity() {
     private val update = object : Runnable {
         override fun run() {
             if (!active) return
-            if (!unlocked() || !hasPermissions()) cancelAndClear()
+            val accessUnlocked = unlocked()
+            val accessPermissions = if (accessUnlocked) hasPermissions() else null
+            if (!accessUnlocked || accessPermissions == false) {
+                cancelAndClear(VoiceAdmissionReason.AUTHORIZATION, accessPermissions, accessUnlocked)
+            }
             val current = session
             current?.tick()
             val phase = current?.snapshot?.phase
@@ -150,7 +156,7 @@ class VoiceInputActivity : Activity() {
             id = R.id.voice_cancel_button
             setText(R.string.memory_cancel)
             isAllCaps = false
-            setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(this@VoiceInputActivity)) cancelAndClear() }
+            setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(this@VoiceInputActivity)) cancelAndClear(VoiceAdmissionReason.USER_CANCEL) }
             UiStyle.button(this)
         }
         layout.addView(start)
@@ -163,7 +169,7 @@ class VoiceInputActivity : Activity() {
         if (questionMode) {
             transcript.visibility = android.view.View.GONE
             intentLabel.visibility = android.view.View.GONE
-            questionActions = VoiceQuestionActions(this, layout, ::authorized, ::cancelAndClear)
+            questionActions = VoiceQuestionActions(this, layout, ::authorized) { reason -> cancelAndClear(reason) }
         } else {
             memoryActions = VoiceMemoryActions(this, layout, ::authorized,
                 { speechHeadsetReader() }, { speechFactory() })
@@ -175,8 +181,8 @@ class VoiceInputActivity : Activity() {
         if (!active || !hasPermissions() || !unlocked() || AudioDiagnosticService.snapshot.running ||
             VoiceMemoryActions.isWorkerBusy() || AudioRuntime.isBusy() || InferenceRuntime.isBusy()) return
         val selected = available.getOrNull(devices.selectedItemPosition) ?: return
-        cancelAndClear()
-        val next = DictationCoordinator.reserve { owner, proposal -> showProposal(owner, proposal) } ?: return
+        cancelAndClear(VoiceAdmissionReason.BEGIN_CAPTURE)
+        val next = DictationCoordinator.reserve(observation = traceContext, traceHost = traceHost) { owner, proposal -> showProposal(owner, proposal) } ?: return
         bindSession(next)
         try {
             startForegroundService(Intent(this, AudioDiagnosticService::class.java)
@@ -193,7 +199,7 @@ class VoiceInputActivity : Activity() {
 
     /** The same binding is used by capture and by instrumentation of completed core sessions. */
     internal fun bindSession(owner: DictationSession) {
-        cancelAndClear()
+        cancelAndClear(VoiceAdmissionReason.BIND_SESSION)
         session = owner
     }
 
@@ -202,13 +208,13 @@ class VoiceInputActivity : Activity() {
 
     internal fun showProposal(owner: DictationSession, proposal: DictationProposal) {
         if (!authorized(owner)) {
-            if (session === owner) cancelAndClear()
+            if (session === owner) cancelAndClear(VoiceAdmissionReason.AUTHORIZATION)
             return
         }
         if (memoryActions?.hasPresented(owner) == true || questionActions?.hasPresented(owner) == true) return
         val parsed = CommandParser.parse(proposal.text)
         if (parsed == CommandIntent.Stop) {
-            cancelAndClear()
+            cancelAndClear(VoiceAdmissionReason.STOP_COMMAND)
             return
         }
         if (questionMode) {
@@ -227,11 +233,18 @@ class VoiceInputActivity : Activity() {
         memoryActions?.present(owner, proposal.text)
     }
 
-    private fun cancelAndClear() {
-        session?.let { DictationCoordinator.cancel(it) }
+    private fun cancelAndClear(reason: VoiceAdmissionReason = VoiceAdmissionReason.EXTERNAL_CANCEL,
+        permissions: Boolean? = null, unlocked: Boolean? = null) {
+        val wasCurrent = session != null
+        session?.let { DictationCoordinator.cancel(it, traceReason = reason) }
         session = null
+        if (wasCurrent) {
+            VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.UI_CLEAR, VoiceAdmissionOrigin.ACTIVITY,
+                stage = VoiceAdmissionStage.EXIT, reason = reason, host = traceHost,
+                current = true, permissions = permissions, unlocked = unlocked)
+        }
         memoryActions?.clear()
-        questionActions?.clear()
+        questionActions?.clear(reason)
         transcript.text = ""
         intentLabel.text = ""
     }
@@ -264,7 +277,7 @@ class VoiceInputActivity : Activity() {
     override fun onStop() {
         active = false
         handler.removeCallbacks(update)
-        cancelAndClear()
+        cancelAndClear(VoiceAdmissionReason.ACTIVITY_STOP)
         questionActions?.stop()
         super.onStop()
     }
@@ -272,7 +285,7 @@ class VoiceInputActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         questionActions?.onFocusChanged(hasFocus)
-        if (questionMode && !hasFocus && !unlocked() && ::transcript.isInitialized) cancelAndClear()
+        if (questionMode && !hasFocus && !unlocked() && ::transcript.isInitialized) cancelAndClear(VoiceAdmissionReason.LOCKED_FOCUS)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -280,13 +293,17 @@ class VoiceInputActivity : Activity() {
     }
 
     override fun onTrimMemory(level: Int) {
+        VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CALLBACK, VoiceAdmissionOrigin.ACTIVITY,
+            stage = VoiceAdmissionStage.ENTER, reason = VoiceAdmissionReason.ACTIVITY_TRIM, host = traceHost, trim = level)
         super.onTrimMemory(level)
-        if (questionMode && level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) cancelAndClear()
+        if (questionMode && level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) cancelAndClear(VoiceAdmissionReason.ACTIVITY_TRIM)
     }
 
     override fun onLowMemory() {
+        VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CALLBACK, VoiceAdmissionOrigin.ACTIVITY,
+            stage = VoiceAdmissionStage.ENTER, reason = VoiceAdmissionReason.ACTIVITY_LOW_MEMORY, host = traceHost)
         super.onLowMemory()
-        if (questionMode) cancelAndClear()
+        if (questionMode) cancelAndClear(VoiceAdmissionReason.ACTIVITY_LOW_MEMORY)
     }
 
     companion object {

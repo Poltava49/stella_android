@@ -39,21 +39,43 @@ internal object DictationCoordinator {
     private var candidate: DictationSession? = null
     private var candidateOwner: Long? = null
     private var listener: ((DictationSession, DictationProposal) -> Unit)? = null
+    private var observedSession: DictationSession? = null
+    private var observedContext: VoiceAdmissionTraceContext? = null
+    private var observedHost: Int? = null
+    private fun bindObservation(session: DictationSession, context: VoiceAdmissionTraceContext?, host: Int?) {
+        observedSession = if (context == null) null else session
+        observedContext = context
+        observedHost = host
+    }
+    private fun clearObservation(session: DictationSession) {
+        if (observedSession !== session) return
+        observedSession = null; observedContext = null; observedHost = null
+    }
+    private fun observeCancellation(session: DictationSession, reason: VoiceAdmissionReason) {
+        if (observedSession !== session) return
+        VoiceAdmissionTrace.mark(observedContext, VoiceAdmissionEvent.CANCEL, VoiceAdmissionOrigin.DICTATION,
+            stage = VoiceAdmissionStage.ENTER, reason = reason, host = observedHost,
+            current = true, cancelled = true)
+    }
 
     @Synchronized
-    fun reserve(onProposal: (DictationSession, DictationProposal) -> Unit): DictationSession? {
+    fun reserve(observation: VoiceAdmissionTraceContext? = VoiceAdmissionTrace.capture(), traceHost: Int? = null,
+        onProposal: (DictationSession, DictationProposal) -> Unit): DictationSession? {
         if (current != null || nativeBusy || capturePending != null || admission != null) return null
         val gate = InferenceRuntime.ownership
         val lease = gate.acquire(InferenceKind.DICTATION) ?: return null
         admission = Admission(gate, lease)
         cleanupSucceeded = true
-        candidate?.let { it.cancel(it.token) }
+        candidate?.let {
+            if (it.cancel(it.token)) observeCancellation(it, VoiceAdmissionReason.BEGIN_CAPTURE)
+        }
         candidate = null
         candidateOwner = null
         owner = null
         return try {
             DictationSession(tokens.incrementAndGet(), SystemClock::elapsedRealtime).also {
                 current = it
+                bindObservation(it, observation, traceHost)
                 listener = onProposal
             }
         } catch (_: OutOfMemoryError) {
@@ -71,16 +93,19 @@ internal object DictationCoordinator {
     }
 
     @Synchronized
-    fun discard(session: DictationSession) {
+    fun discard(session: DictationSession, traceReason: VoiceAdmissionReason? = null) {
+        if (traceReason != null) observeCancellation(session, traceReason)
         if (candidate === session) {
             candidate = null
             candidateOwner = null
+            clearObservation(session)
         }
         if (current !== session) return
         listener = null
         if (!nativeBusy) {
             current = null
             owner = null
+            clearObservation(session)
         }
         releaseIfSettled()
     }
@@ -117,11 +142,11 @@ internal object DictationCoordinator {
         held.gate.complete(held.lease, cleanupSucceeded)
     }
 
-    fun cancelActive() {
+    fun cancelActive(traceReason: VoiceAdmissionReason = VoiceAdmissionReason.EXTERNAL_CANCEL) {
         val sessions = synchronized(this) {
             listOfNotNull(current, candidate, capturePending?.session).distinct()
         }
-        sessions.forEach { cancel(it) }
+        sessions.forEach { cancel(it, traceReason) }
     }
 
     /** Immutable notification capabilities remain cancellable after capture has released its lease. */
@@ -133,9 +158,9 @@ internal object DictationCoordinator {
         cancel(target)
     }
 
-    fun cancel(session: DictationSession) {
-        session.cancel(session.token)
-        discard(session)
+    fun cancel(session: DictationSession, traceReason: VoiceAdmissionReason = VoiceAdmissionReason.EXTERNAL_CANCEL) {
+        val changed = session.cancel(session.token)
+        discard(session, if (changed) traceReason else null)
         AudioDiagnosticService.cancelDictation(session.token)
     }
 
@@ -188,6 +213,7 @@ internal object DictationCoordinator {
                         current = null
                         owner = null
                         listener = null
+                        if (candidate !== session) clearObservation(session)
                     }
                     releaseIfSettled()
                     callback
