@@ -115,7 +115,9 @@ Messenger commands закрыты: STATUS/SEED/READ_MATCH/DELETE/EXIT/PID. Messa
 request не несёт key/path/alias/query/endpoint/fault flags, data пуст, требуется replyTo; неизвестные команды отвергаются.
 SEED использует только fixed synthetic key в debug source; alias samantha.websearch.test.process.v1
 и noBackup file web-search-test-process-v1 заданы константами, отдельно от реальных credentials/notes.
-READ_MATCH возвращает только boolean равенства фиксированному synthetic key, не key/hash/ciphertext.
+READ_MATCH возвращает равенство фиксированному synthetic key в существующем поле ok, error=OK;
+false+OK означает обычное несовпадение/отсутствие key/tombstone, не STORAGE_FAILURE. Key/hash/ciphertext не передаются.
+Для остальных команд ok означает command-success; error=OK при успешной операции. Новых response полей нет.
 STATUS и PID не передают private payload. DELETE пишет tombstone тем же реальным store, не сбрасывает revision.
 Ответ — закрытый набор ok:Boolean,configured:Boolean,revision:Long,pid:Int,error:Int, без текста ошибок/extra fields;
 Message.what повторяет command. Error закрытый enum OK/BUSY/INVALID_REQUEST/STORAGE_FAILURE.
@@ -123,7 +125,8 @@ Message.what повторяет command. Error закрытый enum OK/BUSY/INV
 переполнение отвергается BUSY. Перед EXIT worker заканчивает предыдущий IO; EXIT завершает только собственный
 probe PID, никогда instrumentation/main process. Нет live сети, реального ключа, RESET или произвольного executor.
 Тест использует bounded bind/Messenger/death callbacks: SEED→READ_MATCH/status→EXIT→Binder death→rebind;
-новый PID обязан отличаться, UID тот же, новый store читает persisted key и ту же revision без SEED.
+новый PID обязан отличаться; same UID проверяется локально через ComponentInfo.applicationInfo.uid==Process.myUid(),
+а не новым IPC UID полем. Новый store читает persisted key и ту же revision без SEED.
 Затем DELETE→EXIT/death→rebind: configured=false, read-match=false, revision tombstone сохранена и >seed revision.
 Повторная SEED после этого увеличивает revision, а не начинает с0. PID/IPC ack сами по себе не доказательство death;
 нужен death/disconnect факт и новый PID, без retry-until-green/очистки package data/adb force-stop оркестратора.

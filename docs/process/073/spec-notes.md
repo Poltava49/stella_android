@@ -80,3 +80,10 @@ Release manifest/dex/class probe absent — обязательный отдел�
 Scope расширен ровно debug Service/debug manifest и existing CredentialStoreTest/fault seams, без production
 permissions/UI/controller/core/ASR/guards изменения. Реализация зависит от свежего independent S/P принятия.
 Ни Gradle/CI/runtime probe/durability experiments writer не выполнял; проверки пока planned, не PASS.
+
+## Явная привязка IPC reply перед precode
+
+READ_MATCH использует существующее ok как boolean equality, error=OK; false+OK для absent key/tombstone
+не является STORAGE_FAILURE. В остальных командах ok — command-success. Closed response не расширяется.
+Same UID подтверждается ComponentInfo.applicationInfo.uid==Process.myUid() на test-side; IPC UID поле не добавляется.
+Это уточнение S73v1.1 не меняет commands/доступ/полномочия. Новый delta code остаётся остановленным до precode.
