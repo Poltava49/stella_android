@@ -71,6 +71,32 @@ class WebSearchProductUiTest {
         assertSecure(activity)
         // Test-side View.draw, not a compositor capture; FLAG_SECURE was never removed.
     }
+    @Suppress("DEPRECATION")
+    @Test fun homeAndSettingsExposeManualSearchWithoutRuntimePermissions() {
+        fun open(button: String, destination: String) {
+            val target = androidx.test.uiautomator.UiSelector().resourceId(context.packageName + ":id/" + button)
+            val scroll = androidx.test.uiautomator.UiScrollable(androidx.test.uiautomator.UiSelector()
+                .resourceId(context.packageName + ":id/os1_scroll"))
+            assertTrue(scroll.scrollIntoView(target))
+            assertTrue(androidx.test.uiautomator.UiObject(target).click())
+            assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(
+                androidx.test.uiautomator.By.res(context.packageName, destination)), 5000))
+        }
+        ActivityScenario.launch(HomeActivity::class.java).use {
+            open("web_home_search", "web_query")
+            assertTrue(device.pressBack())
+            assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(
+                androidx.test.uiautomator.By.res(context.packageName, "shell_say_button")), 5000))
+        }
+        ActivityScenario.launch(SettingsActivity::class.java).use {
+            open("web_settings_search", "web_key")
+            assertTrue(device.pressBack())
+        }
+        for (permission in listOf(android.Manifest.permission.RECORD_AUDIO,
+            android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.POST_NOTIFICATIONS)) {
+            assertEquals(android.content.pm.PackageManager.PERMISSION_DENIED, context.checkSelfPermission(permission))
+        }
+    }
     @Test fun manualReviewNeedsConfirmationDoubleTapStartsOnceAndRendersPlainResults() {
         val calls = AtomicInteger()
         val item = checkNotNull(WebSearchResult.validate("<b>Источник</b>", "https://example.com/a", "Синтетическое описание"))
