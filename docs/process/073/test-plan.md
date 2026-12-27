@@ -3,9 +3,9 @@
 ## Версия и независимость
 
 Tester `/root/asr_repeatability_reviewer` не пишет проверяемую реализацию и не принимает собственный план.
-Вход: [S73 1.1](../../specs/073-web-search-android.md), docs HEAD `17b7cb5927d7bdfd360f0fb60a62967cf98c94b3`;
-SHA256 `10cd2fe6456b003b374d8cdc1199c72d3e20c3a881b121594a6a8095fcdfc274`.
-[Notes](spec-notes.md) SHA256 `46519a1f2d52c39bf34e2af728335f9d66410bd352e147a78a0fff5a2b056fb7`.
+Вход: [S73 1.1](../../specs/073-web-search-android.md), docs HEAD `225aedfc2134c24bdbedddd9613664f15dbf8637`;
+SHA256 `2d59041963e14434c50f7270035dbf53a6e9d3a0f374e76e6569a6d346c3f039`.
+[Notes](spec-notes.md) SHA256 `cd4ad0fd31cf077659c1f731a5df8ae61192ffb8f9eb44694611ed95d6443335`.
 База `b07989bedbf9e0f2eaec0701ac0bacc8baf4c70f`. AGENTS/tester INSTRUCTIONS/TOOLS/template прочитаны.
 Нормативные ограничения: [S51](../../specs/051-web-search.md), [P51](../051/test-plan.md), [core68](../../specs/068-web-search-controller.md).
 NOT EXECUTED / NOT ACCEPTED. Отдельный reviewer принимает exact spec/plan до кода; commit/hash плана root фиксирует внешней передачей.
