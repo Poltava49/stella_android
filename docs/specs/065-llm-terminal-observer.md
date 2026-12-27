@@ -3,7 +3,7 @@
 ## Назначение и версии
 
 - Задача: [#65](https://github.com/Poltava49/stella_android/issues/65).
-- Версия спецификации: **1.0**, подготовлена до зависимой реализации.
+- Версия спецификации: **1.1**, подготовлена до зависимой реализации.
 - База: `4f1ee4203ee8a01d5c14413df542fd9fa356847a`.
 - Технический писатель: отдельный агент `terminal_spec`; архитектор и интегратор: root.
 - Отдельных тестировщика и независимого ревьюера назначает root. Автор себя не принимает.
@@ -114,7 +114,7 @@
 | AC-03 | Terminal отсутствует, приходит поздно либо close не завершён успешно | Один общий budget 120s; timeout/close error дают FAIL; внешние 300s сохранены | Управляемые часы/короткий test budget проверяют остаток и отсутствие повторных 120s. Fixtures проверяют close error, `closed.count`, ровно один реальный close до main UI flush; source diff подтверждает неизменность runtime deadlines |
 | AC-04 | Реальные Vosk/Qwen успешно прошли explicit edited review | Все прежние строгие assertions выполнены вместе с terminal/close условиями; cancel не PASS | Exact-candidate native runtime instrumentation: native0/1, DONE/LIMIT/!busy, create/generate/close1, UI/ownership/PCM/storage/double-confirm. Raw XML и trace; synthetic PASS не заменяет native success |
 | AC-05 | Callback выполняется на main; тест или cleanup падает | Callback ограничен и не бросает assertion, observer passive, token свой; первичный отказ сохранён; terminal до FIRST_PAUSED | Source review и fixtures: repeated callbacks, first-result immutability, finally unsubscribe после trace finish при success/failure/export exception и cleanup exception. Доказательство отсутствия text retention, мутации Voice job и изменения прежних trace/memory assertions |
-| AC-06 | Исправление подготовлено по принятым документам | Сохранены первичный RED и новый observer RED→GREEN; production/guards не изменены; честные границы приёмки | До helper fix тест ошибочного observation contract падает по поведению, не из-за missing class. После fix тот же тест GREEN. Exact diff, целевые проверки, независимый tester/reviewer и обязательный CI того же SHA; #53 остаётся открытой |
+| AC-06 | Новое test-only наблюдение подготовлено по принятым документам | Сохранены actual baseline RED и source counterexample; реальные functional fixtures нового observer пройдены; production/guards не изменены | Run52163994745/exactbase4f1ee420, исходные XML/log и анализ close-only completion; deterministic fixtures actual observer по AC-01..05, включая real pre-create cancel. Exact diff, целевые проверки, независимый tester/reviewer и обязательный CI того же SHA. Новый доказанный дефект существующего поведения требует собственного RED→fix→GREEN; #53 остаётся открытой |
 
 ## Независимая проверка и откат
 
@@ -122,14 +122,27 @@
 точные версии спецификации и плана. Изменение контракта возвращает документы на принятие.
 Решение и хеши хранить вне принимаемого коммита, без самоссылочного SHA.
 
-Первичный actual RED `52163994745` не заменять новым логом и не объявлять native hang.
+Сохранить actual baseline RED `52163994745` на
+`4f1ee4203ee8a01d5c14413df542fd9fa356847a`, исходные XML/log и source counterexample:
+worker завершился CANCELLED до factory; close отсутствующего engine невозможен,
+поэтому close-only не является универсальным наблюдением terminal запроса.
+Исходный native-success тест правильно дал FAIL при отмене. Новое наблюдение улучшает
+классификацию и скорость отказа, не исправляет native success или источник trim.
+Не заменять baseline новым логом и не объявлять native hang.
+
 `VoiceAdmissionTraceTest.verifyWorkerCancellationEdges`, edge 0, уже покрывает production
 cancel до factory. Его прежний PASS не является новым RED этой задачи.
-Новый RED относится к observer: fixture должна показать, что старый observation contract
-ожидает невозможный close либо принимает неправильный исход. Техническая ошибка компиляции
-или отсутствие helper не является таким RED. Конкретный воспроизводимый тест задаёт план.
+Новый observer — test-observability capability. Детерминированные functional fixtures
+должны проверять фактический новый observer по AC-01..05: initial/pre-arm/queued IDLE,
+быстрый terminal без BUSY, каждый failure status, неизменность первого итога,
+поздний callback/deadline и общий budget, passive token/cleanup и real pre-create cancel.
+Нельзя создавать намеренно неполный adapter, копировать старый close-only код ради нового RED
+или считать missing class/ошибку компиляции поведенческим RED. Искусственный fresh RED не требуется.
+Если обнаружен новый доказанный дефект существующего SUT, сохранить его причинный RED
+до исправления и получить GREEN тех же проверок после исправления. Исторический baseline
+не освобождает от этой обязанности. Конкретные functional проверки задаёт независимый план.
 
-После helper fix тестировщик проверяет точный candidate SHA. Для native PASS нужны реальные
+После реализации observer тестировщик проверяет точный candidate SHA. Для native PASS нужны реальные
 runtime assertions и исходные XML/trace; синтетическая отмена не заменяет эту проверку.
 Если trim повторится, сохранить явный FAIL и оставить native success открытым.
 Причина trim остаётся UNKNOWN до отдельного причинного доказательства.

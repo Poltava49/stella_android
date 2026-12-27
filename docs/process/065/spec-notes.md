@@ -7,7 +7,7 @@
 Worktree: `/Users/trofimchukden/Desktop/projects/samantha-llm-terminal-observer-worktree`.
 Ветка `fix/65-llm-terminal-observer`.
 Задача: [#65](https://github.com/Poltava49/stella_android/issues/65).
-Спецификация: [версия 1.0](../../specs/065-llm-terminal-observer.md).
+Спецификация: [версия 1.1](../../specs/065-llm-terminal-observer.md).
 
 Прочитаны `AGENTS.md`, `agents/technical-writer/INSTRUCTIONS.md`,
 `agents/technical-writer/TOOLS.md`, `agents/README.md`, `docs/spec-template.md`,
@@ -53,13 +53,33 @@ Native success и весь прежний oracle обязательны. Ник�
 Источник trim UNKNOWN. Этот документ не устанавливает физическую нехватку памяти,
 не изменяет production cancel и не объявляет native success достигнутым.
 #53, #59 и аппаратные ограничения сохраняются. Existing edge0 cancellation PASS
-не выдаётся за новый production RED; новая регрессия относится к observation contract.
+не выдаётся за новый production RED. Новый observer проверяется functional fixtures;
+его намеренно дефектную версию ради искусственного RED создавать запрещено.
+
+## Уточнение версии 1.1 до реализации
+
+Независимый reviewer разрешил пересмотр AC-06 по решению
+`/tmp/samantha-065-ac06-precode-decision.json`:
+SHA-256 `d722371356382b1fecb5a1c4b99e46e3a6f2b7243a28947c2e2f179711a7c745`.
+Прочитанное решение относится к документам коммита
+`dee5db5fa0ae395175fdc35ef425c066140d866b`; root подтвердил изменение.
+Это разрешение уточнить документы, а не окончательное принятие spec/плана или кода.
+
+Версия 1.1 убирает обязательный искусственный fresh RED нового helper.
+Сохраняются actual baseline RED run52163994745/exactbase4f1ee420, XML/log и
+source counterexample: завершение запроса CANCELLED до factory не вызывает Engine.close.
+Native-success FAIL при отмене был правильным. Functional fixtures проверяют реальный
+новый observer; missing class, копия старого latch и намеренно неполный adapter не подходят.
+При новом доказанном дефекте существующего поведения обязателен его собственный
+причинный RED→fix→GREEN. AC-01..05, native oracle, budgets и cleanup не изменены.
+План тестировщика должен соответствовать 1.1. Точные revised документы возвращаются
+на независимое принятие до зависимой реализации.
 
 ## Карта передачи и статус
 
 AC-01..AC-06 сформулированы в спецификации; выполнение всех пока **не проверено**.
 Это документирование контракта, а не реализация или приёмка.
-Отдельный тестировщик должен указать конкретные fixtures, RED→GREEN команды,
+Отдельный тестировщик должен указать конкретные functional fixtures, baseline evidence,
 native command и доказательства по каждому AC. Затем независимый ревьюер принимает
 точные версии спецификации и плана до кода. Их назначает root.
 
