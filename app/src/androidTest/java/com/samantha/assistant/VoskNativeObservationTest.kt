@@ -149,6 +149,10 @@ class VoskNativeObservationTest {
             rejected { reader.read(8, size) }
             valid(reader.reads == 0 && callbacks == 0)
         }
+        var negativeTargetCallbacks = 0
+        val negativeTarget = Reader({ _, _ -> true }, { _, _ -> negativeTargetCallbacks++; 0 }, {})
+        rejected { negativeTarget.read(-4096L, 8) }
+        valid(negativeTarget.reads == 0 && negativeTargetCallbacks == 0)
         val unreadable = Reader({ _, _ -> false }, { _, _ -> 0 }, {})
         rejected { unreadable.read(8, 8) }; valid(unreadable.reads == 0)
         val unmatched = Reader({ _, _ -> true }, { _, _ -> 99 }, {})
