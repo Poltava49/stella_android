@@ -196,11 +196,17 @@ class WebSearchProductUiTest {
     }
     @Test fun sourceOpensOnlyOnSeparateTapWithBrowsabilityAndNoPrivateExtras() {
         val item = checkNotNull(WebSearchResult.validate("Источник", "https://example.com/a", null))
-        val c = fixture(outcome = Core.Outcome.Success(listOf(item), 0))
+        val requests = AtomicInteger()
+        val c = fixture(calls = requests, outcome = Core.Outcome.Success(listOf(item), 0))
         val captured = AtomicReference<Intent>()
+        val source = AtomicReference<Button>()
+        val browserCalls = AtomicInteger()
+        val unavailable = java.util.concurrent.atomic.AtomicBoolean()
         val monitor = object : Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
                 if (intent.action != Intent.ACTION_VIEW) return null
+                browserCalls.incrementAndGet()
+                if (unavailable.get()) throw android.content.ActivityNotFoundException("Synthetic browser unavailable")
                 captured.set(Intent(intent)); return Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null)
             }
         }
@@ -215,6 +221,7 @@ class WebSearchProductUiTest {
                     val box = it.findViewById<ViewGroup>(R.id.web_results)
                     val button = (0 until box.childCount).map { index -> box.getChildAt(index) }
                         .filterIsInstance<Button>().first { button -> button.text.toString() == it.getString(R.string.web_open_source) }
+                    source.set(button)
                     button.performClick()
                 }
                 val intent = checkNotNull(captured.get())
@@ -222,6 +229,18 @@ class WebSearchProductUiTest {
                 assertTrue(intent.hasCategory(Intent.CATEGORY_BROWSABLE))
                 assertTrue(intent.extras == null || intent.extras!!.isEmpty)
                 assertEquals(0, intent.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+                assertEquals(1, requests.get()); assertEquals(1, browserCalls.get())
+                val resultsBeforeFailure = webMain { c.state().state }
+                assertTrue(resultsBeforeFailure is Core.State.Results)
+                unavailable.set(true)
+                scenario.onActivity { activity ->
+                    checkNotNull(source.get()).performClick()
+                    assertEquals(activity.getString(R.string.web_error_browser_unavailable),
+                        activity.findViewById<TextView>(R.id.web_status).text.toString())
+                }
+                assertEquals(2, browserCalls.get())
+                assertEquals("Browser failure must not retry search", 1, requests.get())
+                assertSame("Browser failure must preserve core results", resultsBeforeFailure, webMain { c.state().state })
             }
         } finally { instrumentation.removeMonitor(monitor) }
     }
