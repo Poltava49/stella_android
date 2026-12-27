@@ -232,7 +232,7 @@ class ShellUiTest {
             } finally {
                 backObservation = null
                 observation.finish(primary) { line ->
-                    instrumentation.sendStatus(0, android.os.Bundle().apply { putString("stream", line + "\n") })
+                    println(ShellBackObservation.render(line))
                 }
             }
         }

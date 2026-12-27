@@ -179,5 +179,17 @@ internal class ShellBackObservation(
         failure?.let { if (primary != null) primary.addSuppressed(it) else throw it }
     }
 
-    companion object { const val PREFIX = "SHELL_BACK_OBSERVATION_V1 " }
+    companion object {
+        const val PREFIX = "SHELL_BACK_OBSERVATION_V1 "
+
+        /** JSON whitespace keeps a single logical export below each physical log-line limit. */
+        internal fun render(line: String): String {
+            require(line.startsWith(PREFIX))
+            val rendered = PREFIX + JSONObject(line.removePrefix(PREFIX)).toString(2)
+            check(rendered.lineSequence().all { it.toByteArray(Charsets.UTF_8).size < 4096 }) {
+                "Shell observation line exceeds export bound"
+            }
+            return rendered
+        }
+    }
 }

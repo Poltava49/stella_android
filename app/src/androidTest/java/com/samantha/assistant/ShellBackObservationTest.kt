@@ -204,4 +204,72 @@ class ShellBackObservationTest {
         }
     }
 
+    private fun assertClosedValuesEqual(expected: Any?, actual: Any?) {
+        when (expected) {
+            is JSONObject -> {
+                assertTrue(actual is JSONObject)
+                actual as JSONObject
+                assertEquals(expected.keys().asSequence().toSet(), actual.keys().asSequence().toSet())
+                expected.keys().forEach { key -> assertClosedValuesEqual(expected.get(key), actual.get(key)) }
+            }
+            is org.json.JSONArray -> {
+                assertTrue(actual is org.json.JSONArray)
+                actual as org.json.JSONArray
+                assertEquals(expected.length(), actual.length())
+                repeat(expected.length()) { assertClosedValuesEqual(expected.get(it), actual.get(it)) }
+            }
+            is Number -> {
+                assertTrue(actual is Number)
+                assertEquals(expected.toString(), actual.toString())
+            }
+            else -> assertEquals(expected, actual)
+        }
+    }
+
+    @Test fun prettyExportReassemblesAll64ClosedRecordsWithoutTruncation() {
+        val probe = ShellBackObservation(clock = { Long.MAX_VALUE }, pid = { Int.MAX_VALUE })
+        val callback = probe.wrap(delegate { _, _ -> null }, ShellBackObservation.Owner.OTHER)
+        main { repeat(64) { callback.onWindowFocusChanged(false) } }
+        val original = json(probe)
+        val records = original.getJSONArray("records")
+        // Exercise every closed enum and nullable field, preserving kind-specific meanings.
+        repeat(64) { index ->
+            val row = records.getJSONObject(index)
+            val kind = ShellBackObservation.Kind.values()[index % ShellBackObservation.Kind.values().size]
+            row.put("kind", kind.name)
+            row.put("activity", ShellBackObservation.Owner.values()[index % ShellBackObservation.Owner.values().size].name)
+            row.put("elapsedRealtimeMs", if (index % 2 == 0) Long.MAX_VALUE else 0L)
+            row.put("testPid", if (index % 2 == 0) Int.MAX_VALUE else 1)
+            row.put("focused", JSONObject.NULL)
+            when (kind) {
+                ShellBackObservation.Kind.LIFECYCLE, ShellBackObservation.Kind.SNAPSHOT -> {
+                    val stages = androidx.test.runner.lifecycle.Stage.values()
+                    val stage = stages[(index / 6) % stages.size]
+                    row.put("stage", stage.name).put("resumed", stage == androidx.test.runner.lifecycle.Stage.RESUMED)
+                    if (kind == ShellBackObservation.Kind.SNAPSHOT) row.put("focused", index % 2 == 0)
+                }
+                ShellBackObservation.Kind.FOCUS -> row.put("focused", index % 2 == 0)
+                ShellBackObservation.Kind.BACK_CALLBACK -> row.put("backAction",
+                    ShellBackObservation.Action.values()[(index / 6) % ShellBackObservation.Action.values().size].name)
+                ShellBackObservation.Kind.COMMAND_BEGIN, ShellBackObservation.Kind.COMMAND_END -> {
+                    row.put("activity", "UNKNOWN").put("command", 1 + (index / 6) % 2)
+                    row.put("commandStatus", if (kind == ShellBackObservation.Kind.COMMAND_BEGIN) "REQUESTED"
+                        else if ((index / 6) % 2 == 0) "RETURNED" else "THREW")
+                }
+            }
+        }
+        val rendered = ShellBackObservation.render(ShellBackObservation.PREFIX + original.toString())
+        val lines = rendered.lines()
+        assertTrue(lines.size > 64)
+        assertTrue(lines.all { it.toByteArray(Charsets.UTF_8).size < 4096 })
+        assertEquals(1, Regex(ShellBackObservation.PREFIX).findAll(rendered).count())
+        val reassembled = lines.joinToString("\n").removePrefix(ShellBackObservation.PREFIX)
+        assertClosedValuesEqual(original, JSONObject(reassembled))
+        val oversized = JSONObject(original.toString()).put("invalidFixturePayload", "x".repeat(4096))
+        try {
+            ShellBackObservation.render(ShellBackObservation.PREFIX + oversized.toString())
+            fail("Oversized physical lines must fail, never truncate")
+        } catch (_: IllegalStateException) { /* Bound is enforced before println. */ }
+    }
+
 }
