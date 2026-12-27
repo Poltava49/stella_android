@@ -59,7 +59,7 @@ class VoskPublicBoundaryProbeTest {
         require(text is String)
         bounded(text)
         return json(kind, "pair" to pair, "side" to side, "chunk" to chunk, "consumed" to consumed,
-            "raw" to raw, "rawSha" to sha(raw), "text" to text, "textSha" to sha(text))
+            "raw" to raw, "text" to text)
     }
     private fun loop(pcm: CapturedPcm, pair: Int, side: String, factory: () -> Api,
         cancel: () -> Unit = { stop() }, events: MutableList<JSONObject> = mutableListOf()): Pass {
@@ -88,13 +88,29 @@ class VoskPublicBoundaryProbeTest {
                 val event = returned("final", pair, side, 71, pcm.byteCount, api.finalResult())
                 events.add(event); stage = "assemble"
                 val text = assembler.finish(event.getString("text")); bounded(text); cancel()
-                events.add(json("assembled", "pair" to pair, "side" to side, "text" to text, "sha" to sha(text)))
+                events.add(json("assembled", "pair" to pair, "side" to side, "text" to text))
                 return Pass(events.toList(), text)
             }
         } finally {
             pcm.bytes.fill(0); chunk.fill(0)
             pcmWiped = pcm.bytes.all { it == 0.toByte() }; chunkWiped = chunk.all { it == 0.toByte() }
             valid(pcmWiped && chunkWiped)
+            // Api.use has completed (including close) before these hashes, on every path.
+            finishHashes(events)
+        }
+    }
+    private fun finishHashes(events: List<JSONObject>) {
+        for (event in events) when (event.getString("kind")) {
+            "result", "final" -> event.put("rawSha", sha(event.getString("raw"))).put("textSha", sha(event.getString("text")))
+            "assembled" -> event.put("sha", sha(event.getString("text")))
+        }
+    }
+    private fun <T> own(pcm: CapturedPcm, body: (CapturedPcm) -> T): T {
+        pcmWiped = false
+        try { return body(pcm) } finally {
+            pcm.bytes.fill(0)
+            pcmWiped = pcm.bytes.all { it == 0.toByte() }
+            valid(pcmWiped)
         }
     }
     private fun validate(pass: Pass) {
@@ -172,6 +188,11 @@ class VoskPublicBoundaryProbeTest {
             override fun close() { closes++; valid(closes == 1) }
         }
         fun run(api: Fake, cancel: () -> Unit = {}) = loop(CapturedPcm(ByteArray(226560), 226560), 1, "first", { api }, cancel)
+        val earlyPcm = CapturedPcm(ByteArray(226560) { 7 }, 226560)
+        var factories = 0
+        val earlyCancel: () -> Unit = { throw CancellationException() }
+        rejected { own(earlyPcm) { pcm -> earlyCancel(); loop(pcm, 1, "first", { factories++; Fake() }) } }
+        valid(factories == 0 && pcmWiped && earlyPcm.bytes.all { it == 0.toByte() })
         val api = Fake(); val a = run(api); valid(api.accepts == 71 && api.results == 1 && api.finals == 1 && api.closes == 1)
         valid(compare(a, run(Fake()), 1).getBoolean("equal"))
         val rawOnly = compare(a, run(Fake(raw = "{ \"text\" : \" x \" }")), 1)
@@ -234,7 +255,7 @@ class VoskPublicBoundaryProbeTest {
             valid(nativeSha == SO)
             val wav = instrumentation.context.assets.open("asr-fixture.wav").use { it.readBytes() }; valid(hash(wav) == WAV)
             fun fixture(): CapturedPcm = VoskOfflineDecoderTest::class.java.getDeclaredMethod("fixture").apply { isAccessible = true }.invoke(VoskOfflineDecoderTest()) as CapturedPcm
-            val initial = fixture(); val pcmSha = hash(initial.bytes); initial.bytes.fill(0)
+            val pcmSha = own(fixture()) { hash(it.bytes) }
             stage = "assets"
             val manifest = JSONObject(context.assets.open("model-manifest.json").use { it.readBytes().toString(Charsets.UTF_8) })
             valid(manifest.getString("archiveSha256") == ModelAssets.MODEL_SHA)
@@ -258,8 +279,9 @@ class VoskPublicBoundaryProbeTest {
                 "maxRecords" to 2400, "maxBytes" to 8388608, "jsonLimit" to 1024, "textLimit" to 1024))
             LibVosk.vosk_set_log_level(-1)
             status = runPairs({ pair, side ->
-                    pending = mutableListOf(); val pcm = fixture()
-                    try { valid(pcm.byteCount == 226560 && hash(pcm.bytes) == pcmSha) } catch (t: Throwable) { pcm.bytes.fill(0); throw t }
+                    pending = mutableListOf()
+                    own(fixture()) { pcm ->
+                    valid(pcm.byteCount == 226560 && hash(pcm.bytes) == pcmSha)
                     stage = "model"; stop()
                     val observation = MemoryResourceProbe.asrBegin()
                     val pass = loop(pcm, pair, side, {
@@ -279,6 +301,7 @@ class VoskPublicBoundaryProbeTest {
                     decodes++; stage = "trace"; validate(pass)
                     stage = "emit"; while (pending.isNotEmpty()) { sink.add(pending[0]); pending.removeAt(0) }
                     pass
+                    }
             }, { result -> sink.add(result); pairs++ })
         } catch (t: Throwable) {
             failure = stage to category(t); status = "INVALID"
