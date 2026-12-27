@@ -117,7 +117,11 @@ class LocalLlmCoordinatorTest {
             assertTrue(coordinator.answer(old, "Привет"))
             assertTrue(engine.entered.await(5, TimeUnit.SECONDS))
             val app = context.applicationContext as SamanthaApplication
-            instrumentation.runOnMainSync { app.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) }
+            instrumentation.runOnMainSync {
+                val memoryPressure = MemoryResourceProbe.controlledPressureBegin(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+                app.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+                MemoryResourceProbe.controlledPressureEnd(memoryPressure, android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+            }
             coordinator.unsubscribe(old)
             val fresh = coordinator.subscribe { _, text -> if (text != null) newText.add(text) }
             assertTrue(coordinator.snapshot().busy)
