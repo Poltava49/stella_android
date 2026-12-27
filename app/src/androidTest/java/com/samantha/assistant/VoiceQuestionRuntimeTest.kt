@@ -115,6 +115,7 @@ class VoiceQuestionRuntimeTest {
             )
         }
 
+        MemoryResourceProbeAssertions.arm(context, checkNotNull(traceContext).gen)
         try {
             ActivityScenario.launch<VoiceInputActivity>(Intent(context, VoiceInputActivity::class.java)
                 .putExtra(VoiceInputActivity.EXTRA_LOCAL_QUESTION, true)).use { scenario ->
@@ -157,6 +158,7 @@ class VoiceQuestionRuntimeTest {
                 assertTrue("Real Vosk must publish a review through the production callback", reviewObserved)
                 VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.REVIEW_READY, VoiceAdmissionOrigin.TEST,
                     host = traceHost)
+                MemoryResourceProbeAssertions.reviewReady()
                 scenario.onActivity { activity ->
                     val input = activity.findViewById<EditText>(R.id.voice_question_input)
                     val recognized = input.text.toString()
@@ -230,6 +232,7 @@ class VoiceQuestionRuntimeTest {
                     VoiceRuntimeDiagnostics.Outcome.unknown, { VoiceRuntimeDiagnostics.Snapshot() })
                 diagnostics.close()
             } finally {
+                MemoryResourceProbeAssertions.finishAndEmit()
                 traceContext?.let { VoiceAdmissionTrace.disarm(it) }
             }
         }

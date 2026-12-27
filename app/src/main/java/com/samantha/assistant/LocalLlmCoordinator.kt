@@ -109,6 +109,7 @@ internal class LocalLlmCoordinator internal constructor(
         val accepted = start(owner, epoch, observation, traceHost) { current ->
             var engine: Engine? = null
             var handle = 0L
+            var memoryLoadObservation = 0L
             try {
                 observe(current, VoiceAdmissionEvent.VERIFY, VoiceAdmissionStage.BEGIN)
                 try {
@@ -138,16 +139,20 @@ internal class LocalLlmCoordinator internal constructor(
                 checkCancellation(current)
                 if (handle == 0L || !run {
                     observe(current, VoiceAdmissionEvent.LOAD, VoiceAdmissionStage.BEGIN)
+                    memoryLoadObservation = MemoryResourceProbe.qwenLoadBegin()
                     val loaded = engine.load(handle, store.modelFile.absolutePath)
+                    MemoryResourceProbe.qwenLoadEnd(memoryLoadObservation)
                     observe(current, VoiceAdmissionEvent.LOAD, VoiceAdmissionStage.END,
                         result = if (loaded) VoiceAdmissionResult.SUCCESS else VoiceAdmissionResult.FAILED)
                     loaded
                 }) throw IllegalStateException()
                 checkCancellation(current)
                 observe(current, VoiceAdmissionEvent.GENERATE, VoiceAdmissionStage.BEGIN)
+                val memoryGenerateObservation = MemoryResourceProbe.generateBegin()
                 val result = engine.generate(handle, prompt) { bytes ->
                     if (!current.cancelled.get()) publish(current, LocalAnswerPolicy.utf8Prefix(bytes))
                 }
+                MemoryResourceProbe.generateEnd(memoryGenerateObservation)
                 observe(current, VoiceAdmissionEvent.GENERATE, VoiceAdmissionStage.END,
                     result = when (result) { 0, 1 -> VoiceAdmissionResult.SUCCESS; 2 -> VoiceAdmissionResult.CANCELLED; else -> VoiceAdmissionResult.FAILED })
                 if (current.cancelled.get() || result == 2) Status.CANCELLED else when (result) {
@@ -160,7 +165,13 @@ internal class LocalLlmCoordinator internal constructor(
                     current.engine = null
                 }
                 try {
-                    if (handle != 0L) engine?.close(handle)
+                    if (handle != 0L) {
+                        val closingEngine = engine
+                        if (closingEngine != null) {
+                            closingEngine.close(handle)
+                            MemoryResourceProbe.workerClosed(memoryLoadObservation)
+                        }
+                    }
                 } catch (failure: Throwable) {
                     synchronized(lock) { current.cleanupSucceeded = false }
                     throw failure

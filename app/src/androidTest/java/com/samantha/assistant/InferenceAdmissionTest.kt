@@ -138,7 +138,9 @@ class InferenceAdmissionTest {
             DictationCoordinator.decode(context, session, capture)
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             instrumentation.runOnMainSync {
+                val memoryPressure = MemoryResourceProbe.controlledPressureBegin(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
                 (context.applicationContext as SamanthaApplication).onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+                MemoryResourceProbe.controlledPressureEnd(memoryPressure, android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
             }
             assertFalse(session.canPresent(session.token))
             assertTrue(InferenceRuntime.isBusy())
@@ -306,7 +308,11 @@ class InferenceAdmissionTest {
             requester.start()
             assertTrue(preparing.await(5, TimeUnit.SECONDS))
             assertFalse(coordinator.snapshot().busy)
-            instrumentation.runOnMainSync { (context.applicationContext as SamanthaApplication).onLowMemory() }
+            instrumentation.runOnMainSync {
+                val memoryPressure = MemoryResourceProbe.controlledPressureBegin(null)
+                (context.applicationContext as SamanthaApplication).onLowMemory()
+                MemoryResourceProbe.controlledPressureEnd(memoryPressure, null)
+            }
             release.countDown()
             requester.join(5000)
             assertFalse(requester.isAlive)
@@ -331,7 +337,11 @@ class InferenceAdmissionTest {
             assertTrue(ready.await(5, TimeUnit.SECONDS))
             assertTrue(session.canPresent(session.token))
             assertFalse(InferenceRuntime.isBusy())
-            instrumentation.runOnMainSync { (context.applicationContext as SamanthaApplication).onLowMemory() }
+            instrumentation.runOnMainSync {
+                val memoryPressure = MemoryResourceProbe.controlledPressureBegin(null)
+                (context.applicationContext as SamanthaApplication).onLowMemory()
+                MemoryResourceProbe.controlledPressureEnd(memoryPressure, null)
+            }
             assertFalse(session.canPresent(session.token))
             assertFalse(InferenceRuntime.isBusy())
         } finally {
