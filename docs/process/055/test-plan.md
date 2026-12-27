@@ -2,10 +2,10 @@
 
 ## Версия и независимость
 
-- Issue: [#55](https://github.com/Poltava49/stella_android/issues/55). План 1.0, точный commit/hash — внешняя передача после фиксации.
+- Issue: [#55](https://github.com/Poltava49/stella_android/issues/55). План 1.1, точный commit/hash — внешняя передача после фиксации.
 - Tester `full_speech_v11_test_planner`, не автор recorder/hooks/runtime wiring; разработчики root и android_process_developer, writer voice_admission_spec_writer, reviewer main_transfer_reviewer.
-- [S55](../../specs/055-voice-admission-diagnostics.md) 1.0, commit `65294580fe99ed56d0719d43c3af05723a0ef6c4`, sole parent S `f6e6d8a86ed583f6059e8b631df6e13f670d4adc`, SHA256 `fe33fc7a25c905ebbc729cabc7bbc652d59cd5c55e9ecfda10be6c8fa3efc245`.
-- [Notes](spec-notes.md) SHA256 `01714717146436ee2857eaa07c02ef69b0c12eccfcb61a601f3227c41dd2d904`.
+- [S55](../../specs/055-voice-admission-diagnostics.md) 1.1, commit W2 `6ecb5f133b25555925de879d5678f11cad6e169b`, parent preliminary plan `627fcab008feaca1d1cd5a49b0e993c91bd4d9b7`; первоначальный S55 `65294580fe99ed56d0719d43c3af05723a0ef6c4` основан на S `f6e6d8a86ed583f6059e8b631df6e13f670d4adc`, SHA256 `5c35d6bb5bec2f4c9d62be143f42ffcf80ad696b1a8833fc3dcf1373fbcbc432`.
+- [Notes](spec-notes.md) SHA256 `f989f6ee4de560da61d39d91c45ee062a1381fbab92178401ce596c9102920e5`.
 - Прочитаны AGENTS.md `c0f2ccc4856cc88692da59dbf2d0ab8cf0a7391e2ef4fb6a14d7b948fc72a403`; tester INSTRUCTIONS `ef1b1f8dd76d1dbacbbe8a0d8236606d680ff46189698feeeed6ccbd7595f353`; TOOLS `bff9b468e55cba96453fdafcc9905c3e1ba3686c0d09bee6c1502ceb27ccdf0f`; template `ca2cd4fd1fa53d43a5d8bc8f95cb07b2af4f96fa71f988eb929d807e6549a0c7`.
 - Исходные read-only evidence: causal map `/tmp/samantha55-cancellation-causal-map.md` SHA `cef779e9efacbbc1adbd409e38a5be72944eff8dd48d8967d5a202f3370e7ede`; C53 negative JSON `f6075ddc2c63b812d267167b0eecb25be55a83a9e663ad86f0309735c7010af4`; raw XML `413c1bc01c6595c16321fea7a4cc443bab240ab8a9af4684b0e3c32e66fc05cf`, raw runtime `67b45487bab80983f9e9d6ccbad81b3cb26f908d05a8aa4710bb031d49da4b73`. В clean clone внешние пути не обещаются.
 
@@ -124,9 +124,9 @@ Author tests не заменяют independent tester source/raw/negative parser
 
 Сценарий: Startupbind/constructorclear/presentclear доREVIEW_READY; repeatedemptyownerclear/postterminalcleanup.
 
-Ожидается: Неfirstcause/no100mspoll events. REVIEW_READYпослеexistingreviewassert. First samegen knownhost postreviewCANCEL/effectiveUI_CLEAR сreason sticky; foreignhost/globalunknown не invent association/rootcause.
+Ожидается: Неfirstcause/no100mspoll events. REVIEW_READYпослеexistingreviewassert. First eligibility — ровно same_gen AND AFTER_REVIEW_READY AND BEFORE_TERMINAL AND (event == CANCEL OR effective_UI_CLEAR) AND current == true AND host == bound_target_host. Bound host известен до REVIEW_READY; AFTER/BEFORE — строгий seq. Effective UI_CLEAR действительно очищает текущего owner. Global APP_TRIM/host null, foreign host, current false/null и idle clear никогда не занимают reserved first slot; это ordinary chronology/UNKNOWN. Reason null/UNKNOWN не исключает иначе eligible marker, но не доказывает причину. First immutable; после terminal не переоткрывать marker, chronology alone не causal root.
 
-Доказательство: Explicit sequence expected firstseq/UNKNOWN plus actual source hook placement.
+Доказательство: Независимая negative table: global/idle/foreign/null vs bound effective current=true; current false/null; before review/after terminal; reason null/UNKNOWN; bound-before-review/неизвестный host. Assert exact first_cancel_seq/null, reserved marker без дублирования, sticky first при поздних cleanup/ordinary overflow; terminal UNKNOWN при потере связи/overflow. Hook не делает дополнительных queries ради current=true.
 
 Метод: automated; command_id: `ui_check`. Статус: НЕ ПРОВЕРЕНО.
 
