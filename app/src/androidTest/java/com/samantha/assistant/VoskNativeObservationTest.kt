@@ -121,13 +121,17 @@ class VoskNativeObservationTest {
         var owned: File? = null
         var complete = false
         var failure = false
+        var stage = "guards"
+        var firstFailure: String? = null
         try {
             negatives(); cancelled()
+            stage = "gates"
             val nativeSha = ZipFile(context.applicationInfo.sourceDir).use { apk ->
                 apk.getInputStream(checkNotNull(apk.getEntry("lib/x86_64/libvosk.so"))).use { hash(it.readBytes()) }
             }
             gate(Build.SUPPORTED_ABIS.contentEquals(arrayOf("x86_64")), nativeSha, CONTRACT,
                 Build.VERSION.SDK_INT, Native.POINTER_SIZE, ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN)
+            stage = "assets"
             val manifest = JSONObject(context.assets.open("model-manifest.json").use { it.readBytes().toString(Charsets.UTF_8) })
             valid(manifest.length() == 3 && manifest.getInt("version") == 1 && manifest.getString("archiveSha256") == ModelAssets.MODEL_SHA)
             val entries = manifest.getJSONArray("files"); valid(entries.length() == 14)
@@ -153,6 +157,7 @@ class VoskNativeObservationTest {
                     valid(hash(output.readBytes()) == if (variant == 1 && name == CONF) derivedSha else entry.getString("sha256"))
                 }
             }
+            stage = "symbols"
             val library = NativeLibrary.getInstance("vosk")
             val vtable = library.getGlobalVariableAddress("_ZTVN5kaldi5nnet323GeneralDropoutComponentE")
             val setter = library.getFunction("_ZN5kaldi5nnet318SetDropoutTestModeEbPNS0_4NnetE")
@@ -184,6 +189,7 @@ class VoskNativeObservationTest {
                 .put("abis", JSONArray(Build.SUPPORTED_ABIS.toList())).put("pointerBytes", Native.POINTER_SIZE)
                 .put("endianness", "LITTLE_ENDIAN").put("sourceConfigSha", SOURCE).put("derivedConfigSha", derivedSha).put("abiContractSha", CONTRACT))
             for ((i, dir) in dirs.withIndex()) {
+                stage = if (i == 0) "modelstock" else "modelderived"
                 cancelled()
                 Model(dir.absolutePath).use { model ->
                     val read = reader()
@@ -209,15 +215,30 @@ class VoskNativeObservationTest {
                 }
             }
             complete = true
-        } catch (_: Throwable) { failure = true }
+        } catch (problem: Throwable) {
+            failure = true
+            val category = when (problem) {
+                is SecurityException -> "SecurityException"
+                is java.util.concurrent.CancellationException -> "CancellationException"
+                is IllegalStateException -> "IllegalStateException"
+                is java.io.IOException -> "IOException"
+                else -> "Other"
+            }
+            firstFailure = "$stage:$category"
+            println("SAMANTHA_NATIVE_OBSERVATION_FAILURE $firstFailure")
+        }
         finally {
             val removed = try { owned?.let { it.deleteRecursively() && !it.exists() } ?: true } catch (_: Throwable) { false }
-            if (!removed) failure = true
+            if (!removed) {
+                failure = true
+                if (firstFailure == null) firstFailure = "cleanup:Other"
+                println("SAMANTHA_NATIVE_OBSERVATION_CLEANUP_FAILURE")
+            }
             emit(JSONObject().put("kind", "summary").put("status", if (failure) "INVALID" else "OBSERVED")
                 .put("observationsComplete", complete).put("limits", "Metadata only; cause UNKNOWN; prior REJECTED unchanged"))
             emit(JSONObject().put("kind", "cleanup").put("ownedDirsRemoved", removed))
         }
-        if (failure) throw AssertionError("INVALID native observation")
+        if (failure) throw AssertionError("INVALID native observation ${firstFailure ?: "unknown:Other"}")
     }
     companion object {
         private const val CONF = "conf/mfcc.conf"
