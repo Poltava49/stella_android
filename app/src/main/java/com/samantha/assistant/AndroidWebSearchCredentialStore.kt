@@ -143,7 +143,8 @@ internal class AndroidWebSearchCredentialStore(
     override fun toString() = "AndroidWebSearchCredentialStore"
     private companion object {
         fun syncDirectory(directory: File) {
-            val descriptor = Os.open(directory.path, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
+            check(directory.isDirectory)
+            val descriptor = Os.open(directory.path, OsConstants.O_RDONLY, 0)
             try { Os.fsync(descriptor) } finally { Os.close(descriptor) }
         }
         val lock = Any()

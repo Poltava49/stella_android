@@ -129,7 +129,7 @@ class WebSearchCredentialStoreTest {
             syncParent = { directory ->
                 assertTrue(file.isFile); phases.add("renamed")
                 val fd = android.system.Os.open(directory.path,
-                    android.system.OsConstants.O_RDONLY or android.system.OsConstants.O_DIRECTORY, 0)
+                    android.system.OsConstants.O_RDONLY, 0)
                 try { android.system.Os.fsync(fd); phases.add("directory") } finally { android.system.Os.close(fd) }
             })
         success(durable.replace("synthetic".toCharArray()))
