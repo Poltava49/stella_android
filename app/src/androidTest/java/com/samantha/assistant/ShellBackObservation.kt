@@ -5,7 +5,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import android.view.KeyboardShortcutGroup
 import android.view.KeyEvent
+import android.view.Menu
 import android.view.Window
 import androidx.test.runner.lifecycle.ActivityLifecycleCallback
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -104,6 +106,13 @@ internal class ShellBackObservation(
                 record(Kind.BACK_CALLBACK, owner, action = action)
             }
             return delegate.dispatchKeyEvent(event)
+        }
+        // Kotlin interface delegation omits Java default methods; forward both explicitly.
+        override fun onPointerCaptureChanged(hasCapture: Boolean) {
+            delegate.onPointerCaptureChanged(hasCapture)
+        }
+        override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>?, menu: Menu?, deviceId: Int) {
+            delegate.onProvideKeyboardShortcuts(data, menu, deviceId)
         }
         override fun onWindowFocusChanged(hasFocus: Boolean) {
             observe { record(Kind.FOCUS, owner, focused = hasFocus) }
