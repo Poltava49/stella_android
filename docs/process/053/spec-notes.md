@@ -1,6 +1,6 @@
 # Основания спецификации #53
 
-Версия notes1.1, DRAFT PREPARATION. Автор редакции: отдельный `main_transfer_v2_writer`; исходных notes1.0 — `main_transfer_writer`. Эти заметки описывают входы спецификации; они не являются независимым принятием или отчётом PASS. Автор меняет только `docs/specs/053-main-transfer.md` и этот файл. Отдельный tester пишет план, root после принятия документов пишет readiness и исполняет разрешённый перенос.
+Версия notes1.2, DRAFT PREPARATION. Автор редакции: отдельный `main_transfer_v12_writer`; редакции1.1 — `main_transfer_v2_writer`; исходных notes1.0 — `main_transfer_writer`. Эти заметки описывают входы спецификации; они не являются независимым принятием или отчётом PASS. Автор меняет только `docs/specs/053-main-transfer.md` и этот файл. Отдельный tester пишет план, root после принятия документов пишет readiness и исполняет разрешённый перенос.
 
 ## Исторические прочитанные инструкции и источники1.0
 
@@ -136,3 +136,35 @@ Localbaseline observed_at 2026-12-27T02:36:38.101970Z:51refs/52worktrees, primar
 | `v11-baseline-local.json` | `cd3e03b4e1dda15dae338ce75ff7f205526b41ac777ac8ec4308f0c2eb05ac34` |
 
 ExactC B..C scan, новыеcandidate receipts, PR54 body/closing links/точноеmergemessage и непосредственный свежийpreHreadback обязательны позднее. Snapshot не транзакционный; count19/rootclassification не наследуют clearance при drift/новомPR/changedbody/head. Independentbaseline report и exactD2precode остаются отдельными этапами.
+
+## Редакция1.2: принятый source57 и новая попытка53
+
+Писатель прочитал AGENTS.md, agents/README.md, agents/technical-writer/INSTRUCTIONS.md и TOOLS.md, канонические spec/handoff шаблоны в исходном C53v1.1 `6147361646f0f840d797d0b967cc36ff10adfe39`. Запись ограничена spec/notes; plan, readiness, runtime, тесты, workflow, process framework и существующие журналы не меняются. Предыдущие разделы1.0/1.1 — датированная история, не текущие разрешения D3/Cnew/H.
+
+S57 `fac6e9590eb1b6eabc8e9c6d914142980db69c98` — ordinary source PR58 merge, parents=[D57 `9a40b27cad70e15cf1c3cb0cd012510c9b593723`, C57 `39d5aa95c59ef974f6fafd389c0c1f0932e52ff1`], tree `a68ff0acd9c2bed9e3e653fadaf08b3e2223200a` равен C57. C53v1.1 и S55 сохранены в ancestry. Actual acceptance: formal ACCEPTED revision7, verify eligible, независимые tester/reviewer и собственный CI52073448486attempt1/check+android+ui SUCCESS;227exactUI=215old+12new/167freshcore/34PNG,0failure/error/skip. Old41+strict21 SUCCESS до FIRST_PAUSED: PID23550/gen1; memory23records/9OKsamples/7837B/drop0complete. PR58 merged, issue57 CLOSED completed. Это доставленный источник, без main acceptance.
+
+Автор read-only прочитал source-delivery-proof.json, actual-acceptance.json, независимые test/semantic reports и issue57-completed-readback.json в common Git metadata `process-57-artifacts`. Он также прочитал точный memory runtime/schema/privacy контракт из Git S57. Ниже hashes прочитанных bytes; они не являются новыми execution evidence53.
+
+| Источник в S57 | SHA-256 |
+| --- | --- |
+| `docs/specs/057-memory-attribution.md` | `0cc2d44e4102d04b4da15c96355ca963a255e91298ef4a66aa47890256ea6499` |
+| `docs/process/057/spec-notes.md` | `e654923c7ed28cb4c93244e46921c2a9f7fcac2516efe8653d460d7703aae5c0` |
+| `docs/process/057/test-plan.md` | `3a3dc82ee7e10bd0f056dc18b07550398b7967ce89f1b78aec1347d823677e4d` |
+
+| Внешний файл `process-57-artifacts` | SHA-256 |
+| --- | --- |
+| `source-delivery-proof.json` | `273150ae599c594382b05ad5ff9db3bf823b94eee6723812f75bf76d36c232c0` |
+| `actual-acceptance.json` | `820efc7d1f3be60bc29aa7f1ab797c7482477d9ec36450a946e50389999fa2e4` |
+| `samantha57-actual-independent-test-report.json` | `afd73c939c6ad519c57fde1568e6b5d8e13b82d34ba49c62525bffc244610229` |
+| `samantha57-own-CI-independent-semantic-review.json` | `9157e5984be3146fab81d3808590f3278a9df484e76e2ca94a4da0590abad40f` |
+| `issue57-completed-readback.json` | `f4a6ac809a7df7f6341567330c3da79beaef6927ee654ea246a4ce4df245966b` |
+
+Новый контракт53 принимает существующую source57 схему по этим точным ссылкам/байтам. Он не копирует её таблицы и не вводит parser/процессную инфраструктуру. В новых самостоятельных exact-C и exact-H run обязательны227UI/167freshcore/34PNG/9personalviews, old41 AND strict21 AND полный memory trace закрытой16/8/5 схемы, sameactualPID/gen, все mandatory samples, честные null/units/API/provenance и отсутствие подставленных констант. Собственные новые APK/privacy proofs также обязательны. Source55/57CI не являются ни CnewCI, ни HCI. Исторический успешный набор23/9/7837B не задан как константа нового запуска.
+
+Первичный C53v1.1 `6147361646f0f840d797d0b967cc36ff10adfe39`/run52046695058attempt1 остаётсяFAIL214/215: native cancellation,2source-derived records,trim10,rootcauseUNKNOWN. Это третий отдельный отказ рядом с ранними C53/C2; GREEN57 не объясняет ни одну историческую причину. #53 formal BLOCKED revision11/PR54draft остаются на C53v1.1 до новых фактических переходов.
+
+После независимого принятия новых spec1.2/notes1.2/отдельного plan1.2 root закрепляет D3. Только затем I3 меняет readiness, soleparentD3. Ordinary merge S57 в I3 создаёт Cnew с parents[I3,S57]; ancestry и все blobs вне четырёх53docs должны соответствовать S57. Все будущие SHA, hashes, review receipts, first-I/C/H/run bindings находятся во внешнем bundle; этот документ их не предсказывает. Продукт, assertions, coverage, timeouts, workflow, модели и process schemas не меняются.
+
+Свежий baseline1.2 ещё НЕ ПРОВЕРЕН этой редакцией. Root собирает fresh remote/local B/S57/C53v1.1/heads, полный actual affected set (включая PR54/56/58), closing channels/events/messages/permissions/protection и preservation. Датированные counts1.0/1.1 не переносятся в новый PASS. До точного D3 review и зависимой readiness реализации нужны baseline readback и отдельный план. Protected issues, legacy12 administrative scope, POST-01..03, hardware deferred и запрет phone/cleanup остаются прежними. Автор не выполнял tests/build/CI/push/Routerapply/формальные transitions и не принимает свою работу.
+
+Closing classification1.2: #49/#55/#57 — already CLOSED accepted software sources. Известный `Closes #57` в body source PR58 относится к этой категории. Он не расширяет whitelist автоматического закрытия OPEN #7/#11/#15/#19/#21. Его фактические bytes/state/provenance входят в fresh closing audit root. Допустимые null/PARTIAL source57 не подменяются нулями; затронутые причинные выводы UNKNOWN, обязательная полнота trace проверяется отдельно.
