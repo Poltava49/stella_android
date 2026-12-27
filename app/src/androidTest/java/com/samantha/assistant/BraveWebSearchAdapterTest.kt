@@ -20,17 +20,26 @@ class BraveWebSearchAdapterTest {
     }
     private class Store : WebSearchCredentialStore {
         var reads = 0; var supplied: CharArray? = null
+        var beforeUse: () -> Unit = {}
         override fun status() = CredentialResult.Success(CredentialStatus(true, 1))
         override fun replace(value: CharArray) = status()
         override fun delete() = status()
         override fun readForRevision(expectedRevision: Long, use: (CharArray) -> C.Outcome): C.Outcome {
-            reads++; val key = "synthetic-only".toCharArray(); supplied = key; return use(key)
+            reads++; val key = "synthetic-only".toCharArray(); supplied = key; beforeUse(); return use(key)
         }
     }
     private class Connection(url: URL, val body: ByteArray, val status: Int = 200, val media: String = "application/json", val encoding: String? = null, val declared: Long = -1) : HttpsURLConnection(url) {
+        var connectFailure: java.io.IOException? = null
+        var writeFailure: java.io.IOException? = null
+        var readFailure: java.io.IOException? = null
+        var failClose = false
+        var beforeRead: () -> Unit = {}
         var dispatches = 0; var disconnects = 0; var inputReads = 0; var inputCloses = 0; var outputCloses = 0
-        val sent = object : ByteArrayOutputStream() { override fun close() { outputCloses++; super.close() } }
-        override fun connect() { dispatches++ }
+        val sent = object : ByteArrayOutputStream() {
+            override fun write(b: ByteArray, off: Int, len: Int) { writeFailure?.let { throw it }; super.write(b, off, len) }
+            override fun close() { outputCloses++; super.close(); if (failClose) throw java.io.IOException("fixture") }
+        }
+        override fun connect() { dispatches++; connectFailure?.let { throw it } }
         override fun disconnect() { disconnects++ }
         override fun usingProxy() = false
         override fun getCipherSuite() = "fixture"
@@ -42,7 +51,7 @@ class BraveWebSearchAdapterTest {
         override fun getContentEncoding() = encoding
         override fun getHeaderFieldLong(name: String?, default: Long) = if (name == "Content-Length") declared else default
         override fun getInputStream() = object : ByteArrayInputStream(body) {
-            override fun read(b: ByteArray, off: Int, len: Int): Int { val n = super.read(b, off, len); if (n > 0) inputReads += n; return n }
+            override fun read(b: ByteArray, off: Int, len: Int): Int { beforeRead(); readFailure?.let { throw it }; val n = super.read(b, off, len); if (n > 0) inputReads += n; return n }
             override fun close() { inputCloses++; super.close() }
         }
     }
@@ -59,8 +68,17 @@ class BraveWebSearchAdapterTest {
         assertFalse(connection.instanceFollowRedirects); assertFalse(connection.useCaches)
         assertEquals("identity", connection.getRequestProperty("Accept-Encoding"))
         assertEquals("Samantha-Android", connection.getRequestProperty("User-Agent"))
+        assertEquals(setOf("X-Subscription-Token", "Accept", "Content-Type", "Accept-Encoding", "User-Agent"), connection.requestProperties.keys)
+        assertEquals("synthetic-only", connection.getRequestProperty("X-Subscription-Token"))
+        assertEquals("application/json", connection.getRequestProperty("Accept"))
+        assertEquals("application/json; charset=utf-8", connection.getRequestProperty("Content-Type"))
+        assertEquals(5000, connection.connectTimeout); assertEquals(5000, connection.readTimeout)
         val body = org.json.JSONObject(connection.sent.toString("UTF-8")); assertEquals(12, body.length())
         assertEquals("тест", body.getString("q")); assertEquals(5, body.getInt("count")); assertEquals("web", body.getJSONArray("result_filter").getString(0))
+        assertEquals(setOf("q", "count", "offset", "country", "search_lang", "safesearch", "spellcheck", "text_decorations", "result_filter", "extra_snippets", "enable_rich_callback", "operators"), body.keys().asSequence().toSet())
+        assertEquals(0, body.getInt("offset")); assertEquals("ALL", body.getString("country")); assertEquals("ru", body.getString("search_lang"))
+        assertFalse(body.getBoolean("text_decorations")); assertFalse(body.getBoolean("extra_snippets")); assertFalse(body.getBoolean("enable_rich_callback"))
+        assertEquals(1, body.getJSONArray("result_filter").length())
         assertFalse(body.getBoolean("operators")); assertFalse(body.getBoolean("spellcheck")); assertEquals("strict", body.getString("safesearch"))
         assertEquals(1, connection.inputCloses); assertEquals(1, connection.outputCloses); assertEquals(1, connection.disconnects)
         assertTrue(store.supplied!!.all { it == '\u0000' })
@@ -150,4 +168,89 @@ class BraveWebSearchAdapterTest {
         val success = parse("{\"type\":\"search\",\"web\":{\"results\":[${results.joinToString(",")}]}}") as C.Outcome.Success
         assertEquals(5, success.items.size); assertEquals("https://example.com/0", success.items.first().url)
     }
+    private fun awaitClosed(cancellation: SearchCancellation) {
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3)
+        while (!cancellation.cleanupTerminated && System.nanoTime() < deadline) Thread.yield()
+        assertTrue("Cleanup thread must terminate", cancellation.cleanupTerminated)
+    }
+    @Test fun blockedActualKeyReadThenControllerRevocationPreventsDispatch() {
+        assertNotSame(android.os.Looper.getMainLooper(), android.os.Looper.myLooper())
+        for (credentialsChanged in listOf(false, true)) {
+            val controller = C { 1000 }; val lock = Any()
+            val owner = controller.step(C.Event.Attach(true, 1)).snapshot.owner!!
+            controller.step(C.Event.Edit(owner, "request")); val review = controller.step(C.Event.Review(owner)).snapshot.state as C.State.Review
+            val req = (controller.step(C.Event.Confirm(owner, review.reviewToken)).effects.single() as C.Effect.Start).request
+            val entered = java.util.concurrent.CountDownLatch(1); val release = java.util.concurrent.CountDownLatch(1)
+            val store = Store().apply { beforeUse = { entered.countDown(); check(release.await(3, java.util.concurrent.TimeUnit.SECONDS)) } }
+            val c = Connection(URL("https://example.com"), byteArrayOf())
+            var outcome: C.Outcome? = null; var gates = 0
+            val worker = Thread {
+                outcome = BraveWebSearchAdapter(store, { 1000 }) { c }.execute(req, 21000, SearchCancellation(), DispatchGate {
+                    gates++; assertTrue(entered.count == 0L); assertEquals(1, store.reads)
+                    synchronized(lock) { controller.step(C.Event.Recheck(it)).dispatchAllowed }
+                })
+            }
+            worker.start()
+            try {
+                assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS))
+                synchronized(lock) { controller.step(if (credentialsChanged) C.Event.Credentials(true, 2) else C.Event.Cancel(owner)) }
+            } finally { release.countDown(); worker.join(3000) }
+            assertFalse(worker.isAlive); assertEquals(1, gates); assertSame(C.Outcome.Cancelled, outcome)
+            assertEquals(0, c.dispatches); assertEquals(1, c.disconnects)
+            assertTrue(store.supplied!!.all { it == '\u0000' })
+        }
+    }
+    @Test fun adapterIoTlsTimeoutCancellationAndCleanupFailures() {
+        for (phase in listOf("connect", "write", "read")) for ((failure, code) in listOf(
+            javax.net.ssl.SSLException("fixture") to C.Code.TlsError,
+            java.net.SocketTimeoutException("fixture") to C.Code.Timeout,
+            java.io.IOException("fixture") to C.Code.NetworkError)) {
+            val c = Connection(URL("https://example.com"), "{\"type\":\"search\"}".toByteArray())
+            when (phase) { "connect" -> c.connectFailure = failure; "write" -> c.writeFailure = failure; else -> c.readFailure = failure }
+            val cancellation = SearchCancellation()
+            error(code, BraveWebSearchAdapter(Store(), { 1000 }) { c }.execute(request(), 21000, cancellation, DispatchGate { true }))
+            assertEquals(1, c.dispatches); assertEquals(1, c.disconnects)
+            assertEquals(if (phase == "connect") 0 else 1, c.outputCloses)
+            assertEquals(if (phase == "read") 1 else 0, c.inputCloses)
+            assertFalse(cancellation.cleanupFailed)
+        }
+        val cancel = SearchCancellation(); val c = Connection(URL("https://example.com"), "{\"type\":\"search\"}".toByteArray())
+        c.beforeRead = { cancel.cancel(); cancel.cancel() }
+        assertSame(C.Outcome.Cancelled, BraveWebSearchAdapter(Store(), { 1000 }) { c }.execute(request(), 21000, cancel, DispatchGate { true }))
+        awaitClosed(cancel); cancel.closeResources()
+        assertEquals(1, c.disconnects); assertEquals(1, c.outputCloses); assertEquals(1, c.inputCloses)
+        var late = 0; cancel.registerClose { late++ }; cancel.cancel(); cancel.closeResources(); assertEquals(1, late)
+        val failed = SearchCancellation(); val bad = Connection(URL("https://example.com"), "{\"type\":\"search\"}".toByteArray()).apply { failClose = true }
+        assertSame(C.Outcome.Empty, BraveWebSearchAdapter(Store(), { 1000 }) { bad }.execute(request(), 21000, failed, DispatchGate { true }))
+        assertTrue(failed.cleanupFailed); assertTrue(failed.cleanupTerminated)
+        assertEquals(1, bad.outputCloses); assertEquals(1, bad.inputCloses); assertEquals(1, bad.disconnects)
+        val timeout = Connection(URL("https://example.com"), "{\"type\":\"search\"}".toByteArray())
+        BraveWebSearchAdapter(Store(), { 20500 }) { timeout }.execute(request(), 21000, SearchCancellation(), DispatchGate { true })
+        assertEquals(500, timeout.connectTimeout); assertEquals(500, timeout.readTimeout)
+        for (status in listOf(500, 301, 307, 400, 404)) {
+            val expected = when (status) { 500 -> C.Code.ProviderUnavailable; 301, 307 -> C.Code.RedirectRejected; else -> C.Code.RequestRejected }
+            error(expected, BraveWebSearchAdapter(Store(), { 1000 }) { Connection(it, byteArrayOf(), status) }.execute(request(), 21000, SearchCancellation(), DispatchGate { true }))
+        }
+    }
+    @Test fun malformedJsonAndNestedUnknownTraversalHaveLiteralOracles() {
+        for (suffix in listOf("\"\\q\"", "01", "1.", "+1", "NaN", "[", "{", "\"unterminated"))
+            error(C.Code.InvalidResponse, parse("{\"type\":\"search\",\"x\":$suffix}"))
+        for (text in listOf(
+            "{\"type\":\"search\",\"web\":{\"results\":null}}",
+            "{\"type\":\"search\",\"web\":{}}")) assertSame(C.Outcome.Empty, parse(text))
+        for (text in listOf(
+            "{\"type\":\"search\",\"web\":{},\"web\":{}}",
+            "{\"type\":\"search\",\"web\":{\"results\":[],\"results\":[]}}",
+            "{\"type\":\"search\",\"web\":{\"results\":{}}}",
+            "{\"type\":\"search\",\"web\":{\"results\":[{\"title\":{},\"description\":1,\"description\":2}]}}")) error(C.Code.InvalidResponse, parse(text))
+        val safe = "{\"title\":\"ok\",\"url\":\"https://example.com\"}"
+        error(C.Code.InvalidResponse, parse("{\"type\":\"search\",\"web\":{\"results\":[$safe,{\"url\":1,\"url\":2}]}}"))
+        // Root+web+results+invalid item = depth4; unknown adds29 arrays -> depth33.
+        val nested = "[".repeat(29) + "null" + "]".repeat(29)
+        error(C.Code.ResponseLimit, parse("{\"type\":\"search\",\"web\":{\"results\":[{\"title\":1,\"x\":$nested}]}}"))
+        val giant = "a".repeat(16385)
+        error(C.Code.ResponseLimit, parse("{\"type\":\"search\",\"web\":{\"results\":[{\"title\":1,\"x\":\"$giant\"}]}}"))
+        assertSame(C.Outcome.NoSafe, parse("{\"type\":\"search\",\"web\":{\"results\":[{\"title\":1,\"x\":{\"url\":1,\"url\":2}}]}}"))
+    }
+
 }
