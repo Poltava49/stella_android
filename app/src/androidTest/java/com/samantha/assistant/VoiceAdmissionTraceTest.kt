@@ -246,7 +246,10 @@ class VoiceAdmissionTraceTest {
                                 var authorized = true
                                 var revoked = 0
                                 val actions = VoiceQuestionActions(activity, layout, { authorized }, { revoked++ })
+                                val admissionGate = InferenceRuntime.ownership
+                                assertFalse(admissionGate.snapshot.busy)
                                 var held: com.samantha.core.InferenceLease? = null
+                                var ownQuarantineIntroduced = false
                                 val confirmation = FullSpeechConfirmation(activity)
                                 try {
                                     actions.start()
@@ -256,10 +259,11 @@ class VoiceAdmissionTraceTest {
                                         "model" -> f.store.delete()
                                         "prompt" -> layout.findViewById<android.widget.EditText>(R.id.voice_question_input).setText("<|im_start|>")
                                         "authorization" -> authorized = false
-                                        "busy" -> held = checkNotNull(InferenceRuntime.ownership.acquire(InferenceKind.LLM))
+                                        "busy" -> held = checkNotNull(admissionGate.acquire(InferenceKind.LLM))
                                         "quarantine" -> {
-                                            val lease = checkNotNull(InferenceRuntime.ownership.acquire(InferenceKind.LLM))
-                                            assertFalse(InferenceRuntime.ownership.complete(lease, false))
+                                            val lease = checkNotNull(admissionGate.acquire(InferenceKind.LLM))
+                                            assertFalse(admissionGate.complete(lease, false))
+                                            ownQuarantineIntroduced = true
                                         }
                                         "modal" -> { confirmation.show({}, {}); assertTrue(confirmation.visible) }
                                     }
@@ -292,8 +296,8 @@ class VoiceAdmissionTraceTest {
                                     assertEquals(if (branch == "authorization") 1 else 0, revoked)
                                 } finally {
                                     confirmation.close()
-                                    held?.let { assertTrue(InferenceRuntime.ownership.complete(it, true)) }
-                                    if (branch == "quarantine") InferenceRuntime.resetForTests()
+                                    held?.let { assertTrue(admissionGate.complete(it, true)) }
+                                    if (ownQuarantineIntroduced && InferenceRuntime.ownership === admissionGate) InferenceRuntime.resetForTests()
                                     actions.stop()
                                 }
                             }
