@@ -41,4 +41,20 @@ class WebSearchResultTest {
         assertEquals("WebSearchResult", WebSearchResult.validate(secret, url + secret, secret).toString())
         assertTrue(WebSearchResult::class.java.declaredConstructors.none { !it.isSynthetic && java.lang.reflect.Modifier.isPublic(it.modifiers) })
     }
+
+    @Test fun malformedUtf16UrlsReturnNullWithoutEscapingFactory() {
+        for (invalid in listOf("\uD800", "\uDC00", "\uDC00\uD800")) {
+            for (input in listOf("https://example.com/a${invalid}b", "https://example.com/?q=a${invalid}b", "https://example.com/#a${invalid}b")) {
+                assertNull(WebSearchResult.validate("title", input, null))
+            }
+        }
+    }
+
+    @Test fun validEmojiUrlPropagatesExactAscii() {
+        assertEquals(
+            "https://example.com/%F0%9F%98%80?q=%F0%9F%98%80#%F0%9F%98%80",
+            WebSearchResult.validate("title", "https://example.com/😀?q=😀#😀", null)?.url,
+        )
+    }
+
 }

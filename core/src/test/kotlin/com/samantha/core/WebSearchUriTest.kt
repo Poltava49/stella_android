@@ -30,4 +30,30 @@ class WebSearchUriTest {
         assertEquals("WebSearchUri", WebSearchUri.validate("https://example.com/PRIVATE_QUERY_SENTINEL_51").toString())
         assertTrue(WebSearchUri::class.java.declaredConstructors.none { !it.isSynthetic && java.lang.reflect.Modifier.isPublic(it.modifiers) })
     }
+
+    @Test fun malformedUtf16InPathReturnsNull() {
+        for (invalid in listOf("\uD800", "\uDC00", "\uDC00\uD800")) {
+            assertNull(WebSearchUri.validate("https://example.com/a${invalid}b"))
+        }
+    }
+
+    @Test fun malformedUtf16InQueryReturnsNull() {
+        for (invalid in listOf("\uD800", "\uDC00", "\uDC00\uD800")) {
+            assertNull(WebSearchUri.validate("https://example.com/?q=a${invalid}b"))
+        }
+    }
+
+    @Test fun malformedUtf16InFragmentReturnsNull() {
+        for (invalid in listOf("\uD800", "\uDC00", "\uDC00\uD800")) {
+            assertNull(WebSearchUri.validate("https://example.com/#a${invalid}b"))
+        }
+    }
+
+    @Test fun validSurrogatePairsPreserveExactAsciiAcrossComponents() {
+        assertEquals(
+            "https://example.com/%F0%9F%98%80?q=%F0%9F%98%80#%F0%9F%98%80",
+            WebSearchUri.validate("https://example.com/😀?q=😀#😀")?.ascii,
+        )
+    }
+
 }
