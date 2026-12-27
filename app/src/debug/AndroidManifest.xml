@@ -1,5 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <!-- Lint 31.10.1 reads this standalone overlay for startForeground calls.
+             Repeat the existing microphone service; no type or capability is added to the probe. -->
+        <service android:name=".AudioDiagnosticService" android:foregroundServiceType="microphone" />
         <service android:name=".WebSearchStoreProbeService" android:exported="false"
             android:process=":webStoreProbe" />
     </application>
