@@ -1,25 +1,29 @@
 # Независимый план проверок переноса #53
 
+> Независимый план1.1 для нового exact D2, ещё не принятое разрешение операций. Actual source55/B/M0 установлены ниже. Свежий source baseline прочитан; он не candidate/pre-H clearance. До exact D2 precode зависимое исполнение запрещено.
+
 ## Версия и независимость
 
-- Issue: [#53](https://github.com/Poltava49/stella_android/issues/53). План P53 1.0; полный commit/hash выдаётся внешней передачей после фиксации, без self-reference.
-- Тестировщик: `full_speech_v11_test_planner`, process-tester. Не автор проверяемого readiness/исполнения переноса. Независимый reviewer назначается root до зависимых операций.
-- Точная спецификация: [053-main-transfer.md](../../specs/053-main-transfer.md), S53 1.0, commit `eae5835bc44b7a7493f8820769d15d83ae3b35d2`, SHA256 `b9e9aef82f2dbe69f5dbbc306b572102af1c10909fe4ba829af114ac38e47b9a`.
-- [Notes](spec-notes.md): тот же S53, SHA256 `486d2b2d1fc8b2d11bdb87a9b93a6ba18497a51b37b0ef6ee1e781ea7f85b0a5`.
-- Worktree `samantha-main-transfer-test-worktree`, branch `test/53-main-transfer`; исходный S=`f6e6d8a86ed583f6059e8b631df6e13f670d4adc`, B=`b111f7a42b141f832b80dbee7903b87de3d11d12`. HEAD перед планом exact S53, sole parent S, clean.
-- Прочитаны AGENTS.md `c0f2ccc4856cc88692da59dbf2d0ab8cf0a7391e2ef4fb6a14d7b948fc72a403`; tester INSTRUCTIONS `ef1b1f8dd76d1dbacbbe8a0d8236606d680ff46189698feeeed6ccbd7595f353`; TOOLS `bff9b468e55cba96453fdafcc9905c3e1ba3686c0d09bee6c1502ceb27ccdf0f`; канонические test-plan/handoff templates и общие правила ролей.
-- Прочитан внешний A53 closing baseline JSON SHA `ccdac433c0270e896df38f72881ae03ffd96b6f8c0c9f9c6987be0e0f25c1ace`, human `af0ae4060b3297882080c75399a38d5d68a18a8ba561af4b0e62503bfd6ee435`, permissions snapshot23:21:37.637997. Это root/researcher API evidence, не новый API вызов tester и не exact-C/pre-H clearance.
+- Issue: [#53](https://github.com/Poltava49/stella_android/issues/53). План P53 1.1, независимый полный план до реализации. Ни одна проверка этим документом не выполнена.
+- Тестировщик: `full_speech_v11_test_planner`, process-tester. Не автор спецификации, readiness или операций переноса. Автор редакции спецификации: `main_transfer_v2_writer`; исходной1.0 — `main_transfer_writer`. Отдельного reviewer назначает root.
+- Прочитана точная спецификация `/tmp/samantha53-v11-final/053-main-transfer.md` версии1.1, SHA256 `ee65dd650fb0abbddbfbff33ee0d2d0a96ab1e6363b758d8af6abfa3e9ba4fea`; notes `/tmp/samantha53-v11-final/spec-notes.md`, SHA256 `860aeeff23068249ee6721423dbbc4d192e05cd805fe5732f20535dfdebdbb01`. Документы ещё не accepted D2; точные writer bytes перепривязаны после source baseline, а candidate/pre-H проверки ещё предстоят.
+- Исторический S0=`f6e6d8a86ed583f6059e8b631df6e13f670d4adc`. Новый принятый integration S=`a495339a805058ec903c8f073adaadcd348625b9`; B=`b111f7a42b141f832b80dbee7903b87de3d11d12` фактически перечитан в02:30:41 UTC; M0=`3e41fad9bf1e2cfb6ae8712fa63c01ea0c0133db`. Это ordinary local composition с parents=[oldC53 `6e0320262d94653a69a936365755062d51966352`,S], clean/no push; вне четырёх разрешённых документов blobs=M0/S equal. Root/architect уже выбрал эту композицию до D2. План не выполняет merge и не разрешает dependent operations.
+- Прочитаны неизменные роли в source55 worktree: AGENTS.md `c0f2ccc4856cc88692da59dbf2d0ab8cf0a7391e2ef4fb6a14d7b948fc72a403`; tester INSTRUCTIONS `ef1b1f8dd76d1dbacbbe8a0d8236606d680ff46189698feeeed6ccbd7595f353`; TOOLS `bff9b468e55cba96453fdafcc9905c3e1ba3686c0d09bee6c1502ceb27ccdf0f`; test-plan template `ca2cd4fd1fa53d43a5d8bc8f95cb07b2af4f96fa71f988eb929d807e6549a0c7`.
+- Source55: C3 `4e9a409d87abad7e3b1484338665468616c3d735` принят formal14 по собственному CI52039854535attempt1, all3 SUCCESS/215UI; независимый postdelivery report и actual issue55 CLOSED readback являются входами. Historical v2 postreader negative и исправленный readonly v3/exactbaseS0 сохранены; не было повторного merge/CI. Это не новый C/H runtime PASS.
+- Прочитан свежий source baseline 2026-12-27T02:34:30.411253Z..02:35:35.498005Z: A53/v11-source-baseline.safe.json SHA256 `e070ed1f91aff39a0473b474a86f420c8bfc633db60c736f7ced2c1487f60059`; raw fulltext `/tmp/v11-source-fulltext.json` SHA256 `ebe175a3bd56a0a7484f5169e6a6c0d70cd7088dfa0a877880b841aeb1cf4f37`; root semantic A53/v11-source-semantic-review.json SHA256 `bb470a9369a131bdabf33ca4fd4717f4a05276d66b9438c9bee56705686b4fcd`. Actual repository scan26 PR,19 affected=[6,8,10,12,14,16,18,20,22,24,26,28,41,43,46,48,50,54,56],57 direct complete connections/0currentrefs,191fullmessages/noissueclosings. Пять body directives только7/11/15/19/21; protected12OPEN/eventscomplete0,49/55CLOSED. Tester дополнительно сверил все57completeconnections/нулевые refs, raw19body/title hashes и191полныхmessages с actual Git objects; rootsemantic classification прочитан отдельно. Это датированный source snapshot, не фиксированный futureaffectedcount, не exactcandidate/pre-H clearance.
+- Fresh local A53/v11-baseline-local.json SHA256 `cd3e03b4e1dda15dae338ce75ff7f205526b41ac777ac8ec4308f0c2eb05ac34`:02:36:38.101970Z,51refs/52worktrees, primary HEAD/branch/status/index прежние,178history/12kit сохранены, новая task53delta только M0composition. Public/admin/push/allowmergecommit=true, deletebranch=false, autoCloseUNKNOWN: conservativeON требует полного safe closing audit; protection не объявлена server-enforced. Старые17/18/48refs/49worktrees — исторические факты, не текущие counters.
+- Сохранена сила исходного P53 1.0 (plan SHA256 `369142ab22d16371d702e9088d311ae37aa8d5e9e40e38d814a70ad155b3138b`),17 candidate CASE и7 POST-CASE. Старые baseline/receipts/CI — исторические входы, не свежий clearance.
 
 ## Матрица проверок до исполнения
 
-Все CASE/POST-CASE исходно НЕ ПРОВЕРЕНЫ. Ровно пять candidate AC входят в нормализованный candidate plan; POST-01..03 обязательны после H, но не candidate metadata. Будущие D/I/C/H, PR/runs заполняются только actual evidence, не прогнозом.
+Все CASE/POST-CASE исходно НЕ ПРОВЕРЕНЫ. Ровно пять candidate AC входят в нормализованный candidate plan; POST-01..03 обязательны после H, но не candidate metadata. Будущие D2/I2/C/H, PR/runs заполняются только actual evidence, не прогнозом.
 
 | Критерий | Нормальный сценарий и ожидаемый результат | Граница, ошибка или отмена | Команда либо ручные действия | Доказательство и среда |
 | --- | --- | --- | --- | --- |
 | AC-01 | CASE-001–002: отдельный development-main scope/readiness | Hardware completion, false futurePASS, kit prerequisite | manual exactdocs/PR review | Accepted S53/P53, guide, explicit limitations |
-| AC-02 | CASE-003–008: acceptedS, fresh refs/17affected/channels | Drift, forbidden target, partial connection | manual read-only providers/policy fixtures | Timestamped whitelist Git/API/body/messages/links |
-| AC-03 | CASE-009–010: D→I→C, fourpathmanifest/Sblobs/ancestry | Extra blob/productconflict/losthead | manual Git/tree/manifest diff | Exact parents/allowedpaths/fullB..C |
-| AC-04 | CASE-011–015: new exactC local/core/APK/UI/ownCI | WrongSHA, skips, missingraw, mixedattempt | make_check/android_check/ui_check плюс manual | Rawcommands/XML/34PNG/9views/runtime41 |
+| AC-02 | CASE-003–008: acceptedS, fresh B/S/M0/full affected set/channels | Drift, forbidden target, partial connection | manual read-only providers/policy fixtures | Timestamped whitelist Git/API/body/messages/links |
+| AC-03 | CASE-009–010: D2→I2→C, fourpathmanifest/Sblobs/ancestry | Extra blob/productconflict/losthead | manual Git/tree/manifest diff | Exact parents/allowedpaths/fullB..C |
+| AC-04 | CASE-011–015: new exactC local/core/APK/UI/ownCI | WrongSHA, skips, missingraw, mixedattempt | make_check/android_check/ui_check плюс manual | Rawcommands/XML/34PNG/9views/runtime41 AND trace21 |
 | AC-05 | CASE-016–017: baseline primary/history/kit/model preserved | Phone/foreigncheckout/ref/data mutation | manual comparable snapshots/hashaudit | Protected before/after whitelist |
 | POST-01 | POST-CASE-001–003: ordinaryH, immediateeffects, ownHgate | CCI substituted/Hunknown/protectedclose | manual + ownH raw check/android/ui | Hparents[B,C]/tree/main/readbacks/postreports |
 | POST-02 | POST-CASE-004–005: fresh perPR contained cleanup/noop | Newhead/manualcleanup early/noncontained | manual actual observations/decision review | EachlegacyPR snapshots/ancestry/readback |
@@ -31,9 +35,9 @@
 
 `command_id` только из существующего tools/process/schema.py: `manual`, `make_check`, `process_check`, `android_check`, `ui_check`. `make_check`→make check; `android_check`→make android-check; `ui_check`→make ui-check; process_check не заменяет весь make check. Отдельный fresh `./gradlew --no-daemon :core:test --rerun-tasks` сохраняется raw argv/exit/log/time/XML как manual supplemental evidence, не новый выдуманный registry ID. Все тяжёлые local наборы выполняет root последовательно; tester сейчас ничего такого не запускает. Будущий exactcandidateCI сначала readonly discovery auto PR run; fallback dispatch только при доказанном отсутствии подходящего автоматического запуска и ясном исходе. Для H аналогично сначала discovery main push run; duplicates/mixedattempts не скрывать и не выбирать удобный GREEN. Не увеличивать budget/timeouts, не skip/shard/filter, не менять assertions/coverage. Неизвестный write→readonly reconcile, не blind repeat.
 
-Сохраняется полный stronger acceptedS набор:167core/199UI, исходные35testfiles/125legacyUI и все49assertions,34exactPNG names (25legacy+9fullspeech),9personalviews и два literal41 runtime record. Если actualacceptedS сильнее, весь более сильный набор обязателен. Sourceinventory не равно runtime XML. Для C свежий core rerun/16XML/167exactIDs0failerrskip/executionwindow/coverage>=70% и действующие усиленные пороги; localXML не CIuploadedXML. Exact C/H run jobs должны совпадать repository/workflow/event/fullSHA/attempt и SUCCESS. S49timeout и разрешённый один recovery49 не разрешают retry53.
+Сохраняется полный stronger acceptedS набор: exact167core/215UI source IDs как обязательный floor, исходные125 legacyUI и все acceptedS assertions;35 исходных testfiles сохраняются с только уже принятыми source55 trace/тремя v1.2 вставками, перенос сам их не меняет,34exactPNG names (25legacy+9fullspeech),root/tester/reviewer каждый9 personal views и два literal41 runtime record AND закрытый21-key trace. Если actualacceptedS сильнее, весь более сильный набор обязателен. Sourceinventory не равно runtime XML. Для C свежий core rerun/16XML/167exactIDs0failerrskip/executionwindow/coverage>=70% и действующие усиленные пороги; localXML не CIuploadedXML. Exact C/H run jobs должны совпадать repository/workflow/event/fullSHA/attempt и SUCCESS. Исторический timeout49 и разрешённый один recovery49 не разрешают retry53/55. Исторические C53/C2 отрицательные результаты не удаляются и не становятся новым baselinePASS.
 
-Новые local APK C связываются с исходниками/командой/bytes/SHA/cert, APK ZIP/DEX/actual manifest: appId com.samantha.assistant, code7/name0.6.0/min33/target36/compile36, ARM64+x86_64/noGGUF, releaseunsigned честно помечен, production specific test-only diagnostic exclusions и privacy. Проверка debug cert против старых предоставленных APK не доказывает installedphone. Старый C10artifact не называют новым C/H build. H ownCI build проверяется по его actual job/log/source, не по переименованию старого APK; спецификация не требует выдумывать дополнительный localH build или новый installkit. Никакого phoneadb. Hardware и compatibility appendix49 остаются NOT_CHECKED. Kit/#55/progress-report не prerequisites main; existingkit preservation обязательно.
+Новые local APK C связываются с исходниками/командой/bytes/SHA/cert, APK ZIP/DEX/actual manifest: appId com.samantha.assistant, code7/name0.6.0/min33/target36/compile36, ARM64+x86_64/noGGUF, releaseunsigned честно помечен, production specific test-only diagnostic exclusions и privacy. Проверка debug cert против старых предоставленных APK не доказывает installedphone. Старый C10artifact не называют новым C/H build. H ownCI build проверяется по его actual job/log/source, не по переименованию старого APK; спецификация не требует выдумывать дополнительный localH build или новый installkit. Никакого phoneadb. Hardware и compatibility appendix49 остаются NOT_CHECKED. Новый kit и progress-report не prerequisites main; existingkit preservation обязательно. Фактически принятый integration source55 — обязательный вход, его pending candidate не подходит.
 
 ### CASE-001 / AC-01 / SCOPE
 
@@ -47,31 +51,31 @@
 
 ### CASE-002 / AC-01 / GUIDE
 
-Сценарий: После acceptedD root создаёт readiness первым IsoleparentD; проверить S/version/build/limitations.
+Сценарий: После acceptedD2 root создаёт readiness первым I2soleparentD2; проверить S/version/build/limitations.
 
-Ожидается: Действующий guide, без будущих PASS/selfSHA/непроверенного H/обещания physicalrouting/installretention. Новый kit/отчёт55/ASUS не prerequisites.
+Ожидается: Действующий guide, без будущих PASS/selfSHA/непроверенного H/обещания physicalrouting/installretention. Новые kit/progress-report и ASUS hardware не prerequisites. Actual accepted integration source55 обязателен. I2 меняет только readiness, старый readiness1.0 до I2 остаётся историческим guide S0; никаких будущих PASS.
 
-Доказательство: Actual Iparents/onefilediff и independent readable guide/PR review.
+Доказательство: Actual I2parents/onefilediff и independent readable guide/PR review.
 
 Метод: manual; command_id: `manual`. Статус: НЕ ПРОВЕРЕНО.
 
 ### CASE-003 / AC-02 / SINPUT
 
-Сценарий: Проверить U49parents/tree/C10acceptance и отдельный postmerge run/reports/actualclosed49; свежие B/S/head/base/draft/state/rights baseline.
+Сценарий: Проверить принятие/closure49 и actual accepted source55: exact candidate, его полный собственный CI, отдельные tester/reviewer acceptance и ordinary integration merge/readbacks; свежие B/S/M0 и полный affected set/head/base/draft/state/rights baseline.
 
-Ожидается: SactualU49, не C10run;49closuresoftware confirmed. BancestorS; all12legacyheads pinned;17affectedexisting+futureconsolidated, discoveredadditional тоже audit. Drift/missingUNKNOWN блокирует зависимый шаг.
+Ожидается: S — реально принятый integration55 с проверенными parents=[S0,acceptedCandidate55] и tree=candidate55, не только candidate C3 или чужой run. Actual B/S/M0 закреплены выше и проверяются до D2; M0 сохраняет S, старый C53 и12 legacyheads. Полный paginated repository PR scan + ancestry определяет affected set, включая historical17, consolidated54, source55PR56 и каждый реально затронутый PR. Не фиксировать размер17/18. Drift/missingUNKNOWN блокирует зависимый шаг.
 
-Доказательство: Timestamped refs/whitelistAPI/closure/rootresearcher proof/read-onlylocalGit; whole49history не переписан.
+Доказательство: Timestamped refs/whitelistAPI/closure/rootresearcher proof/read-onlylocalGit; whole49history не переписан. Прочитаны actual compositionproof SHA256 c28f9d6d5f5bbfa3d599c18d06d57f1935fffc0d2dbe0bf81800e8b3a05d83ab и issue55 closure readback SHA256 9274aa2af4775da46ac834d575a1903b04ba08ed1d0be54f278f06a7952a98b0; собственное readonly Git чтение подтвердило orderedparents M0/S55, treeS55=treeC3 и ровно4documentdiff. Это source input, не candidate53PASS.
 
 Метод: manual; command_id: `manual`. Статус: НЕ ПРОВЕРЕНО.
 
 ### CASE-004 / AC-02 / CLASSIFY
 
-Сценарий: Каждый trigger из17PR и новогоconsolidatedB..C классифицировать полным owner/repo#issue; неизвестный/externaltarget.
+Сценарий: Каждый trigger из полного фактически обнаруженного affected set и нового consolidated B..C классифицировать полным owner/repo#issue; неизвестный/externaltarget.
 
 Ожидается: ProtectedOPEN5/9/13/17/23/25/27/39/44/51/52/53; allowedautomaticsoftwareONLY7/11/15/19/21. Existingbody8→7,12→11,16→15,20→19,22→21 допустимы только software;21realTalkBack NOT_CHECKED. #53Refs only/manualfinal; #49closedunchanged. Forbidden/unknownblocked.
 
-Доказательство: Complete17PR rows/issue states/bodies+classification; broadfixword без issue не trigger; dependencyPR6 не issueclosure.
+Доказательство: Complete affected PR rows/issue states/bodies+classification; source55 issue state фактически проверяется и классифицируется отдельно; broadfixword без issue не trigger; dependencyPR6 не issueclosure.
 
 Метод: manual; command_id: `manual`. Статус: НЕ ПРОВЕРЕНО.
 
@@ -87,7 +91,7 @@
 
 ### CASE-006 / AC-02 / MESSAGES
 
-Сценарий: Свежие полные17affectedPR bodies+consolidated, fullB..C commitmessages/exactmergeMSG/manualrefs/events; settingUNKNOWN/OFF.
+Сценарий: Свежие полные bodies всех фактически affected PR+consolidated, fullB..C commitmessages/exactmergeMSG/manualrefs/events; settingUNKNOWN/OFF.
 
 Ожидается: Current0connections не closedhistory, не commit/directivesproof. Консервативная assumedON разрешена без forcedbrowser/OFF только allchannelscomplete/safe; knownOFF не отменяетscan. ExactmergeMSG и title/Refs53 без forbiddenclose.
 
@@ -109,7 +113,7 @@
 
 Сценарий: Синтетические responses writeunknown/timeout/failedread/changedbody/addedPR.
 
-Ожидается: Сначала readonlyreconcile, не повторять writeвслепую; missingmandatoryproofblocked; affectedsetрасширяется actualaudit, не фиксируется лишь12 или17 навсегда.
+Ожидается: Сначала readonlyreconcile, не повторять writeвслепую; missingmandatoryproofblocked; affectedsetрасширяется actualaudit, не фиксируется историческим числом12/17/18 навсегда.
 
 Доказательство: Isolated observation→decision table, отсутствие опасных GitHub experiments; report statesUNKNOWN openly.
 
@@ -117,9 +121,9 @@
 
 ### CASE-009 / AC-03 / GRAPH
 
-Сценарий: Сверить D/I/C chain, ancestorsB/S/12heads и fullB..C reviewed diff.
+Сценарий: Сверить новую D2/I2/C chain, фактическую M0 composition, ancestors B/S/M0/oldC53/12heads и full B..C reviewed diff.
 
-Ожидается: BancestorS как pinnedcontract; newBnonancestor/conflict/losthead→STOP/newacceptedspeccomposition, не произвольный ordinarymerge. IsoleparentD и толькоreadiness. C=I/docs-onlyalloweddescendant, noforce/rebase/reset/cherrypick/stacked12merges.
+Ожидается: Композиция выбрана root/architect и проверена до freeze D2: её exact parents/tree/конфликты не угадываются. C содержит B,S,M0,oldC53 и12 heads; старые D53/firstI/C53 и отрицательные receipts сохранены в ancestry/журнале. I2 soleparentD2 и меняет только readiness; C=I2/docs-only allowed descendant. Drift/conflict/losthead→STOP/new accepted composition. No force/rebase/reset/cherrypick/stacked12merges. Ordinary merge лишь возможный reviewed способ, не разрешение операции этим draft.
 
 Доказательство: Git parents/ancestry exact40hex/payloadmanifest; currentbaseline ancestry не futureCproof.
 
@@ -157,9 +161,9 @@
 
 ### CASE-013 / AC-04 / RAWUI
 
-Сценарий: Сопоставить actual199XMLuniqueIDs с preservedsource199; laterfullspeechStop/storage/cleanup/replay; fontScale2 actualrender/finallyrestore.
+Сценарий: Сопоставить actual215 XML unique IDs с exact acceptedS source inventory (199 original +16 additive55); later fullspeech Stop/storage/cleanup/replay и новые recorder assertions; fontScale2 actualrender/finallyrestore.
 
-Ожидается: Все167/199originalmethods/assertions сохранены; 0failure/error/skip, noearlyreturn/no sourcecount masquerade. Font2 actualbounds/scroll/actions restored finally; not fakecontextonly.
+Ожидается: Все167core/215UI acceptedS methods/assertions сохранены; прежние199 (включая125 legacy) и16 additive55 не переименованы/не ослаблены; 0failure/error/skip, noearlyreturn/no sourcecount masquerade. Font2 actualbounds/scroll/actions restored finally; not fakecontextonly.
 
 Доказательство: NewCXML/rawlogs/sourcebodycomparison; allrequiredlateroracles reached through completed exactmethods.
 
@@ -167,11 +171,11 @@
 
 ### CASE-014 / AC-04 / VISUALRUNTIME
 
-Сценарий: 34exactPNG и лично9criticalrawviews;2literalJSONrecord41keys до FIRSTPAUSED/cleanup.
+Сценарий: 34 exact PNG и root/tester/reviewer каждый лично9 critical raw views на C; два literal JSON record41keys AND закрытый trace21 до FIRST_PAUSED/cleanup.
 
-Ожидается: Consentwarning/buttons читаемы; all5state status/Stop/headset/fullbounds+nav; largefontactualscrollbothactions. Closedkeys rejectdup/extras/missing; samePIDinstance, callback1/1+PCMwipe/busyfalse, reallicensedVosk→explicitreview→Qwen0→1. ПозднийRESUMED не substitute.
+Ожидается: Consentwarning/buttons читаемы; all5state status/Stop/headset/fullbounds+nav; largefontactualscrollbothactions. Closedkeys rejectdup/extras/missing; samePIDinstance, callback1/1+PCMwipe/busyfalse, reallicensedVosk→explicitreview→Qwen0→1. Поздний RESUMED не substitute. Независимо от old41 обязателен source55 trace: ровно21 literal ключ `v gen seq ms pid host event origin stage reason trim phase status result current submitted cancelled permissions unlocked dropped first_cancel_seq` (complete НЕ record key), duplicate/missing/extra rejection, строгие types/enums/ranges/seq, targetPID/gen/boundhost. REVIEW_READY после old review_wait; один TERMINAL после old test_exit и до FIRST_PAUSED, resultSUCCESS/dropped0, derived complete=true, disarm finally. Complete — вычисленное доказательство parser/snapshot, не22й serialized key. <=64 records, <=512 UTF-8 bytes с LF каждый, total<=32768,62ordinary+reservedfirst+terminal. Обязательные SEND/ADMISSION/worker/verify/factory/create и все3 исходных create assertions/native/load/generate/product-success реально достигнуты в надлежащем порядке. First marker только samegen AFTER_REVIEW_READY BEFORE_TERMINAL (CANCEL OR effective UI_CLEAR) current=true host=boundtarget; sticky. Global/null/foreign не targeted cause. Format-valid UNKNOWN/dropped>0/нет milestones не PASS текущего gate.
 
-Доказательство: Exact34basename/hashinventory,9personalobservations+stateoracles; runtime lines/PID/instance/chronology/literalkeys; manualviews supplemental.
+Доказательство: Exact34basename/hashinventory (25legacy+9fullspeech: memory-consent,local-answer-consent,voice-answer-consent,memory-playing,local-answer-playing,voice-answer-playing,stopped,cleanup-error,large-font-consent с prefix full-speech- и suffix .png),9personalobservations+stateoracles; runtime lines/PID/instance/chronology/old41 AND literal21+derived complete proof; отдельные подписанные visual observations каждой из трёх ролей, manual views supplemental.
 
 Метод: automated; command_id: `ui_check`. Статус: НЕ ПРОВЕРЕНО.
 
@@ -179,7 +183,7 @@
 
 Сценарий: ActualCdebug/test/release outputs/manifest/DEX/certificate/privacy+ownCI/tester/reviewer.
 
-Ожидается: APKproof соответствуетобщейсреде; старыйC10не newC. MissingAPK/sourcebinding/noGUIview/raw boundary gap→NOT_READY. Всеcandidatecasesready передявным testergrantroot receipt/mark_tested толькоsameC/D; неH/closure/mainacceptance.
+Ожидается: APKproof соответствует общей среде и accepted source55: old VoiceRuntimeDiagnostics/SamanthaVoiceRuntimeDiag absent productionDEX; release absent unique SamanthaVoiceAdmission tag и VoiceAdmissionTraceBuffer/Record/Snapshot/Assertions/Test, shared facade/enums allowed. AndroidTest serializer только testAPK, debug defaultOFF/no arm no trace. Generic pid/event/status/result substring absence не oracle. Старые C10/source55/C3 artifacts не newC/H build. MissingAPK/sourcebinding/noGUIview/raw boundary gap→NOT_READY. Всеcandidatecasesready передявным testergrantroot receipt/mark_tested толькоsameC/D2; неH/closure/mainacceptance.
 
 Доказательство: Actual APK hashes/bytes/ZIP/DEX/manifest/signature/rawbuildproof, independent finalCtester+separatereviewer; noauthor selfacceptance.
 
@@ -189,7 +193,7 @@
 
 Сценарий: Compare baseline primary/index/status, alloldrefs/worktrees, history39/178files+journal, kit12manifest, pins/formats before/afterC.
 
-Ожидается: Исходныестарыеобъектыunchanged; разрешены толькоtask53newrefs/metadata/docs. Kitmanifestfc515dab1b929dea03ba3d3244d0b56c9fbc90b2a3ea6dff8d0ffe4b286a1103 unchanged. Отдельные51/52branchesнеpayload, не трогать их.
+Ожидается: Исходныестарыеобъектыunchanged; разрешены только согласованные новые task refs/metadata/docs; source55 фактическое состояние отдельно учтено, не перезаписывает старые baseline. Kitmanifestfc515dab1b929dea03ba3d3244d0b56c9fbc90b2a3ea6dff8d0ffe4b286a1103 unchanged. Отдельные51/52branchesнеpayload, не трогать их.
 
 Доказательство: Comparablewhitelistbaselinehashes/refs/status/indextree; explicitlyallowlistedtaskmetadata, no diff dump containingsecrets.
 
@@ -199,7 +203,7 @@
 
 Сценарий: Audit actualcommandlog/providerpermissions и historicalnegativefacts.
 
-Ожидается: No installedphone/userdata access/wipe/downgrade; no claims bytelevelphonepreservation. #39causeUNKNOWN/#44UNKNOWN/49firsttimeoutnegative сохранены; no newkit/progressscope/settingsmutation.
+Ожидается: No installedphone/userdata access/wipe/downgrade; no claims bytelevelphonepreservation. Все исторические negatives сохранены: #39causeUNKNOWN/#44UNKNOWN/49firsttimeout; C53 CI52025477877 closed.await120 false/causeUNKNOWN и C2 CI52034799102 line333/causeUNKNOWN. В C2 поздние stalePositive/BUSY/ERROR/noSpeech/gen3 oracles NOT_REACHED, realVoice trace SUCCESS не acceptance всего C2. Stale accessibility только гипотеза; новый GREEN не доказывает устранение исторической причины. C3 принят как candidate55, ordinary integration S55 и его отдельные delivery readbacks подтверждены; issue55 CLOSED02:30:41 UTC. Это source input, не acceptance нового C53/H; no newkit/progressscope/settingsmutation.
 
 Доказательство: Command audit/protectedhistoryhashes/taskscope declarations; softwareASUS/hardwaredeferred clearly marked.
 
@@ -215,9 +219,9 @@
 
 Ожидается: parents(H)=[B,C] exactly/treeH=treeC/remotemainH. Снимки немедленно, доHCI/POST01. ActualindirectMERGED permissible/servereffect; PR28OPENне invariant; no hardwareacceptance. Unknownmergeответ→readonlyreconcile/no duplicatewrite.
 
-Доказательство: ActualHGit/API+timestampbefore/after17plusconsolidated/anynewaffected; no delayedreadback.
+Доказательство: ActualHGit/API+timestampbefore/after полного fresh affected set, включая consolidated/source55 и любые обнаруженные PR; no delayedreadback.
 
-Метод: manual; command_id: `manual`; отдельные raw ui_check/android_check/make_check доказательства привязываются к соответствующему SHA. Статус: НЕ ПРОВЕРЕНО.
+Метод: manual; command_id: `manual`. Статус: НЕ ПРОВЕРЕНО.
 
 ### POST-CASE-002 / POST-01
 
@@ -227,17 +231,17 @@
 
 Доказательство: Actualevents/cause/remediationreadback либо honestpolicyreview; firstfailureimmutable.
 
-Метод: manual; command_id: `manual`; отдельные raw ui_check/android_check/make_check доказательства привязываются к соответствующему SHA. Статус: НЕ ПРОВЕРЕНО.
+Метод: manual; command_id: `manual`. Статус: НЕ ПРОВЕРЕНО.
 
 ### POST-CASE-003 / POST-01
 
 Сценарий: Discover exactHnew mainpushrun, actualbuild/core/UI/PNG/runtime/reportbindings.
 
-Ожидается: Новый ownHrun check/android/uiSUCCESS, rawexact199XML0failerrskip/34PNG/9personalviews/41keys beforePAUSED. Все immutableS businessoracles/finallypaths сохраняются; no CCI/treeeqsubstitute. PostH build/sourcebindings honest; localfreshCcore clearly Cexecution, не переименоватьH; еслиrootполучитfreshHlocalcore—проверитьотдельно. Separateposttester+reviewer/newformalmain_cievidence обязательны.
+Ожидается: Новый ownHrun check/android/uiSUCCESS, raw exact215 source XML0failerrskip/34exactPNG и root/tester/reviewer каждый лично9 новых raw views. Old41 AND closed21 trace SUCCESS/dropped0/derived complete/все mandatory milestones до FIRST_PAUSED с отдельной host/gen/seq привязкой, как CASE-014. Complete не22й literal key. H ownCI fresh core выполнен и честно привязан к H. Все immutableS businessoracles/finallypaths сохраняются; no CCI/treeeqsubstitute. PostH build/sourcebindings honest; localfreshCcore clearly Cexecution, не переименоватьH; еслиrootполучитfreshHlocalcore—проверитьотдельно. Separateposttester+reviewer/newformalmain_cievidence обязательны.
 
 Доказательство: ActualHrun/logs/XML/artifacts/runtime/personallyviews и exactpostreports/independentdecision; no duplicateblinddispatch.
 
-Метод: manual; command_id: `manual`; отдельные raw ui_check/android_check/make_check доказательства привязываются к соответствующему SHA. Статус: НЕ ПРОВЕРЕНО.
+Метод: manual; command_id: `manual`. Статус: НЕ ПРОВЕРЕНО.
 
 ### POST-CASE-004 / POST-02
 
@@ -247,17 +251,17 @@
 
 Доказательство: PerPRbaseline/immediateafterH/preoperation/action/postoperation evidence+ancestry; noextraoldPRmerge/retarget/deletebranch.
 
-Метод: manual; command_id: `manual`; отдельные raw ui_check/android_check/make_check доказательства привязываются к соответствующему SHA. Статус: НЕ ПРОВЕРЕНО.
+Метод: manual; command_id: `manual`. Статус: НЕ ПРОВЕРЕНО.
 
 ### POST-CASE-005 / POST-02
 
-Сценарий: Послеcleanup rereadprotectedissues/17affectedset и сохранность.
+Сценарий: Послеcleanup rereadprotectedissues/полного actualaffectedset и сохранность.
 
 Ожидается: ProtectedOPENsameclassification, #39OPEN/BLOCKEDrev8UNKNOWN/#44OPENUNKNOWN, 51/52не закрыты; special53OPENдоPOST03. Missingcleanup orreadback неPASS, administrativecloseнеindividualacceptance.
 
 Доказательство: Actual perPRserverstates/hardwarestates/events/baselinehashes; all12 outcomesaccounted, oldrefs/worktreesretained.
 
-Метод: manual; command_id: `manual`; отдельные raw ui_check/android_check/make_check доказательства привязываются к соответствующему SHA. Статус: НЕ ПРОВЕРЕНО.
+Метод: manual; command_id: `manual`. Статус: НЕ ПРОВЕРЕНО.
 
 ### POST-CASE-006 / POST-03
 
@@ -267,7 +271,7 @@
 
 Доказательство: Exactfinalreport/provider/journal/sourcebindingreview, explicitboundedclosuregrant; nofutureclaim.
 
-Метод: manual; command_id: `manual`; отдельные raw ui_check/android_check/make_check доказательства привязываются к соответствующему SHA. Статус: НЕ ПРОВЕРЕНО.
+Метод: manual; command_id: `manual`. Статус: НЕ ПРОВЕРЕНО.
 
 ### POST-CASE-007 / POST-03
 
@@ -277,12 +281,12 @@
 
 Доказательство: Closurewrite/readbacksafeproof+finalevidencecompletion; testerсамнепишетGitHub/journal.
 
-Метод: manual; command_id: `manual`; отдельные raw ui_check/android_check/make_check доказательства привязываются к соответствующему SHA. Статус: НЕ ПРОВЕРЕНО.
+Метод: manual; command_id: `manual`. Статус: НЕ ПРОВЕРЕНО.
 
 ## Принятие и передача
 
-До readiness/исполнения независимыйreviewer принимаетexactS53/P53, внешнийbundle/DOC_MANIFEST/пятьAC безPOSTвcandidate metadata. Изменение контракта/значимогоплана требует повторного принятия. План не PASS, не formalreceipt и не разрешение на transferops. Tester сейчас пишет только этотдокумент.
+До readiness/исполнения независимыйreviewer принимает exactspec1.1/notes1.1/P53 1.1 как D2, внешнийbundle/DOC_MANIFEST/пятьAC без POST в candidate metadata; actual accepted source55/B/M0 и свежий source baseline подтверждены; exact документы/precode review ещё обязательны до I2; старый C53 сохранён. Изменение контракта/значимогоплана требует повторного принятия. План не PASS, не formalreceipt и не разрешение на transferops. Tester сейчас пишет только этотдокумент.
 
-После фактической проверки tester создаёт новыйexactC report с каждымCASE и AC, первымnegative/limits и **явным ограниченным разрешением root записать test_reportreceipt/mark_tested только sameC/D**, есливсеmandatorycandidategates пройдены. DefaultroleJSON не авторизуетprivilegedtransition. Independentreviewer затем принимаетsameC; root исполняет ordinaryPRmerge поactualpreHchecks. ПослеH отдельныеpostreportsreview безпереносаCexecution; окончательноеclosuregrantтолькопоPOSTfacts. Rootиспользует существующие integrate/main_ci/provider API схемы безизменений.
+После фактической проверки tester создаёт новыйexactC report с каждымCASE и AC, первымnegative/limits и **явным ограниченным разрешением root записать test_reportreceipt/mark_tested только sameC/D2**, есливсеmandatorycandidategates пройдены. DefaultroleJSON не авторизуетprivilegedtransition. Independentreviewer затем принимаетsameC; root исполняет ordinaryPRmerge поactualpreHchecks. ПослеH отдельныеpostreportsreview безпереносаCexecution; окончательноеclosuregrantтолькопоPOSTfacts. Rootиспользует существующие integrate/main_ci/provider API схемы безизменений.
 
 РеальныйRED сохраняется неизменно, causalreview→отдельныйfixSHA→актуальныеwholechecks/ownCI/GREEN; нельзя вылечитьпроверкуослаблениемtests/gates илислепымrerun. Непредвиденныйdiff/конфликт/потерянныйproof останавливаетзависимуюмутацию. Доступны независимыебезопасныечтения/разбор. Откат — только отдельныйreviewedrevertactualH/mainline1 с новымиchecks/CI/readback; этотпланнеисполняетrevert и не обещаетвосстановитьPRstates/данныетелефона.
