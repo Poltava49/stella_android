@@ -36,7 +36,8 @@ class VoskOfflineDecoder(context: Context) {
         val chunk = ByteArray(CHUNK_BYTES)
         try {
             val assembler = TranscriptAssembler()
-            Model(directory.absolutePath).use { model ->
+            val memoryObservation = MemoryResourceProbe.asrBegin()
+            val decoded = Model(directory.absolutePath).use { model ->
                 ModelAssets.checkCancellation(isCancelled)
                 Recognizer(model, SAMPLE_RATE).use { recognizer ->
                     var offset = 0
@@ -52,9 +53,11 @@ class VoskOfflineDecoder(context: Context) {
                     ModelAssets.checkCancellation(isCancelled)
                     val transcript = assembler.finish(text(recognizer.finalResult))
                     ModelAssets.checkCancellation(isCancelled)
-                    return transcript
+                    transcript
                 }
             }
+            MemoryResourceProbe.asrClosed(memoryObservation)
+            return decoded
         } finally {
             chunk.fill(0)
         }

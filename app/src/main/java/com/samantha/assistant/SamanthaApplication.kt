@@ -5,6 +5,7 @@ import android.content.ComponentCallbacks2
 
 class SamanthaApplication : Application() {
     override fun onTrimMemory(level: Int) {
+        val memoryObservation = MemoryResourceProbe.applicationTrim(level)
         VoiceAdmissionTrace.mark(VoiceAdmissionTrace.capture(), VoiceAdmissionEvent.CALLBACK,
             VoiceAdmissionOrigin.APPLICATION, stage = VoiceAdmissionStage.ENTER,
             reason = VoiceAdmissionReason.APP_TRIM, trim = level)
@@ -13,6 +14,7 @@ class SamanthaApplication : Application() {
             DictationCoordinator.cancelActive(VoiceAdmissionReason.APP_TRIM)
             LocalLlmCoordinator.get(this).cancel(traceReason = VoiceAdmissionReason.APP_TRIM)
         }
+        MemoryResourceProbe.afterApplicationTrim(memoryObservation)
     }
     override fun onLowMemory() {
         VoiceAdmissionTrace.mark(VoiceAdmissionTrace.capture(), VoiceAdmissionEvent.CALLBACK,
