@@ -2,16 +2,16 @@
 
 ## Версия и независимость
 
-- Issue: [#55](https://github.com/Poltava49/stella_android/issues/55). План 1.1, точный commit/hash — внешняя передача после фиксации.
-- Tester `full_speech_v11_test_planner`, не автор recorder/hooks/runtime wiring; разработчики root и android_process_developer, writer voice_admission_spec_writer, reviewer main_transfer_reviewer.
-- [S55](../../specs/055-voice-admission-diagnostics.md) 1.1, commit W2 `6ecb5f133b25555925de879d5678f11cad6e169b`, parent preliminary plan `627fcab008feaca1d1cd5a49b0e993c91bd4d9b7`; первоначальный S55 `65294580fe99ed56d0719d43c3af05723a0ef6c4` основан на S `f6e6d8a86ed583f6059e8b631df6e13f670d4adc`, SHA256 `5c35d6bb5bec2f4c9d62be143f42ffcf80ad696b1a8833fc3dcf1373fbcbc432`.
-- [Notes](spec-notes.md) SHA256 `f989f6ee4de560da61d39d91c45ee062a1381fbab92178401ce596c9102920e5`.
+- Issue: [#55](https://github.com/Poltava49/stella_android/issues/55). План 1.2, точный commit/hash — внешняя передача после фиксации.
+- Tester `full_speech_v11_test_planner`, не автор recorder/hooks/runtime wiring; разработчики root и android_process_developer, исходный writer voice_admission_spec_writer; редакция 1.2 main_transfer_v2_writer; reviewer main_transfer_reviewer.
+- [S55](../../specs/055-voice-admission-diagnostics.md) 1.2, writer draft bytes SHA256 `3a4261445ad4e4c0fbe31c7e61b541f9b1b1eb0b240fce6c4517c94d00ba03b1`. Commit D12 ещё не создан; независимый exact precode нужен до I12. Исторический accepted D55 1.1 `ed69cf82c4da4a6d2a780be0f9e899dd5569b1c2` сохраняется.
+- [Notes](spec-notes.md) 1.2 SHA256 `d6d859bd8c1df93d9d93e11639101f46edc3fe130475d6def85fc18e004f595d`.
 - Прочитаны AGENTS.md `c0f2ccc4856cc88692da59dbf2d0ab8cf0a7391e2ef4fb6a14d7b948fc72a403`; tester INSTRUCTIONS `ef1b1f8dd76d1dbacbbe8a0d8236606d680ff46189698feeeed6ccbd7595f353`; TOOLS `bff9b468e55cba96453fdafcc9905c3e1ba3686c0d09bee6c1502ceb27ccdf0f`; template `ca2cd4fd1fa53d43a5d8bc8f95cb07b2af4f96fa71f988eb929d807e6549a0c7`.
 - Исходные read-only evidence: causal map `/tmp/samantha55-cancellation-causal-map.md` SHA `cef779e9efacbbc1adbd409e38a5be72944eff8dd48d8967d5a202f3370e7ede`; C53 negative JSON `f6075ddc2c63b812d267167b0eecb25be55a83a9e663ad86f0309735c7010af4`; raw XML `413c1bc01c6595c16321fea7a4cc443bab240ab8a9af4684b0e3c32e66fc05cf`, raw runtime `67b45487bab80983f9e9d6ccbad81b3cb26f908d05a8aa4710bb031d49da4b73`. В clean clone внешние пути не обещаются.
 
 ## Матрица до реализации
 
-Все CASE/AC НЕ ПРОВЕРЕНЫ. Source observation deficit не объявляется исполненным runtime RED; новый диагностический GREEN не означает исправление исходного UNKNOWN.
+Все CASE/AC этого нового кандидата НЕ ПРОВЕРЕНЫ; 22 CASE/7 AC. Исходные CASE-001–021 и 16 additive methods сохранены. C2 результаты не наследуются новым SHA. Source observation deficit не объявляется исполненным runtime RED; новый диагностический GREEN не означает исправление исходного UNKNOWN.
 
 | AC | Нормальный результат | Граница, ошибка, отмена | Команда/действия | Доказательство |
 | --- | --- | --- | --- | --- |
@@ -19,7 +19,7 @@
 | AC-02 | CASE-003–008: closed21/64×512/generation/reservations | Invalid/schema/overflow/stale | ui_check contract fixtures | Independent strict parse/counters/ordering |
 | AC-03 | CASE-009–012: реальные decision boundaries | Startupclear/foreignpressure/earlycreateassert | ui_check + manual source map | Typed chronological fixtures, actual hooks |
 | AC-04 | CASE-013–015: debugOFF/releaseNOOP/passive/private | Reentry/error/reset/finally | ui_check + manual variant/APK audit | No callbacks/newqueries/logger/mainIO |
-| AC-05 | CASE-016–017: old167/199/41 +16 additive tests | Originalfailure/skip/timeout raise | make_check/android_check/ui_check | New local/ownCI/sourceXML equality |
+| AC-05 | CASE-016–017,022: old167/199/41 +16 additive tests; immediate View oracle + bounded a11y sync | Originalfailure/skip/timeout raise | make_check/android_check/ui_check | New local/ownCI/sourceXML equality |
 | AC-06 | CASE-018–019: actual newrun bounded causal classification | Missingassociation/overflow/UNKNOWN | ui_check + manual raw audit | 21+41/PID/gen/host/seq/beforePAUSED |
 | AC-07 | CASE-020–021: onlyapprovedscope/preservation | Main/PR54/phone/kit mutation | manual source/provider/bytes | Before/after exactcandidate/reviewer |
 
@@ -64,7 +64,7 @@ Author tests не заменяют independent tester source/raw/negative parser
 
 Сценарий: Весь S→candidate diff и source insertion map.
 
-Ожидается: Только5mainfiles/sharedtypes/debugreleasefacades/originalruntimeobservation+2новых testfiles/docsallowlist. Guards/order/locks/120s/nativebudget/fixtures/core/workflow/pins/manifest unchanged; нет unrelatedfix.
+Ожидается: Только исходный scope1.1 и разрешённые две вставки/необходимый View import в FullSpeechIndependentUiTest.newAskInvalidatesConsentBusyAndErrorCannotReplayOldAnswer. Относительно C2 все production/main/debug/release/types/recorder/helper/runtime41 файлы byte-exact; test-body diff ровно по контракту1.2. Guards/order/locks/120s/nativebudget/fixtures/core/workflow/pins/manifest unchanged; нет unrelatedfix.
 
 Доказательство: Exact allowedpath/blobdiff и independent precodedecision.
 
@@ -204,7 +204,7 @@ Author tests не заменяют independent tester source/raw/negative parser
 
 Сценарий: Сравнить S167core/199UI methods/bodies/assertions/timeouts/old41keys соsourcecandidate.
 
-Ожидается: Exactly167core/215UI incl16namednewtests, no originalremove/skip/changeexceptallowedtracecalls/narrowcatchsameerror/finallytrace.45sreview/120sawait/300sJUnit/32tokens неизменны; old41records unchanged.
+Ожидается: Exactly167core/215UI incl16namednewtests. Исходные199 IDs/assertions сохраняются; к исключениям1.1 tracecalls/narrowcatchsameerror/finallytrace добавляются только immediate assertNull в той же mainturn и existing-until15s перед исходным assertFalse по CASE-022. Все прочие original test bodies/35legacy files unchanged, остальные методы FullSpeechIndependentUiTest byte-exactC2.45sreview/120sawait/300sJUnit/32tokens неизменны; old41records unchanged.
 
 Доказательство: Fullsourceinventory/methoddiff/allowedtraceexceptions; newcountpinnedbeforecode.
 
@@ -214,7 +214,7 @@ Author tests не заменяют independent tester source/raw/negative parser
 
 Сценарий: Freshlocalmakecheck/androidcheck/core--reruntasks, owncandidatefullCI.
 
-Ожидается: Exact167coreXML16files/0failerrskip/coverage>=70%+existingstrongerrules; UI215exactsourceIDs0failerrskip.34PNGallnames/лично9actualrawviews+statebounds/font2restore, runtime41 fulloriginaloracles incllateranswer/storage. Originalfailure blocksacceptance even if trace informative.
+Ожидается: Новый exact SHA после acceptedD12/I12 проходит заново все mandatory local commands/fresh core и собственный полный CI check/android/ui. Exact167coreXML16files/0failerrskip/coverage>=70%+existingstrongerrules; UI215exactsourceIDs0failerrskip.34PNGallnames/лично9actualrawviews+statebounds/font2restore, runtime41 fulloriginaloracles incllateranswer/storage. CASE-022 main assertion/a11ywait/laterstalePositive/BUSY/ERROR/noSpeech/generation3 реально достигнуты. Старые C2local/PASSruntime и images не заменяют новые доказательства. Originalfailure blocksacceptance even if trace informative.
 
 Доказательство: RawsameSHAcommands/jobs/XML/PNG/runtime; make_check/android_check supplementarymandatory, localXMLnotCIXML.
 
@@ -260,6 +260,16 @@ Author tests не заменяют independent tester source/raw/negative parser
 
 Метод: manual; command_id: `manual`. Статус: НЕ ПРОВЕРЕНО.
 
+### CASE-022 / AC-05 / PANELSYNC12
+
+Сценарий: В том же существующем методе выполнить исходный trusted submitQuestion("Different second question"); немедленно в той же a.onActivity main-turn проверить assertNull(findViewById<android.view.View>(R.id.full_speech_consent_panel)). Затем исходный secondEntered.await(5s), existing until15000ms на !device.hasObject(тот же selector), исходный assertFalse, все последующие исходные oracles.
+
+Ожидается: Два разных доказательства: View отсутствует сразу после production Ask body без yield/wait; OS accessibility отражает отсутствие в пределах уже существующего bounded until. Оставшаяся main View → немедленный FAIL, даже если позже исчезнет. A11y panel не исчезла за existing15s → FAIL. Новый assertNull не заменять visibility/последующим polling. Исходный assertFalse, stalePositive.performClick, BUSY/unreadable/factories0/chunksEmpty, ERROR/unreadable/noSpeech и generation3 exact singleton chunk/factory1 реально исполняются без изменения. На отказе все later oracles NOT_REACHED, acceptance blocked. Нет sleep/retry/catchassert/earlyreturn/filter/skip/timeout raise/helper changes. Нельзя утверждать, что stale-cache доказан или cause C2 исправлена.
+
+Доказательство: Read diff C2→I12 (только две вставки, блок onActivity expanded и optional View import); точный source order/noearlyreturn/alloriginalasserts. Новый full215 source/XML PASS + primary method log; old failure XML/log immutable. Case negative boundaries проверяются независимым source/decision review, не небезопасной подменой продукта или дополнительным @Test. При новом failed assertNull/until/laterassert сохранить фактический stack/первыйerror/NOT_REACHED; дальнейший fix требует causal review/нового scope. На C2 новый assertNull не исполнялся; его RED/GREEN задним числом не заявляется.
+
+Метод: automated; command_id: `ui_check`. Статус: НЕ ПРОВЕРЕНО.
+
 ## Source map обязательных входов без новых запросов
 
 SamanthaApplication callbacks: фактический level/callsite, globalhostnull; labelдо oldcancelcalls. VoiceInputActivity: ужевычисленные lock/permissiondecisions, cancelAndClear caller enum, retained/currentrelation; maincallbackhost ephemeralInt, не Activityref. VoiceQuestionActions: cachedowner/subscriber/active/submitted/authorization/model/gate decisions, sendreturnresult и эффективныйclear; не логировать каждыйemptyclear/poll. LocalLlmCoordinator: ужеexistingepoch/job/cancelled/current/terminal status, verify begin/end/checkcancel, factory/create/handle/load/generate, callerorigin cancel; не запрашивать заново store/native илиpermission. DictationCoordinator: observed cancelentry/ownerrelation; не делать context authority. Testwrapper: CREATEENTER перед3asserts, AFTERmarkers после каждого, narrowFAILEDrerethrowsame, NATIVE_CREATEBEGIN передnativecall. Asynccontext captured на постановке, не recapture новогоarm вlateworker. Каждая source вставка проверяется на сохранение прежнего числа/порядка продуктовых действий, без изменения locks/deadline/guards.
@@ -267,6 +277,12 @@ SamanthaApplication callbacks: фактический level/callsite, globalhost
 ## После принятия кандидата: отдельные delivery readbacks
 
 Не включаются в candidate metadata7AC и не создаютfuturedependency: root перед ordinarymerge сверяетactualtargetS/head/rights/closingeffects; actualintegration parents[S,C55]/treeC55/remoteintegration и protectedstates/history/kit/primary/worktrees подтверждаются отдельным independentreadbackreview. Unknownwrite→readonlyreconcile/no duplicate. ДополнительныйfullpostCI не выдумывается, наличие auto integrationworkflow проверяетсяфактически; не называтьdelivery main_ci/formalmainintegrate. Issueclosure только послеactualdeliveryreadbackreview. FailedC53/mainPR54 не становитсяпринимаемым, #53 требуетновойотдельнойспецификациипослеactualC55/integration.
+
+## Исторический C2 и новые доказательства 1.2
+
+C2 `9b849e047976eb40617273704eaf752ebe1982a1`, CI52034799102 attempt1: exact215 IDs,214PASS/1FAIL/0error/skip. Отказ FullSpeechIndependentUiTest.newAskInvalidatesConsentBusyAndErrorCannotReplayOldAnswer line333: внешний UiDevice.hasObject ещё обнаружил panel после genuine submit/secondEntered. Причина UNKNOWN; actualmainViewprobe не было. Поздние stalePositive/BUSY/ERROR/noSpeech/generation3 не достигнуты. XML SHA `f4f1ffb515b8f1fbf275f8da225cda95084d102c09c0a72a93cb9199213330cd`; failed-method log `cf489f653e3a6278df4363846a4fc8a6034e98b66b49a2824579edf2e85a2a9d`. Independent failure report `/tmp/samantha55-C2-independent-failure-report-v1.json` SHA `e68d4007bc2c120e727a70594d4873b72f0b7ad6b0e7d509f6eb30fe80f5dbd6`.
+
+Отдельный realruntime C2 PASS/old41 lines219,287/new21 37records/SUCCESS/drop0 доPAUSED329 не принимает C2 и не объясняет ни C53, ни C2 failure. Исторические причины UNKNOWN. Новый candidate не наследует этот PASS. D12 сначала содержит только три документа1.2; exact independent precode до I12. Старый21CASE plan не разрешает реализацию1.2. Новый I12 без прежних mandatory gates не принимается. Scripts/inventory schema pins должны обновиться на acceptedD12 до аудита, не ослабляя oracle; старые scripts/raw сохраняются.
 
 ## Принятие, RED и ограничения
 

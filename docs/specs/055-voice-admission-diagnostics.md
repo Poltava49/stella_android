@@ -2,9 +2,9 @@
 
 ## Назначение и версии
 
-Задача: [#55](https://github.com/Poltava49/stella_android/issues/55). Версия спецификации: **1.1**. База S: `f6e6d8a86ed583f6059e8b631df6e13f670d4adc`. Исходный main B: `b111f7a42b141f832b80dbee7903b87de3d11d12`. Технический писатель: `voice_admission_spec_writer`. Архитектор и интегратор: `root`. Разработчики: `root`, `android_process_developer`. Отдельный тестировщик: `full_speech_v11_test_planner`. Независимый ревьюер: `main_transfer_reviewer`.
+Задача: [#55](https://github.com/Poltava49/stella_android/issues/55). Версия спецификации: **1.2**. Редакция 1.2: отдельный технический писатель `main_transfer_v2_writer`. База S: `f6e6d8a86ed583f6059e8b631df6e13f670d4adc`. Исходный main B: `b111f7a42b141f832b80dbee7903b87de3d11d12`. Технический писатель: `voice_admission_spec_writer`. Архитектор и интегратор: `root`. Разработчики: `root`, `android_process_developer`. Отдельный тестировщик: `full_speech_v11_test_planner`. Независимый ревьюер: `main_transfer_reviewer`.
 
-Спецификация следует [шаблону](../spec-template.md) и [передаче роли](../../agents/templates/handoff.md). Контекст и границы передачи закреплены в [spec-notes](../process/055/spec-notes.md). Отдельный план тестировщика будет находиться в `docs/process/055/test-plan.md`. Точный коммит документов, SHA-256 их байтов и независимое precode-решение сохраняются вне принимаемого коммита. Документ не является выполненной проверкой, formal receipt или разрешением реализации. До независимого принятия точных спецификации и плана разрешены только документы.
+Спецификация следует [шаблону](../spec-template.md) и [передаче роли](../../agents/templates/handoff.md). Контекст и границы передачи закреплены в [spec-notes](../process/055/spec-notes.md). Отдельный план тестировщика версии 1.2 должен находиться в `docs/process/055/test-plan.md`. Прежний план 1.1 не принимает новое исключение синхронизации. D12 — будущий коммит точных spec1.2, notes1.2 и независимого plan1.2; его независимое precode-принятие обязательно до I12, первого зависимого изменения теста. Предварительное согласие ревьюера с границами изменения не является принятием D12. Точный коммит документов, SHA-256 их байтов и независимое precode-решение сохраняются вне принимаемого коммита. Документ не является выполненной проверкой, formal receipt или разрешением реализации. До независимого принятия точных спецификации и плана разрешены только документы.
 
 ## Цель и границы
 
@@ -16,6 +16,14 @@
 
 Нельзя менять бизнес-поведение, устранить отмену отключением guard, повышать 120-секундные сроки, менять Qwen/fixture, фильтровать или пропускать тесты, выполнять blind same-SHA retry. Диагностический новый SHA/run имеет заранее принятый информационный результат. Его успех не объявляет историческую причину устранённой; повторный отказ сохраняется целиком и передаётся на отдельный принятый scope исправления.
 
+### Второй сохранённый отказ и граница редакции 1.2
+
+Диагностический кандидат C2 `9b849e047976eb40617273704eaf752ebe1982a1` (тот же C55) получил отдельный отрицательный результат: [CI52034799102](https://github.com/Poltava49/stella_android/actions/runs/52034799102), attempt1. Raw UI XML содержит215 методов:214 успешных,1failure,0error/skip. Единственный отказ — `FullSpeechIndependentUiTest.newAskInvalidatesConsentBusyAndErrorCannotReplayOldAnswer`, line333, исходный `assertFalse(device.hasObject(...full_speech_consent_panel))` после `secondEntered.await(5, TimeUnit.SECONDS)`. Причина этого отказа **UNKNOWN**. Несвежая accessibility иерархия — только гипотеза. До новой проверки не установлено, оставалась ли панель в Activity tree. Поздние stalePositive/BUSY/ERROR/noSpeech/generation3 assertions в этом методе не достигнуты и не считаются успешными.
+
+В этом же C2 run `VoiceQuestionRuntimeTest.licensedSpeechPassesRealVoskThenExplicitEditedReviewToRealQwen` успешен:29.053s; оба исходных41-key records имеют outcome pass, Qwen0/0→1/1; новый trace имеет37 records, TERMINAL SUCCESS, dropped0, PID22771/gen1/host35281578 и terminal до первого PAUSED. Это наблюдение отдельного запуска, не software acceptance всего C2, не доказательство исправления historicalC53 cause и не объяснение C2 failure. Оба первичных отрицательных результата, raw XML/logs и не достигнутые oracles сохраняются неизменно. #55 и #53 не приняты; main и integration не изменены.
+
+Редакция1.2 добавляет только наблюдение состояния Activity и ограниченную синхронизацию внешнего accessibility наблюдения в одном существующем UI методе. Это не product fix и не доказанная причинная коррекция. Все диагностические типы, hooks, схема21, budgets, generation/host classifier, defaults, release privacy и исходные runtime41/oracles редакции1.1 сохраняются.
+
 ### Разрешённые файлы после precode-принятия
 
 Изменения в `app/src/main/java/com/samantha/assistant/` ограничены:
@@ -25,7 +33,31 @@
 
 Варианты: новый `app/src/debug/java/com/samantha/assistant/VoiceAdmissionTrace.kt` содержит ограниченный выключенный по умолчанию recorder; новый одноимённый файл в `app/src/release/` реализует тот же вызываемый API как no-op. Запись logger/сериализатор/проверки находятся только в `app/src/androidTest/java/com/samantha/assistant/`: существующий `VoiceQuestionRuntimeTest.kt` и новые `VoiceAdmissionTraceTest.kt`, `VoiceAdmissionTraceAssertions.kt` при необходимости. План до кода закрепляет новые additive test methods и их число. Документы — этот файл, `docs/process/055/spec-notes.md`, `docs/process/055/test-plan.md`.
 
+Редакция1.2 расширяет allowlist ровно одним путём: `app/src/androidTest/java/com/samantha/assistant/FullSpeechIndependentUiTest.kt`. В нём разрешена только правка метода `newAskInvalidatesConsentBusyAndErrorCannotReplayOldAnswer` по контракту ниже и необходимый import `android.view.View`, если не использовано полное имя. Это15 разрешённых путей суммарно вместо14; других новых путей нет. Все существующие production files относительно C2 остаются byte-for-byte неизменны; диагностический scope1.1 не реализуется повторно и не расширяется.
+
 Другие файлы, Gradle/workflow/зависимости/Native/JNI/core/models/assets/manifest/версии/формат памяти/продуктовые функции не меняются. Добавление пути требует новой версии контракта и precode-review. Main-перенос #53, закрытие старых PR, аппаратная приёмка, install kit и изменение GitHub settings вне #55.
+
+## Контракт наблюдения панели и синхронизации теста 1.2
+
+После принятия D12 разрешены ровно две вставки в указанный метод:
+
+```kotlin
+a.onActivity {
+    it.submitQuestion("Different second question")
+    assertNull(it.findViewById<android.view.View>(R.id.full_speech_consent_panel))
+}
+assertTrue(secondEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+until { !device.hasObject(By.res(context.packageName, "full_speech_consent_panel")) }
+assertFalse(device.hasObject(By.res(context.packageName, "full_speech_consent_panel")))
+```
+
+Новый `assertNull` исполняется на main thread в том же `onActivity` непосредственно после исходного `submitQuestion`, до возврата в instrumentation thread. Он проверяет отсутствие View в текущей Activity tree сразу после production Ask body. Это дополнительный oracle; его нельзя вынести после ожидания, заменить проверкой visibility или опустить.
+
+После неизменного `secondEntered.await(5, TimeUnit.SECONDS)` существующий helper `until` ожидает ровно отрицательный predicate `!device.hasObject(...)` на том же resource selector. Используется уже заданный helper timeout15000ms; реализация helper, timeout и обработка его неуспеха не меняются. Ожидание с неизменным конечным `assertFalse` даёт accessibility иерархии ограниченное время отразить отсутствие панели; оно не доказывает stale-cache cause и не разрешает скрыть оставшуюся View. Фиксированный sleep, catch/suppression assertion, early return, retry метода, filter/shard/skip или timeout increase запрещены.
+
+Исходный `assertFalse` и все остальные существующие assertions сохраняются. Следом должны реально исполниться stalePositive.performClick, BUSY/unreadable/zero factories/empty chunks, ERROR/unreadable/no speech и третье поколение с ровно `Synthetic answer generation 3` и factory1; finally и release/reset/shutdown не меняются. Все существующие5s/10s/15s и остальные сроки остаются прежними. Число методов неизменно:167core и215UI (199 исходных+16 recorder). Не меняются guards, production behavior, SDK/models/workflow, источник Qwen, fixtures, token budget или runtime deadlines.
+
+Если новый main-thread assertion, ожидание либо любой последующий oracle не пройден, это новый сохранённый отрицательный результат и блокер приёмки. Не подгонять тест или продукт под гипотезу. Требуется отдельный causal review и новый принятый scope до иной правки. Новый candidate SHA проходит новые обязательные local checks, fresh core и собственный полный exact-SHA CI check/android/ui с независимыми tester/reviewer. Нельзя повторно запустить failed C2 как новый diagnostic retry или назвать его runtime PASS приёмкой всего кандидата. D12 сам не содержит эту реализацию; I12 начинается только после принятия документов.
 
 ## Контракт наблюдения
 
@@ -131,7 +163,7 @@ Test runtime arm выполняется в setup до наблюдаемого �
 
 ## Неизменяемые проверки и права
 
-Сохраняются все исходные 167 core IDs, 199 UI IDs и их assertions/таймауты/исходные finally paths. Новые проверки recorder только additive; старые 41-key records, licensed WAV→реальный Vosk→explicit edited review→JNI Qwen, model fixture и native output token budget неизменны. Нет искусственной подмены engine/guard в исходном runtime сценарии. Локальные collector contract tests с синтетическими primitive inputs не называются реальным Qwen запуском.
+Сохраняются все исходные 167 core IDs, 199 UI IDs и их assertions/таймауты/исходные finally paths. Единственное новое исключение к test-body equality редакции1.1 — две вставки наблюдения/синхронизации в FullSpeechIndependentUiTest по контракту1.2; ни один исходный assertion не удаляется и не заменяется. Новые проверки recorder только additive; старые 41-key records, licensed WAV→реальный Vosk→explicit edited review→JNI Qwen, model fixture и native output token budget неизменны. Нет искусственной подмены engine/guard в исходном runtime сценарии. Локальные collector contract tests с синтетическими primitive inputs не называются реальным Qwen запуском.
 
 После accepted precode и реализации: `make check`, `make android-check`, свежий `./gradlew --no-daemon :core:test --rerun-tasks`, собственный exact candidate CI check/android/ui. Тяжёлые локальные команды последовательны. Run/attempt/event/SHA, actual source/XML IDs и реальные APK manifest/DEX/signature проверяются отдельно. Полный UI run не filter/shard/skip; число новых test methods определяется по принятому плану и фактическому source inventory. Старый failure не переписывается. Один обоснованный diagnostic run не разрешает повторять его до успеха.
 
@@ -149,12 +181,12 @@ PR задачи #55 направляется в `integration/android-process` с
 
 | Критерий | Дано / действие / результат | Проверка и доказательство |
 | --- | --- | --- |
-| AC-01 | Исходный C53 отказ и UNKNOWN закреплены до кода; diagnostic scope не объявляет исправление причины и не меняет исходный контракт продукта. | Независимые raw XML/log/hash, source causal map, exact spec/plan/precode, allowlist и полный diff. |
+| AC-01 | Исходный C53 отказ и отдельный C2 отказ с UNKNOWN закреплены до зависимой правки; diagnostic scope не объявляет исправление причины и не меняет исходный контракт продукта. | Независимые raw XML/log/hash, source causal map, exact spec/plan/precode, allowlist и полный diff. |
 | AC-02 | Recorder получает только закрытые типы, хранит не более 64×512 bytes/32KiB и выдаёт ровно21 literal key; invalid/overflow/stale/duplicate не превращаются в PASS. | Детерминированные contract tests bounds/schema/enums/nulls/generation/overflow и независимый parser, source review. |
 | AC-03 | Собственные callback origins, admission/verify/create/cancel границы и first observed post-review marker различимы без изменения исходных решений, clock/deadline/guards/cleanup. | Синтетические branch/ordering checks, causal map точек, original assertions diff; raw trace с честными UNKNOWN и обязательными milestones. |
 | AC-04 | Наблюдение default OFF/debug opt-in/release no-op не пишет private payload, не вызывает callback/reentry и не меняет продуктовый отказ; finish/disarm сохраняются на всех путях. | Source/negative tests на inactive/rearm/stale/failure/cleanup, budget/serializer tests и actual debug/test/release APK DEX/manifest proof. |
-| AC-05 | Исходные167core/199UI IDs/assertions/timeouts/41-key records и весь runtime oracle сохранены; новые tests только additive, без skip/filter/timeout increase. | Exact source/XML inventory, fresh local XML/coverage, all mandatory local logs, own full exactSHA CI и raw negative evidence. Failed mandatory test блокирует software acceptance. |
-| AC-06 | Новый trace/run позволяет независимо классифицировать наблюдаемый путь либо явно UNKNOWN; historical C53 cause не объявлена исправленной при невоспроизведении. | Полные actual run/attempt/build/raw records, PID/gen/host/seq/FIRST_PAUSED, independent tester/reviewer decision с reached/not-reached oracles. |
+| AC-05 | Исходные167core/199UI IDs/assertions/timeouts/41-key records и весь runtime oracle сохранены; ровно16 additive recorder tests дают215UI. Узкое изменение FullSpeechIndependentUiTest содержит immediate main-thread assertNull и existing-until15s перед неизменным assertFalse; все later oracles реально достигнуты, без skip/filter/timeout increase. | Exact source/XML inventory, ограниченный test-body diff, fresh local XML/coverage, all mandatory local logs, own full exactSHA CI и raw negative evidence C53/C2. Main-thread отсутствие View и accessibility отсутствие проверяются раздельно. Failed mandatory test блокирует software acceptance. |
+| AC-06 | Новый trace/run позволяет независимо классифицировать наблюдаемый путь либо явно UNKNOWN; historical C53 cause и C2 cause не объявлены доказанными/исправленными при невоспроизведении; accessibility stale остаётся гипотезой. | Полные actual run/attempt/build/raw records, PID/gen/host/seq/FIRST_PAUSED, independent tester/reviewer decision с reached/not-reached oracles. |
 | AC-07 | Only approved scope и собственные task refs/metadata изменены; main/PR54/hardware/history178/kit12/primary/другие worktrees не получили скрытой приёмки. | Before/after Git/API/bytes preservation, actual permissions/protection, explicit hardware deferred/no-phone audit, exact candidate final review. |
 
 Все AC исходно НЕ ПРОВЕРЕНЫ. Документ не выдаёт root receipt/authorize/mark_tested/accept/merge grant. Их основания — отдельные actual независимые решения с exact SHA/document binding и trusted provider.
@@ -165,4 +197,4 @@ PR задачи #55 направляется в `integration/android-process` с
 
 Для диагностического observer сначала проверяются недостающая граница/политика на базовой версии (RED либо документированный source counterexample там, где прежнего observer нет), затем новая contract проверка GREEN. Это не RED→GREEN исправление неизвестного product failure. Если новая диагностика устанавливает отдельный дефект, его исправление требует принятых AC/плана до соответствующего кода; исходные guards не смягчаются.
 
-Откат — отдельный рассмотренный commit, удаляющий только диагностические hooks/variant facades/test wiring; не reset/force, не удаление пользовательских данных и не phone downgrade. Поведение исходного продукта и все исходные тесты должны совпасть с S. Удаление диагностики не доказывает устранение исходной причины. Primary/history/kit и отрицательные raw logs остаются сохранены. Перед любым merge нужны actual successful mandatory CI и независимое exact candidate принятие; pending/failure/UNKNOWN mandatory evidence оставляет задачу открытой. Перенос в main требует отдельного обновлённого принятого контракта #53.
+Откат — отдельный рассмотренный commit, удаляющий только диагностические hooks/variant facades/test wiring и, при соответствующем принятом scope, две вставки синхронизации1.2; не reset/force, не удаление пользовательских данных и не phone downgrade. Поведение исходного продукта и все исходные тесты должны совпасть с S. Удаление диагностики не доказывает устранение исходной причины. Primary/history/kit и отрицательные raw logs остаются сохранены. Перед любым merge нужны actual successful mandatory CI и независимое exact candidate принятие; pending/failure/UNKNOWN mandatory evidence оставляет задачу открытой. Перенос в main требует отдельного обновлённого принятого контракта #53.

@@ -1,8 +1,8 @@
 # Передача спецификации диагностики #55
 
-Версия: 1.1. Роль: отдельный `voice_admission_spec_writer`. Исходный S: `f6e6d8a86ed583f6059e8b631df6e13f670d4adc`; ветка `chore/55-voice-admission-diagnostics`, worktree `samantha-voice-admission-diagnostics-worktree`. Архитектор/интегратор — root, разработчики — root и android_process_developer, отдельный tester — full_speech_v11_test_planner, независимый reviewer — main_transfer_reviewer.
+Версия: 1.2. Автор редакции1.2: отдельный `main_transfer_v2_writer`; исходные редакции: отдельный `voice_admission_spec_writer`. Исходный S: `f6e6d8a86ed583f6059e8b631df6e13f670d4adc`; ветка `chore/55-voice-admission-diagnostics`, worktree `samantha-voice-admission-diagnostics-worktree`. Архитектор/интегратор — root, разработчики — root и android_process_developer, отдельный tester — full_speech_v11_test_planner, независимый reviewer — main_transfer_reviewer.
 
-Прочитаны AGENTS.md, agents/technical-writer/INSTRUCTIONS.md, agents/technical-writer/TOOLS.md, agents/README.md, agents/templates/handoff.md и docs/spec-template.md из точного S. Изменяемая область автора — только `docs/specs/055-voice-admission-diagnostics.md` и этот файл. Код, tests, tooling/workflow, CI, GitHub, phone и formal journal автор не меняет. Commit документов разрешён; push не выполняется.
+Прочитаны AGENTS.md, agents/technical-writer/INSTRUCTIONS.md, agents/technical-writer/TOOLS.md, agents/README.md, agents/templates/handoff.md и docs/spec-template.md из точного S. Изменяемая область автора — только `docs/specs/055-voice-admission-diagnostics.md` и этот файл. Код, tests, tooling/workflow, CI, GitHub, phone и formal journal автор не меняет. На этом этапе разрешены только будущие документы в `/tmp/samantha55-v12-docs/`. Проект, Git, API и formal journal не меняются; commit/push не выполняются.
 
 ## Первичные входы и пределы
 
@@ -23,11 +23,11 @@ Root разрешил минимальные typed trace hooks в пяти су�
 
 Приняты параметры draft-контракта для независимого review: ровно21 literal key, включая process-local generation; 62ordinary+first-post-review-cancel+terminal slots, максимум64×512B/32768B. `host` — signed32 ephemeral identityHashCode, null global/unbound. Null boolean значит not observed. First marker неизменяемый и отделён от startup clear/secondary cleanup; он не доказывает causal root при гонке. REVIEW_READY идёт после исходного review snapshot/assertion. Terminal/finally доFIRST_PAUSED, disarm обязателен. Old41-key contract полностью отдельный и неизменный.
 
-## Уточнение 1.1 до реализации
+## Историческое уточнение 1.1 до реализации
 
 По независимому precode-review уточнён только first-marker classifier: same gen, строго после REVIEW_READY и до TERMINAL, event CANCEL либо эффективный UI_CLEAR, current ровно true и host ровно bound target. Это одновременная конъюнкция, не эвристика по PID или близости во времени. Null/foreign host и current false/null никогда не занимают first-marker slot; доступны лишь как ordinary chronology с честным UNKNOWN. Application/global callback с host null не выдаётся за событие целевой Activity. Первый подходящий marker неизменяем; startup/secondary cleanup не заменяют его и не доказывают root cause.
 
-Исходный draft plan находится в родительском preliminary D55 `627fcab008feaca1d1cd5a49b0e993c91bd4d9b7`. Writer меняет только spec и notes; отдельный tester обновит свой план после этого коммита, затем требуется новое независимое принятие точных docs. Зависимый код не начат. Остальные схема21, API, лимиты, allowlist, AC и ограничения сохранены.
+Исходный draft plan находится в родительском preliminary D55 `627fcab008feaca1d1cd5a49b0e993c91bd4d9b7`. Writer меняет только spec и notes; отдельный tester обновит свой план после этого коммита, затем требуется новое независимое принятие точных docs. На историческом этапе1.1 зависимый код ещё не был начат. Остальные схема21, API, лимиты, allowlist, AC и ограничения сохранены.
 
 ## Карта передачи
 
@@ -40,3 +40,26 @@ Root разрешил минимальные typed trace hooks в пяти су�
 - AC07: сохранность/права/основные ветки/hardware → actual before/after evidence root.
 
 Всё исходно НЕ ПРОВЕРЕНО. Следующий получатель — отдельный tester: он пишет `docs/process/055/test-plan.md`, точные CASE/AC/commands/negative boundaries и additive methods до кода. Затем независимый reviewer принимает точные docs SHA. При неоднозначности API/полей/точек, необходимости другого файла или изменения oracle writer/architect меняют версию и снова передают на precode review. Нет разрешения устранять неизвестный сбой повышением timeout или новой попыткой до зелёного.
+
+
+## Редакция1.2: новый сохранённый отказ и отдельная граница теста
+
+Read-only C2: `9b849e047976eb40617273704eaf752ebe1982a1`, CI52034799102 attempt1. Raw XML215/214PASS/1failure/0error/skip: FullSpeechIndependentUiTest.newAskInvalidatesConsentBusyAndErrorCannotReplayOldAnswer, assertFalse line333. Причина UNKNOWN; stale accessibility — гипотеза. Raw XML и test log прочитаны автором. Поздние stalePositive/BUSY/ERROR/noSpeech/generation3 oracles не достигнуты.
+
+В том же run VoiceQuestionRuntimeTest.licensedSpeechPassesRealVoskThenExplicitEditedReviewToRealQwen PASS29.053s; old41 review/test_exit outcome pass, Qwen0→1; new21 trace37records, terminalSUCCESS/dropped0, PID22771/gen1/host35281578 доFIRST_PAUSED. Это не acceptance55/53 и не доказательство historicalC53 cause. Причины обоих отказов остаютсяUNKNOWN. Main и integration не изменены.
+
+| Прочитанный raw источник в common Git metadata | SHA-256 |
+| --- | --- |
+| process-55-c2-ci-artifacts/ui/outputs/androidTest-results/connected/debug/TEST-emulator-5554 - 13-_app-.xml | f4f1ffb515b8f1fbf275f8da225cda95084d102c09c0a72a93cb9199213330cd |
+| .../emulator-5554 - 13/logcat-com.samantha.assistant.FullSpeechIndependentUiTest-newAskInvalidatesConsentBusyAndErrorCannotReplayOldAnswer.txt | cf489f653e3a6278df4363846a4fc8a6034e98b66b49a2824579edf2e85a2a9d |
+| .../emulator-5554 - 13/logcat-com.samantha.assistant.VoiceQuestionRuntimeTest-licensedSpeechPassesRealVoskThenExplicitEditedReviewToRealQwen.txt | e8f16a201d712d839f341522da3897ac29084fa7ef21d3caa1e54d7b69799f09 |
+
+Расширение allowlist ровно одним androidTest путём FullSpeechIndependentUiTest.kt принято root как scope подготовки. Единственные будущие вставки: в том же onActivity сразу после submitQuestion immediate assertNull(findViewById<View>(consent_panel)); после исходного secondEntered.await — existing until15000ms на !device.hasObject(selector), затем исходный assertFalse. Полное имя android.view.View либо необходимый import допустимы. Никаких иных изменений метода/helper/production files относительноC2. Сохраняются все старые assertions, finally, counts167/215, сроки и весь diagnostic1.1 contract. Это дополнительное наблюдение и синхронизация, не productfix/доказанная причина.
+
+Preliminary reviewer scope agreement не является precode final acceptance. Нужен новый D12 с spec1.2, notes1.2 и отдельным tester plan1.2, точными внешними hashes/commit binding и независимым reviewer принятием. Только после этого I12 реализует узкую правку. D12 не должен содержать test implementation. Старые receipts/journal и raw failureC53/C2 не удаляются; root обновляет bindings по существующим схемам без изменения process API.
+
+Передача tester: обновить CASE016–017 (исключение test-body equality, точные167/215, новая ownCI), добавить раздельные проверки main-thread assertNull и bounded accessibility absence, сохранить все lateroracles и negative branches: View остаётся→FAIL; accessibility не исчезла за existing15s→FAIL; later stalePositive/BUSY/ERROR/noSpeech/gen3 не достигнут→NOT_CHECKED/blocker. Исторический C2 — RED наблюдение только исходного assertFalse; новый assertNull на C2 не исполнялся. Нельзя утверждать его RED/GREEN задним числом. Отдельно выполнить все прежние CASE/AC диагностического scope1.1. План пишет tester, этот автор его не пишет и не принимает.
+
+Новый candidate SHA требует всех обязательных sequential local checks/freshcore/APK и нового собственного полного CI check/android/ui без skip/filter/shard/timeout increase; sameSHA retry C2 не разрешён. Его tester и reviewer отдельно принимают exactSHA после фактических результатов. Неуспех нового assertNull/ожидания/любого исходного oracle сохраняется и требует causal review, а не расширения правки. Причинный UNKNOWN не заменяет успешность mandatory tests. Предыдущий runtime PASS не наследуется новым кандидатом.
+
+Остаются неизменными: typed passive main hooks, closed21/old41,64×512B budget, generation/host/first-marker classifier, debugOFF/releaseNOOP/privacy/exclusions, source fixtures/timeouts, защищённые ветки/issue/история178/kit12/primary/hardware и вся политика доставки1.1. Формальное принятие55 и перенос53 по-прежнему открыты.
