@@ -60,3 +60,18 @@ Tester выявил различие10 admission facts и2 target facts: target=
 но запрещает consume/final gate. AC-03 уточнён по нормативной таблице фактов, без смены admission rules.
 Шесть AC переименованы AC-01…AC-06 для существующей tools.process schema; схема не менялась.
 API/границы/сроки1.0 сохранены; это docs clarification, не code acceptance.
+
+## Уточнение 1.2: Kotlin issuing boundary
+
+Root выбрал public sealed interface Invocation и private final Token внутри policy, без глобальной closure.
+Identity текущего issued object остаётся обязательной; handle не равен полномочию без проверки policy.
+У abstract handle нет issuer/constructor/copy; выданные private final объекты доступны только как handle.
+Чужой handle не принимается и не изменяет текущую попытку. AC-01 уточнён по форме Kotlin API.
+Причина изменения: реальная compileKotlin ошибка private nested Companion.create из enclosing policy;
+Kotlin не даёт enclosing классу доступ к private nested factory. Не ослаблять до internal public issuer.
+Receipt: /tmp/samantha-69-private-factory-compile-failure.json, содержит команды/session IDs/source hashes
+и сохранённый diagnostic excerpt; это не полный raw Gradle log и не пройденный unit test.
+Первая попытка остановилась на отсутствующем SDK env; исправленный env выявил compile blocker.
+Два implementation файла некоммитнуты и исключены из этого docs commit; зависимый код остановлен.
+Нужны новый независимый plan/precode и root formal authorization до продолжения реализации.
+Сроки, facts, transitions, ERROR/clock semantics и software/hardware границы1.1 не меняются.

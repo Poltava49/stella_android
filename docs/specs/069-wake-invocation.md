@@ -1,4 +1,4 @@
-# #69: локальная одноразовая Invocation, проект 1.1
+# #69: локальная одноразовая Invocation, проект 1.2
 
 Issue [#69](https://github.com/Poltava49/stella_android/issues/69), parent [#52](https://github.com/Poltava49/stella_android/issues/52).
 База `9514a8acc37ae7c5de88e70fd022e2fb2736af92`, ветка `feat/69-wake-invocation`.
@@ -20,9 +20,13 @@ primitive принимает факты, но не реализует Android п
 ## Интерфейс и закрытые типы
 
 `WakeInvocationPolicy(clock: () -> Long)`: все вызовы одним сериализованным caller, без callbacks.
-`Invocation` opaque final object: private factory внутри policy; нет доступного constructor/copy/factory,
-exported id, mutable fields, data-class, equals по полям. Policy проверяет identity `===` текущему объекту
-и owner-instance/generation; raw generation/boolean не заменяет token. Не registry и не криптографический token.
+`Invocation` — public sealed interface, opaque handle без issuer/constructor/copy/id/payload/mutable fields.
+Выданные объекты — private final implementation `Token` внутри policy, без доступной внешнему caller
+фабрики/конструктора/copy/data-class/equals по полям. Создаёт их только private issuing path policy.
+Policy проверяет identity `===` текущему выданному объекту и owner-instance/generation;
+foreign handle DENIED inert, в том числе из другой policy. Raw generation/boolean не заменяет token.
+Sealed handle не объявляется final class; private issued implementation остаётся final.
+Не registry, не глобальная factory closure и не криптографический token.
 Phase: EMPTY, ARMED, WAIT_CLEANUP, READY, CONSUMED, SPENT, REVOKED, ERROR.
 Snapshot immutable: phase, generation:Long?, expiresAtMs:Long?; token в snapshot не выдаётся.
 Expiry non-null только READY/CONSUMED; terminal фазы удаляют token/reservation/expiry, сохраняют current g.
@@ -96,7 +100,8 @@ eligible observation. tick вне READY/CONSUMED inert. Неизвестный �
 
 ## Software AC и передача
 
-- AC-01: default EMPTY, явная monotonic generation, identity owner; нет публичной factory/copy.
+- AC-01: default EMPTY, явная monotonic generation, identity owner; handle public sealed interface,
+  issued implementation private final, нет доступного issuer/constructor/copy; foreign handle DENIED inert.
 - AC-02: AUTO match+explicit cleanup+facts даёт один ISSUED; до ack/false/duplicate/stale/Stop token не выдаётся.
 - AC-03: background ceiling не повышается; нарушение каждого требуемого для операции fact запрещает её;
   независимая таблица8 admission positives+2 hazards; targetResumed/trustedTargetAck требуются
