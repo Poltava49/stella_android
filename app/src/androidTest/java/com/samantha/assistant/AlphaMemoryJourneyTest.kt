@@ -141,6 +141,8 @@ class AlphaMemoryJourneyTest {
             assertEquals(HomeActivity::class.java.name, intent.component?.className)
             scenario = ActivityScenario.launch<HomeActivity>(intent)
             awaitScreen(HomeActivity::class.java)
+            var launchedHome: HomeActivity? = null
+            reached(HomeActivity::class.java) { launchedHome = it }
             assertFalse(device.hasObject(By.pkg("com.android.permissioncontroller")))
             assertFalse(device.hasObject(By.pkg("com.google.android.permissioncontroller")))
             permissions.forEach { assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(it)) }
@@ -183,6 +185,9 @@ class AlphaMemoryJourneyTest {
                 it.showProposal(search.owner, search.value)
             }
             assertEquals(saved, repository.all()); assertEquals(0, genericFactories.get()); assertEquals(0, factories.get()); noCapture()
+            device.pressBack(); instrumentation.waitForIdleSync()
+            awaitScreen(HomeActivity::class.java)
+            reached(HomeActivity::class.java) { assertSame("Back returns to the launcher Home", launchedHome, it) }
             click(R.id.os1_nav_memory); awaitScreen(MemoryActivity::class.java)
             reached(MemoryActivity::class.java) { it.findViewById<EditText>(R.id.memory_query).setText(MARKER) }
             click(R.id.memory_search_button)
