@@ -293,6 +293,7 @@ class VoiceInputActivity : Activity() {
     }
 
     override fun onTrimMemory(level: Int) {
+        MemoryResourceProbe.activityTrim(level)
         VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CALLBACK, VoiceAdmissionOrigin.ACTIVITY,
             stage = VoiceAdmissionStage.ENTER, reason = VoiceAdmissionReason.ACTIVITY_TRIM, host = traceHost, trim = level)
         super.onTrimMemory(level)

@@ -307,13 +307,21 @@ class VoiceQuestionUiTest {
         try {
             ActivityScenario.launch<VoiceInputActivity>(intent()).use { scenario ->
                 val old = propose(scenario, EDITED)
-                scenario.onActivity { it.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) }
+                scenario.onActivity {
+                    val memoryPressure = MemoryResourceProbe.controlledPressureBegin(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+                    it.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+                    MemoryResourceProbe.controlledPressureEnd(memoryPressure, ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+                }
                 scenario.onActivity { it.showProposal(old.first, old.second) }
                 cleared(scenario)
                 propose(scenario, EDITED)
                 ask(scenario)
                 assertTrue(engine.generated.await(5, TimeUnit.SECONDS))
-                scenario.onActivity { it.onLowMemory() }
+                scenario.onActivity {
+                    val memoryPressure = MemoryResourceProbe.controlledPressureBegin(null)
+                    it.onLowMemory()
+                    MemoryResourceProbe.controlledPressureEnd(memoryPressure, null)
+                }
                 awaitIdle(coordinator)
                 cleared(scenario)
                 assertEquals(1, engine.calls.get())

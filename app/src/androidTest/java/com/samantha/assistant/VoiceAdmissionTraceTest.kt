@@ -288,8 +288,10 @@ class VoiceAdmissionTraceTest {
                                     assertEquals(com.samantha.core.DictationPhase.CONNECTING, owner?.snapshot?.phase)
                                 }
                                 val before = VoiceAdmissionTrace.snapshot(trace)
+                                val memoryPressure = MemoryResourceProbe.controlledPressureBegin(level)
                                 if (global) { if (level == null) app.onLowMemory() else app.onTrimMemory(level) }
                                 else { if (level == null) activity.onLowMemory() else activity.onTrimMemory(level) }
+                                MemoryResourceProbe.controlledPressureEnd(memoryPressure, level)
                                 val acts = (level == null || level >= low) && (global || question)
                                 if (retained) assertEquals(if (acts) com.samantha.core.DictationPhase.CANCELLED else com.samantha.core.DictationPhase.CONNECTING, owner?.snapshot?.phase)
                                 val after = VoiceAdmissionTrace.snapshot(trace)
