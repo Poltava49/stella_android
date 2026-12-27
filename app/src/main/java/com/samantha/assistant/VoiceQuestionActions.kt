@@ -234,7 +234,7 @@ internal class VoiceQuestionActions(
             answer.text = ""
             refresh()
         } else {
-            trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.REJECT, VoiceAdmissionReason.BUSY, VoiceAdmissionResult.REJECTED)
+            trace(VoiceAdmissionEvent.SEND, VoiceAdmissionStage.REJECT, VoiceAdmissionReason.UNKNOWN, VoiceAdmissionResult.REJECTED)
             status.setText(R.string.voice_busy)
             refresh()
         }

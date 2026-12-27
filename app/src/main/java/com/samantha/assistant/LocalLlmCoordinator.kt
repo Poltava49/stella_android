@@ -130,7 +130,8 @@ internal class LocalLlmCoordinator internal constructor(
                 observe(current, VoiceAdmissionEvent.FACTORY, VoiceAdmissionStage.EXIT, result = VoiceAdmissionResult.SUCCESS)
                 observe(current, VoiceAdmissionEvent.CREATE, VoiceAdmissionStage.ENTER)
                 handle = engine.create()
-                observe(current, VoiceAdmissionEvent.CREATE, VoiceAdmissionStage.EXIT, result = VoiceAdmissionResult.SUCCESS)
+                observe(current, VoiceAdmissionEvent.CREATE, VoiceAdmissionStage.EXIT,
+                    result = if (handle != 0L) VoiceAdmissionResult.SUCCESS else VoiceAdmissionResult.FAILED)
                 synchronized(lock) { current.engine = engine; current.handle = handle }
                 observe(current, VoiceAdmissionEvent.CREATE, VoiceAdmissionStage.HANDLE_PUBLISHED)
                 if (current.cancelled.get() && handle != 0L) engine.cancel(handle)

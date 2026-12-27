@@ -81,6 +81,15 @@ internal object VoiceAdmissionTraceAssertions {
         require(json.isNull("result") || VoiceAdmissionResult.values().any { it.name == json.opt("result") })
         return json
     }
+    /** Same test-finally path for the real scenario and controlled export failures. */
+    fun finishAndEmit(context: VoiceAdmissionTraceContext, result: VoiceAdmissionResult,
+        originalFailure: Throwable? = null, export: (VoiceAdmissionTraceSnapshot) -> Unit = ::emit) {
+        try { export(VoiceAdmissionTrace.finish(context, result)) }
+        catch (failure: Throwable) {
+            if (originalFailure == null) throw failure
+            if (failure !== originalFailure) originalFailure.addSuppressed(failure)
+        }
+    }
     fun emit(snapshot: VoiceAdmissionTraceSnapshot) {
         val lines = snapshot.records.map(::serialize)
         require(lines.sumOf { it.toByteArray(Charsets.UTF_8).size } <= 32768)

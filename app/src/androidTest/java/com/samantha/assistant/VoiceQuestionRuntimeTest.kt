@@ -207,11 +207,9 @@ class VoiceQuestionRuntimeTest {
                         if (bodyPassed) VoiceRuntimeDiagnostics.Outcome.pass else VoiceRuntimeDiagnostics.Outcome.fail,
                         ::baseSnapshot, { diagnostics.sampleViews(liveActivity) })
                     try {
-                        VoiceAdmissionTraceAssertions.emit(VoiceAdmissionTrace.finish(checkNotNull(traceContext),
-                            if (bodyPassed) VoiceAdmissionResult.SUCCESS else VoiceAdmissionResult.FAILED))
-                    } catch (failure: Throwable) {
-                        val original = bodyFailure
-                        if (original == null) throw failure else original.addSuppressed(failure)
+                        VoiceAdmissionTraceAssertions.finishAndEmit(checkNotNull(traceContext),
+                            if (bodyPassed) VoiceAdmissionResult.SUCCESS else VoiceAdmissionResult.FAILED,
+                            bodyFailure)
                     } finally {
                         diagnostics.close()
                         liveActivity = null
