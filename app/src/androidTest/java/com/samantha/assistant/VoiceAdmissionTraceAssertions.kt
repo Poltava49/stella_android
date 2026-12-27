@@ -79,6 +79,17 @@ internal object VoiceAdmissionTraceAssertions {
         require(json.isNull("phase") || com.samantha.core.DictationPhase.values().any { it.name == json.opt("phase") })
         require(json.isNull("status") || LocalLlmCoordinator.Status.values().any { it.name == json.opt("status") })
         require(json.isNull("result") || VoiceAdmissionResult.values().any { it.name == json.opt("result") })
+        if (!json.isNull("trim")) {
+            require(json.getString("event") == VoiceAdmissionEvent.CALLBACK.name)
+            require((json.getString("origin") == VoiceAdmissionOrigin.APPLICATION.name &&
+                json.opt("reason") == VoiceAdmissionReason.APP_TRIM.name) ||
+                (json.getString("origin") == VoiceAdmissionOrigin.ACTIVITY.name &&
+                json.opt("reason") == VoiceAdmissionReason.ACTIVITY_TRIM.name))
+        }
+        if (json.getString("event") != VoiceAdmissionEvent.TERMINAL.name) {
+            require(json.getLong("dropped") == 0L && json.isNull("first_cancel_seq"))
+        }
+        if (!json.isNull("first_cancel_seq")) require(json.getLong("first_cancel_seq") < json.getLong("seq"))
         return json
     }
     /** Same test-finally path for the real scenario and controlled export failures. */
