@@ -49,3 +49,14 @@ Writer не принимает себя; tester/reviewer проверяют exac
 Риски: caller может передать неверные facts; serialized caller не равен thread-safe Android coordinator;
 пауза между authorizeBegin и Android begin требует финальных platform guards, без обещания атомарности.
 Откат изолированного primitive обычным revert, без данных/миграций/скрытого enabled state.
+
+## Уточнение 1.1 до независимого плана
+
+Root-архитектор согласовал: non-Error Throwable supplier закрывает policy в sticky ERROR/drop,
+возвращает DENIED/Unit без exception text/cause; Error сначала тот же fail-closed, затем same Error throw.
+current ARMED listening=false и повторconsume своего token в CONSUMED читают clock0 раз;
+последний отзывает reservation логически. Eligible READY consume/CONSUMED authorize читаютonce.
+Tester выявил различие10 admission facts и2 target facts: target=false допустим при issuance,
+но запрещает consume/final gate. AC-03 уточнён по нормативной таблице фактов, без смены admission rules.
+Шесть AC переименованы AC-01…AC-06 для существующей tools.process schema; схема не менялась.
+API/границы/сроки1.0 сохранены; это docs clarification, не code acceptance.

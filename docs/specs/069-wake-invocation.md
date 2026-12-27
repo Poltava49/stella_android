@@ -1,4 +1,4 @@
-# #69: локальная одноразовая Invocation, проект 1.0
+# #69: локальная одноразовая Invocation, проект 1.1
 
 Issue [#69](https://github.com/Poltava49/stella_android/issues/69), parent [#52](https://github.com/Poltava49/stella_android/issues/52).
 База `9514a8acc37ae7c5de88e70fd022e2fb2736af92`, ветка `feat/69-wake-invocation`.
@@ -54,7 +54,7 @@ beginGeneration принимает только g>0 и строго больше
 Неверный begin не читает clock. Valid begin читает clock до смены g; clock failure сохраняет прежний g.
 Increment в policy отсутствует; пустая policy с неверным begin остаётся без g в REVOKED.
 recordMatch только current g/ARMED/listening=true →WAIT_CLEANUP, ceiling сохраняется.
-listening=false DENIED inert; дубликат/старый g inert. Это доверенный adapter факт текущего LISTENING match,
+current ARMED recordMatch(listening=false) DENIED inert с0 clock reads; дубликат/старый g inert. Это доверенный adapter факт текущего LISTENING match,
 не text matcher/JSON parser; provenance final-getResult и логический Stop по S52 остаются adapter обязанностями.
 cleanupConfirmed только current g/WAIT_CLEANUP. success означает явное подтверждение adapter:
 все capture/route/focus/Recognizer/Model очищены, оба leases освобождены своевременно.
@@ -70,7 +70,8 @@ consume только identity-current token/READY/now<expiry/свежие target
 Adapter вызывает final gate непосредственно перед своим реальным begin без очереди/повтора;
 Android begin всё равно проверяет свои guards. Atomicity core→Android здесь не обещана.
 Ошибка реального begin не восстанавливает token; новый явный цикл требует новой generation.
-Повторный consume собственного token после RESERVED →REVOKED/DENIED, reservation уничтожена.
+Повторный consume собственного current token в CONSUMED →REVOKED/DENIED, reservation уничтожена,
+0 clock reads: это специальная ineligible ветка логического отзыва без проверки времени.
 Повторный authorizeBegin после SPENT всегда DENIED. Foreign/cross-instance/old token DENIED inert,
 не отзывает новую capability. Отказ fresh facts текущего consume/final gate →REVOKED/DENIED.
 revoke current g по Stop/посторонней navigation/lock/error →REVOKED с удалением token/reservation/expiry;
@@ -82,24 +83,30 @@ revoke current g по Stop/посторонней navigation/lock/error →REVOK
 Expiry inclusive: now>=expiry →REVOKED/DENIED; tick в READY/CONSUMED отзывает по тому же условию.
 Успех consume/authorizeBegin не продлевает5000ms. Arithmetic checked до сложения, overflow→ERROR.
 Negative/backwards clock→sticky ERROR, token/reservation/expiry удалены; корректный clock не восстанавливает.
+Любой non-Error Throwable из clock supplier даёт такой же sticky ERROR/drop и DENIED либо Unit
+по типу операции, без проброса и без хранения текста исключения/cause. Error сначала вызывает тот же
+fail-closed переход/drop, затем пробрасывается ТОТ ЖЕ объект Error; fatal Error не поглощается.
 ERROR отвергает новый begin и все выдачи; нет reset/backdoor API. g=Long.MAX_VALUE допустим как последний g.
 Same/lower/zero/negative g отвергается без wrap; после MAX нельзя принять следующий больший g.
 Допустимые beginGeneration/recordMatch/cleanup/consume/authorize/tick читают clock ровно один раз;
-stale/phase-ineligible callbacks, foreign tokens, повторы после SPENT/ERROR не читают clock.
+Eligible READY consume и CONSUMED authorize читают clock once. Stale/phase-ineligible callbacks,
+listening=false, duplicate consume в CONSUMED, foreign tokens, повторы после SPENT/ERROR не читают clock.
 revoke не читает clock. Решения вызова используют один snapshot now, backwards сравнивается с предыдущим
 eligible observation. tick вне READY/CONSUMED inert. Неизвестный исход никогда не разрешает handoff.
 
 ## Software AC и передача
 
-- AC69-01: default EMPTY, явная monotonic generation, identity owner; нет публичной factory/copy.
-- AC69-02: AUTO match+explicit cleanup+facts даёт один ISSUED; до ack/false/duplicate/stale/Stop token не выдаётся.
-- AC69-03: background ceiling не повышается; каждый false fact запрещает issuance/consume/final gate;
-  независимая таблица отрицательных facts, не только общий all-false case.
-- AC69-04: RESERVED/AUTHORIZED однократно; повторconsume отзывает reserve; foreign tokens inert;
+- AC-01: default EMPTY, явная monotonic generation, identity owner; нет публичной factory/copy.
+- AC-02: AUTO match+explicit cleanup+facts даёт один ISSUED; до ack/false/duplicate/stale/Stop token не выдаётся.
+- AC-03: background ceiling не повышается; нарушение каждого требуемого для операции fact запрещает её;
+  независимая таблица8 admission positives+2 hazards; targetResumed/trustedTargetAck требуются
+  дополнительно только consume/final gate, их false не запрещает issuance. Не только общий all-false case.
+- AC-04: RESERVED/AUTHORIZED однократно; повторconsume отзывает reserve; foreign tokens inert;
   Stop/navigation/new generation отзывают READY и CONSUMED, no reuse/cross-instance/process persistence.
-- AC69-05: literal cleanup1000→expiry6000; consume/final gate5999 допустимы,6000/6001 DENIED;
-  сроки не продлеваются; negative/backwards/overflow и zero/one clock-call spy.
-- AC69-06: bounded state/no effects/app wiring, прежние tests/ActivationLifecycle неизменны;
+- AC-05: literal cleanup1000→expiry6000; consume/final gate5999 допустимы,6000/6001 DENIED;
+  сроки не продлеваются; negative/backwards/overflow, supplier non-Error Throwable/Error
+  (тот же identity Error после fail-closed) и zero/one clock-call spy.
+- AC-06: bounded state/no effects/app wiring, прежние tests/ActivationLifecycle неизменны;
   source/API audit + target/core gates exact candidate, без ослабления контрактов/timeouts/coverage.
 
 Отдельный tester пишет план с функциональными/adversarial literal fixtures; writer не пишет plan/код.
