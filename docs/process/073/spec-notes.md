@@ -56,3 +56,27 @@ Software evidence real fixture-adapter/actual Keystore/UI не равны authen
 Voice query/web speech/local summary — следующий slice master72; вручную работающий search сам не конечный voice MVP.
 Откат изолированного Android slice ordinary revert, без удаления заметок, reset/forcepush/evidence loss.
 Непроверенные Android runtime/ASUS/headset/live-provider ограничения остаются видимыми.
+
+## Уточнение1.1: process restart и durability gate
+
+Root запросил новый независимый S/P review до debug probe и durability delta. Product code не менялся writer.
+AndroidWebSearchCredentialStore сейчас пишет через AtomicFile.finishWrite и authenticated readback;
+это наблюдение source текущего HEAD46994e2, не доказательство успешного FD/directory sync.
+Проверен [AOSP Android13 AtomicFile source mirror](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/android13-release/core/java/android/util/AtomicFile.java):
+finishWrite при false FileUtils.sync лишь логирует и продолжает close/rename; rename failure тоже логируется.
+Это конкретный static counterexample к выводу readback⇒durable commit, НЕ executed RED/power-cut experiment.
+Прямой android.googlesource URL оказался недоступен web tool; проверен raw AOSP mirror, без live API queries.
+Требование: explicit FD.sync до finishWrite, parent directory fsync после rename, потом authenticated readback.
+Fault seams internal/test-only syncfile/syncdir; любой failure не Success, reconcile read-only, без blind retry.
+После rename фактическая revision может уже быть новой даже при Failure: не выдумывать rollback/старое значение.
+
+Узкий debug-only Service/Messenger в :webStoreProbe использует same UID и реальные store/Keystore/noBackup
+с отдельными fixed synthetic alias/file/key. Ни одного настоящего ключа или IPC аргумента для выбора цели.
+Закрыты STATUS/SEED/READ_MATCH/DELETE/EXIT/PID, ответы только booleans/revision/PID/error enum.
+Все IO через один worker; EXIT убивает только probe PID после IO, не main/test/package.
+Actual death и новый PID подтверждают новый процесс; tombstone revision проверяется после второго restart.
+Переоткрытие constructor или один PID reply не принимаются вместо этого доказательства.
+Release manifest/dex/class probe absent — обязательный отдельный audit; CI/Orchestrator/clearPackageData не менять.
+Scope расширен ровно debug Service/debug manifest и existing CredentialStoreTest/fault seams, без production
+permissions/UI/controller/core/ASR/guards изменения. Реализация зависит от свежего independent S/P принятия.
+Ни Gradle/CI/runtime probe/durability experiments writer не выполнял; проверки пока planned, не PASS.

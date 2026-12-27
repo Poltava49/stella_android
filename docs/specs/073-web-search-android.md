@@ -1,4 +1,4 @@
-# #73: ручной интернет-поиск Android, спецификация 1.0
+# #73: ручной интернет-поиск Android, спецификация 1.1
 
 Issue #73, parent [#51](https://github.com/Poltava49/stella_android/issues/51), конечный voice MVP — #72.
 База `b07989bedbf9e0f2eaec0701ac0bacc8baf4c70f`, feat/73-web-search-android. DRAFT/NOT ACCEPTED.
@@ -29,6 +29,9 @@ result_filter — string array. S51 меньший query limit и ["web"] сов
 - UI/coordinator зона: `WebSearchCoordinator.kt`, `WebSearchActivity.kt`, `WebSearchSettingsActivity.kt`,
   tests `WebSearchProductUiTest.kt`, `WebSearchCoordinatorTest.kt`.
 Тестовые файлы — app/src/androidTest/java/com/samantha/assistant/; helpers внутри своих файлов.
+Дополнительный debug-only scope1.1: app/src/debug/java/com/samantha/assistant/WebSearchStoreProbeService.kt
+и app/src/debug/AndroidManifest.xml. Existing WebSearchCredentialStoreTest.kt проверяет этот probe;
+новых permissions/CI/Orchestrator/clearPackageData изменений нет. В release probe отсутствует.
 Один интегратор меняет HomeActivity.kt, SettingsActivity.kt, AndroidManifest.xml и новые ресурсы
 app/src/main/res/values/web_search_strings.xml, web_search_ids.xml. Разные исполнители не редактируют общие файлы.
 Core WebSearchController/Query/Result/Uri и старые tests неизменны; app theme/UiStyle не переписываются.
@@ -83,6 +86,15 @@ revision0; delete атомарно сохраняет encrypted tombstone без
 неверный tag/format/alias при существующем envelope →CredentialStorageError, без silent reset/overwrite.
 Status не выдаёт key; отсутствие файла означает SetupRequired. Проверенный successful replace/delete увеличивает
 revision один раз; failure не изображает успех, следующий status отражает фактический durable state или error.
+Durability требует explicit FileDescriptor.sync() на stream ДО AtomicFile.finishWrite и fsync parent directory
+ПОСЛЕ rename/finishWrite. Только затем authenticated readback и Success. AtomicFile.finishWrite сам
+не является подтверждением sync: его sync(false) лишь логируется; readback не доказывает durable commit.
+Ошибка syncfile/syncdir/rename/readback даёт Failure; после rename нельзя обещать сохранение старой revision.
+Reconcile только read-only: сверить доступный envelope/status либо error, без повторного write/delete,
+подмены revision, сброса повреждения или объявления прежнего неуспеха Success по одному readback.
+Разрешены internal fault seams syncFile(FileDescriptor)/syncDirectory(File) для deterministic tests;
+production defaults выполняют реальные FD.sync и directory fsync (с закрытием directory FD).
+Seams недоступны через UI/Intent/IPC/настройки и не являются пользовательским bypass.
 Input1..512 ASCII0x21..0x7E, без trim. Mutable input/key arrays стираются finally; heap String/Keystore wipe не обещается.
 
 Метод, endpoint, exact JSON12fields и app headers строго S51; системный TLS/hostname verifier, no custom trust.
@@ -93,6 +105,31 @@ Strict streaming validation: depth32/tokens4096/string16384UTF16, duplicate know
 каждая запись через existing validators, максимум5 уникальных безопасных HTTPS URLs, Empty/NoSafe отдельно.
 S51 целиком задаёт item caps/title300/url2048/description1000 и safe URL policy; никаких частичных результатов
 при fatal error. Non-string/malformed Unicode и неизвестные containers учитываются в общем лимите.
+
+## Debug-only подтверждение межпроцессного хранения
+
+WebSearchStoreProbeService — non-exported Service в отдельном процессе :webStoreProbe, обычный тот же UID.
+Никаких foreground/background production services или новых permissions. Release manifest и APK/dex
+не содержат Service/class; instrumentation probe не расширяет production API и не вызывается UI.
+Messenger commands закрыты: STATUS/SEED/READ_MATCH/DELETE/EXIT/PID. Message.what определяет команду;
+request не несёт key/path/alias/query/endpoint/fault flags, data пуст, требуется replyTo; неизвестные команды отвергаются.
+SEED использует только fixed synthetic key в debug source; alias samantha.websearch.test.process.v1
+и noBackup file web-search-test-process-v1 заданы константами, отдельно от реальных credentials/notes.
+READ_MATCH возвращает только boolean равенства фиксированному synthetic key, не key/hash/ciphertext.
+STATUS и PID не передают private payload. DELETE пишет tombstone тем же реальным store, не сбрасывает revision.
+Ответ — закрытый набор ok:Boolean,configured:Boolean,revision:Long,pid:Int,error:Int, без текста ошибок/extra fields;
+Message.what повторяет command. Error закрытый enum OK/BUSY/INVALID_REQUEST/STORAGE_FAILURE.
+Один worker делает весь store IO вне main; команды сериализованы, клиент держит один outstanding request,
+переполнение отвергается BUSY. Перед EXIT worker заканчивает предыдущий IO; EXIT завершает только собственный
+probe PID, никогда instrumentation/main process. Нет live сети, реального ключа, RESET или произвольного executor.
+Тест использует bounded bind/Messenger/death callbacks: SEED→READ_MATCH/status→EXIT→Binder death→rebind;
+новый PID обязан отличаться, UID тот же, новый store читает persisted key и ту же revision без SEED.
+Затем DELETE→EXIT/death→rebind: configured=false, read-match=false, revision tombstone сохранена и >seed revision.
+Повторная SEED после этого увеличивает revision, а не начинает с0. PID/IPC ack сами по себе не доказательство death;
+нужен death/disconnect факт и новый PID, без retry-until-green/очистки package data/adb force-stop оркестратора.
+После fixture остановить probe и удалить только его отдельные synthetic alias/file тестовым cleanup;
+производственные credentials/заметки не трогать. NoBackup path/Keystore — реальные Android границы.
+Это процессный restart, не power-cut simulation и не доказательство физической durability накопителя.
 
 ## Пользовательский сценарий
 
@@ -112,6 +149,9 @@ OS1 palette, labels/touch targets48dp, fontScale2/IME/Back без clipping. Те
 - AC-01: ручной путь Home→Search→Review→Confirm→results; без Confirm/key сеть0, doubletap1, ошибки typed.
 - AC-02: actual Android Keystore/noBackup replace/delete/restart/revision/tombstone/corruption/failure,
   независимый alias, ciphertext вместо ключа, bounds и no secret leakage; stale consent не отправляет.
+  Mandatory: debug probe actual death/new PID/same UID persistence и tombstone across restart;
+  syncfile/syncdir fault fixtures дают Failure и read-only reconcile, explicit sync ordering подтверждён.
+  Constructor recreation не заменяет process restart; readback не заменяет sync; runtime пока NOT EXECUTED.
 - AC-03: real production adapter с controlled HTTPS fixture проверяет exact POST URL/headers/body/count,
   TLS/redirect/cache/cookie/cancel/timeouts/no-retry, recheck ПОСЛЕ key read и до dispatch. Не fake production output.
 - AC-04: настоящий bounded parser на bytes/UTF8/media/encoding/depth/token/string/item/duplicates,
@@ -121,7 +161,9 @@ OS1 palette, labels/touch targets48dp, fontScale2/IME/Back без clipping. Те
 - AC-06: actual UI grantless/manual-key/review/results/browser/cancel/errors/Back/recreate/font2/IME/privacy,
   screenshots meaningful и лично просмотрены; синтетические ключи/queries, fake transport только test wiring.
 - AC-07: unchanged core68/old tests/eight Back flags/notes/audio/ASR/guards; full exactSHA checks и own CI,
-  independent tester/reviewer; live authenticated API и hardware отдельно NOT_CHECKED без ключа/ASUS.
+  independent tester/reviewer; release manifest/class audit: probe absent, debug non-exported separate process,
+  закрытый synthetic IPC без сетевых/credential capabilities. CI/Orchestrator/clearPackageData неизменны.
+  Live authenticated API и hardware отдельно NOT_CHECKED без ключа/ASUS.
 
 Root получает separate tester plan и независимое precode до кода. Новые классы не fake RED отсутствием.
 До принятия разрешены только эти docs. Откат ordinary revert Android slice, без удаления заметок;
