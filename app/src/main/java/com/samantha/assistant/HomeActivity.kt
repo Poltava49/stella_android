@@ -73,6 +73,11 @@ class HomeActivity : Activity() {
             setText(R.string.llm_title)
             setOnClickListener { startActivity(Intent(this@HomeActivity, LocalAnswerActivity::class.java)) }
         }))
+        panel.addView(UiStyle.button(Button(this).apply {
+            id = R.id.web_home_search
+            setText(R.string.web_title)
+            setOnClickListener { startActivity(Intent(this@HomeActivity, WebSearchActivity::class.java)) }
+        }))
         if (compactHeight) {
             panel.addView(greeting)
             panel.addView(status)

@@ -21,6 +21,8 @@ class SettingsActivity : Activity() {
     private lateinit var headset: TextView
     private lateinit var assistantRole: TextView
     private var dialog: AlertDialog? = null
+    private lateinit var webStatus: TextView
+    private var stopWebStatus: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,6 +53,11 @@ class SettingsActivity : Activity() {
         voice.addView(UiStyle.text(TextView(this).apply { setText(R.string.shell_local_voice_info) }))
         action(voice, R.id.shell_android_settings_button, R.string.shell_android_settings) {
             openSystem(Intent(Settings.ACTION_SETTINGS))
+        }
+        val search = card(content, R.string.web_settings_title)
+        webStatus = status(search, R.id.web_key_status)
+        action(search, R.id.web_settings_search, R.string.web_settings) {
+            startActivity(Intent(this, WebSearchSettingsActivity::class.java))
         }
         val tools = card(content, R.string.shell_tools_title)
         tools.addView(UiStyle.text(TextView(this).apply { setText(R.string.shell_diagnostics_info) }))
@@ -129,6 +136,14 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        stopWebStatus = WebSearchCoordinator.get(this).observeStatus { value ->
+            webStatus.setText(when {
+                value.error != null -> R.string.web_error_credential_storage_error
+                value.busy -> R.string.web_loading
+                value.configured -> R.string.web_configured
+                else -> R.string.web_not_configured
+            })
+        }
         microphone.text = permission(R.string.shell_microphone, Manifest.permission.RECORD_AUDIO)
         bluetooth.text = permission(R.string.shell_bluetooth, Manifest.permission.BLUETOOTH_CONNECT)
         notifications.text = permission(R.string.shell_notifications, Manifest.permission.POST_NOTIFICATIONS)
@@ -145,6 +160,12 @@ class SettingsActivity : Activity() {
         }
     } catch (_: SecurityException) {
         R.string.assistant_role_unknown
+    }
+
+    override fun onPause() {
+        stopWebStatus?.invoke()
+        stopWebStatus = null
+        super.onPause()
     }
 
     override fun onStop() {

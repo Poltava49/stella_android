@@ -1,0 +1,20 @@
+<resources>
+    <item name="web_query" type="id" />
+    <item name="web_review" type="id" />
+    <item name="web_confirm" type="id" />
+    <item name="web_edit" type="id" />
+    <item name="web_cancel" type="id" />
+    <item name="web_new_query" type="id" />
+    <item name="web_settings" type="id" />
+    <item name="web_status" type="id" />
+    <item name="web_review_query" type="id" />
+    <item name="web_results" type="id" />
+    <item name="web_key" type="id" />
+    <item name="web_save_key" type="id" />
+    <item name="web_delete_key" type="id" />
+    <item name="web_confirm_delete" type="id" />
+    <item name="web_key_status" type="id" />
+    <item name="web_source" type="id" />
+    <item name="web_home_search" type="id" />
+    <item name="web_settings_search" type="id" />
+</resources>
