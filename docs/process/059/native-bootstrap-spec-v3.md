@@ -18,9 +18,9 @@ V2 ABI/read scope, offsets, symbols, pinned model/fixture/weights/runtime/licens
 
 После прежних hash/ABI/schema gates использовать `NativeLibrary.getInstance("vosk", LibVosk::class.java.classLoader)` — options штатного Native.register. LibVosk class literal/getClassLoader не должен намеренно запускать native методы. Без запасных loaders, ручной SO extraction, search paths, Class.forName initialize=true и новых initialization экспериментов. Bootstrap `dl` остаётся прежним.
 
-Диагностика хранит только константные stage/category; исходные messages, causes, stack traces, адреса, paths, loader identities и произвольные exception class names не выводятся. Нет новых JSON kinds/fields.
+Наш диагностический префикс хранит только константные stage/category; исходные throwable messages, causes, stack traces, адреса, paths, loader identities и произвольные exception class names в него не выводятся. Это не меняет штатные JUnit failure stacks и публичные model native logs. Нет новых JSON kinds/fields.
 
-Закрытые stages: guards, gates, assets, voskload, vtable, setter, dlload, dladdr, modulegate, mapsparse, header, modelstock, modelderived, cleanup. Stage ставится до соответствующей операции. `mapsparse` локализует parse/span checks при каждом обращении к maps; последующие операции явно восстанавливают свой stage. Первый отказ неизменен, cleanup вторичен и его не затирает.
+Закрытые stages: guards, gates, assets, voskload, vtable, setter, dlload, dladdr, modulegate, mapsparse, header, modelstock, modelderived, cleanup. Stage ставится до соответствующей операции. `mapsparse` локализует только чтение/разбор maps: после успешного parse восстанавливается caller stage, при исключении остаётся mapsparse. Readable-span проверка неизменна и может отказать в caller stage. Первый отказ неизменен, cleanup вторичен и его не затирает.
 
 Whitelist categories, specific-before-parent: UnsatisfiedLinkError, ExceptionInInitializerError, NumberFormatException, SecurityException, CancellationException, IllegalStateException, IOException, JSONException, Other. Никаких raw throwable/cause/message. Отказ любой категории даёт INVALID без обхода guards и retry.
 
