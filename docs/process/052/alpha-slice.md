@@ -1,4 +1,4 @@
-# #52: первый core-срез, контракт alpha 1.0
+# #52: первый core-срез, контракт alpha 1.1
 
 Статус: DRAFT / NOT ACCEPTED; код запрещён до независимого принятия точных документов.
 База: `9b153ba84e3866496f8857dd0050b9a6685c63eb`; ветка `feat/52-alpha-activation`.
@@ -62,15 +62,18 @@ permissionsReady→PERMISSION; notificationsReady→NOTIFICATIONS; headsetReady�
 knownInterruption→AUDIO_INTERRUPTED; quarantined→QUARANTINED; audioIdle/inferenceIdle→BUSY.
 Отказ из чистого OFF/BLOCKED: BLOCKED, generation/deadline null, reason отказа; ресурсов нет.
 Успех из OFF/BLOCKED: новая generation, STARTING, reason null, deadline=now+30000.
-`ready(generation)`: только текущий STARTING и now<deadline →LISTENING с deadline=now+600000.
+`ready(generation)`: текущий STARTING до deadline →LISTENING с deadline=now+600000;
+при now>=STARTING deadline непосредственно →STOPPING/TIMEOUT с deadline=now+5000, как tick.
 Это ack внешней готовности, не доказательство реально работающего захвата; callback не выдаёт права записи.
 `stop(generation, reason)`: текущий STARTING/LISTENING→STOPPING, причина сохранена, deadline=now+5000.
 Повторный stop в STOPPING/ERROR и чужой generation ничего не меняют; stop не делает cleanup сам.
 `tick()`: при now>=STARTING/LISTENING deadline выполняет stop(TIMEOUT);
 при now>=STOPPING deadline →ERROR/CLEANUP_UNKNOWN, generation сохранён, deadline null, sticky.
-`ready`/`cleanup` сначала проверяют generation/фазу; только текущий допустимый ack проверяет срок, затем применяется.
+`ready`/`cleanup`/`stop` сначала проверяют generation/фазу; stale и phase-ineligible вызовы не читают clock
+и не меняют snapshot. Start BUSY также не читает clock. Допустимая операция читает clock ровно один раз;
+проверки времени и все deadline этой операции используют один snapshot now, без повторного чтения в stop.
 `cleanup(generation, success)`: только текущий STOPPING до deadline; true→OFF/null/null/null;
-false→sticky ERROR/CLEANUP_UNKNOWN с текущей generation и deadline null.
+false либо now>=STOPPING deadline при любом success→sticky ERROR/CLEANUP_UNKNOWN с текущей generation и deadline null.
 Cleanup до stop, старые ready/cleanup/stop и дубликаты inert; никакого освобождения чужого owner.
 Нет autoresume; после успешного cleanup нужен новый явный start со свежими facts.
 Ошибочный clock (negative/backwards), исчерпание generation или overflow deadline fail closed:
@@ -85,11 +88,14 @@ ERROR/CLEANUP_UNKNOWN, deadline null, start запрещён; старый gener
 - A52-02: повторный start BUSY не меняет snapshot; generations растут после cleanup;
   чужие/stale/duplicate callbacks inert. Проверить exact snapshots и deadline, не только phase.
 - A52-03: ready до/на/после 30000; listening timeout до/на/после 600000;
-  repeated ready не продлевает срок. Fake clock без sleep; tick/ready race обоих последовательных порядков.
+  late ready сам делает STOPPING/TIMEOUT; repeated ready не продлевает срок. Fake clock без sleep;
+  tick/ready race обоих порядков; clock-call spy проверяет zero reads для inert/BUSY и one для допустимых операций.
 - A52-04: stop логически отзывает текущую сессию; новый start BUSY до cleanup; old ready inert;
   cleanup true до 5000→OFF, false или >=5000→sticky ERROR; поздний true не снимает неизвестную очистку.
 - A52-05: Stop/timeout/cleanup порядок, повторный Stop не продлевает 5000;
   clock negative/backwards/overflow и generation overflow не дают reuse/autoresume/ready.
+  Только для bounded unit setup разрешена reflection private generation-counter→Long.MAX_VALUE;
+  без нового production constructor/API. Проверить наличие source checked guard до increment, без wrap.
 - A52-06: source/API audit подтверждает отсутствие effects/Android/PCM/text/leases и app references;
   прежние gate/manual-dictation tests сохранены. Отдельный tester фиксирует команды/матрицу до кода.
 
