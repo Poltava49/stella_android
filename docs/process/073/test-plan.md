@@ -1,11 +1,11 @@
-# План независимых проверок #73 — 1.0
+# План независимых проверок #73 — 1.1
 
 ## Версия и независимость
 
 Tester `/root/asr_repeatability_reviewer` не пишет проверяемую реализацию и не принимает собственный план.
-Вход: [S73 1.0](../../specs/073-web-search-android.md), docs HEAD `7a25847155762fb5acaa0282a74d56c2b4db31a6`;
-SHA256 `7c575a892053d4119811f06a89ba1fb2d70699ec55ed349f0ebace86515c8bb4`.
-[Notes](spec-notes.md) SHA256 `708b69dcdbce45ae1e5a41f1c9172086048435d0936fe7260079d4bca567d833`.
+Вход: [S73 1.1](../../specs/073-web-search-android.md), docs HEAD `17b7cb5927d7bdfd360f0fb60a62967cf98c94b3`;
+SHA256 `10cd2fe6456b003b374d8cdc1199c72d3e20c3a881b121594a6a8095fcdfc274`.
+[Notes](spec-notes.md) SHA256 `46519a1f2d52c39bf34e2af728335f9d66410bd352e147a78a0fff5a2b056fb7`.
 База `b07989bedbf9e0f2eaec0701ac0bacc8baf4c70f`. AGENTS/tester INSTRUCTIONS/TOOLS/template прочитаны.
 Нормативные ограничения: [S51](../../specs/051-web-search.md), [P51](../051/test-plan.md), [core68](../../specs/068-web-search-controller.md).
 NOT EXECUTED / NOT ACCEPTED. Отдельный reviewer принимает exact spec/plan до кода; commit/hash плана root фиксирует внешней передачей.
@@ -15,12 +15,12 @@ NOT EXECUTED / NOT ACCEPTED. Отдельный reviewer принимает exac
 | AC | Нормальный сценарий | Граница, ошибка, отмена | Метод и доказательство |
 | --- | --- | --- | --- |
 | AC-01 | Home→Search→Review→Confirm→до5results | Без key/consent0requests; doubletap1; typed errors | C01 + actual UI и adapter counters |
-| AC-02 | Actual Keystore replace/read/delete/durable revision | Corrupt/IO/tag/alias/overflow; tombstone после restart | C02, actual encrypted file/Keystore + fault fixtures |
+| AC-02 | Actual Keystore replace/read/delete/durable revision | Corrupt/IO/tag/alias/overflow; tombstone после restart | C02/R01–R04, actual death/new PID/Keystore + sync fault fixtures |
 | AC-03 | Production adapter exact HTTPS POST | Recheck after key read, cancelled/redirect/TLS/timeout/no retry | C03, controlled HttpsURLConnection, thread/call ordering |
 | AC-04 | Actual bounded parser valid bytes→safe results | Byte/depth/token/string/item/Unicode/duplicate limits, no partial | C04, independently counted literal vectors |
 | AC-05 | Process coordinator serial worker, actual exit | Cancel/Detach/key mutation/deadline/close failure/sticky barrier | C05, real worker/latches/clock/thread termination |
 | AC-06 | Actual UI/settings/browser/Back/font2/IME/security | Recreate/background/stale owner/no browser; no private retention | C06, API33 instrumentation, Intent/window/state assertions +4PNG |
-| AC-07 | Exact ports/unchanged regressions/own CI | No fake production/live-key claim, no guard/oracle weakening | C07, source/merged manifest/XML/inventory/exact SHA |
+| AC-07 | Exact ports/unchanged regressions/own CI | No fake production/live-key claim, no guard/oracle weakening | C07/R05, source/merged debug+release manifest/DEX/XML/inventory |
 
 ## Fixtures и точные ожидаемые результаты
 
@@ -29,7 +29,7 @@ Test-only seams не дают production пользователю endpoint/trust
 
 - C01 / AC-01: с пустым store вход/typing/Find/save-key дают сеть0; SetupRequired без key. С synthetic key ввод `  Саманта  поиск  ` → Review `Саманта  поиск`, Brave и предупреждение передачи/оплаты; отдельный Confirm даёт один Start/один запрос. Double Confirm и duplicate completion не создают второй. Edit даже тем же текстом/Back/Cancel/Detach/recreate/key revision делают сохранённый consent недействующим; retry после ошибки только fresh Review+Confirm.
 - C01: существующие query validators не менять. 1/256/257UTF16, emoji128/129,75/76words, empty/whitespace, internalCc/unpaired surrogate → exact valid/InvalidQuery до сети. Trim только Char.isWhitespace, внутренние пробелы не исправлять; UTF8≤1024 проверяется как инвариант, не изобретать невозможный valid1025byte при256UTF16. Memory/ASR/local answer/clipboard/parser SearchWeb не подставляют запрос и не запускают web/TTS/browser.
-- C02 / AC-02: actual AndroidKeyStore AES256GCM alias `samantha.websearch.credentials.v1`, envelope `noBackupFilesDir/web-search-credentials-v1`; исходный status false/rev0. Replace synthetic key→configured/rev1, повтор того же key→rev2/другой fresh IV/ciphertext; readForRevision2 callback один, mismatch1 callback0. Delete→encrypted tombstone/configuredfalse/rev3. Reopen store и отдельный instrumentation process restart сохраняют rev3; следующая replace→rev4, не reset0. Settings never preloads stored key. Fake store не заменяет эти roundtrips.
+- C02 / AC-02: actual AndroidKeyStore AES256GCM alias `samantha.websearch.credentials.v1`, envelope `noBackupFilesDir/web-search-credentials-v1`; исходный status false/rev0. Replace synthetic key→configured/rev1, повтор того же key→rev2/другой fresh IV/ciphertext; readForRevision2 callback один, mismatch1 callback0. Delete→encrypted tombstone/configuredfalse/rev3. Reopen store сохраняет rev3; actual separate debug probe restart R01 отдельно доказывает key и tombstone persistence с новым PID, constructor reopen не заменяет restart. Settings never preloads stored key. Fake store не заменяет эти roundtrips.
 - C02: input0/1/512/513 и ASCII0x21/0x7E против space/CRLF/nonASCII: invalid без trim/изменения old state/network. Mutable replace/read arrays wiped в finally при success/throw/cancel; String/Keystore forensic wipe не обещается. Alias/файлы Memory и заметки не меняются.
 - C02: whole file cap4096 до parse;4095/4096 bounded-valid-or-format-error,4097→storageerror до unbounded read. Truncated/schema-extra/missing/version-invalid/bad tag/tampered revision/configured/IV/ciphertext и existing file+missing alias→CredentialStorageError, без reset/overwrite/autocreate поверх данных. Missing file отдельно SetupRequired. Fault temp/write/atomic commit/readback/delete: не ложный success, следующий status фактический durable old/new state либо error. Checked revisionMAX increment отвергается без wrap; setup bounded test fixture, без production reset API.
 - C03 / AC-03: H вызывает реальный adapter с request от настоящего Controller Start. Assert queryless fixed POST `https://api.search.brave.com:443/res/v1/web/search`; exact12 JSON fields/values S51 и только confirmed q. App headers exact X-Subscription-Token/Accept/Content-Type/identity/User-Agent Samantha-Android; no cookie/referrer/device/context/key body/query params. No response-page fetch, fallback, retry or endpoint editing. Network/store/file methods фактически не main; status публикуется main redacted.
@@ -56,3 +56,26 @@ Targets после кода: классы WebSearchCredentialStoreTest, BraveWeb
 Fixtures не создают live production request; blocked resources освобождать finally, synthetic encrypted envelope/alias очищать только в изолированных test data, не трогать пользовательские ключи/заметки. Evidence только enums/counts/flags/SHA артефактов, без secret/body дампов и чувствительного hash key/query.
 Physical DNS/TLS interruption, нулевые String heap копии и сторонняя клавиатура не гарантируются. Live authenticated Brave и ASUS/headset отдельно NOT_CHECKED, не выдаются за fixture PASS; parent51/72 и конечный voice/TTS MVP не закрываются этим Android manual slice.
 Существенная смена портов/контракта возвращается reviewer до зависимого кода. Сейчас никаких product tests/build/CI/keys операций; собственный plan не является приёмкой реализации.
+
+
+## Обязательный delta 1.1 — process restart/durable commit
+
+R01 / AC-02: actual debug-only WebSearchStoreProbeService в :webStoreProbe, тот же UID, реальные store/Android Keystore/noBackup; fixed alias `samantha.websearch.test.process.v1` и file `web-search-test-process-v1` отдельно от production credentials/notes. Зафиксировать исходный status; SEED→READ_MATCH=true/configured=true/revision=r. EXIT после IO, наблюдать Binder death/disconnect, rebind и подтвердить newPID!=oldPID и тот же UID; без SEED новый process STATUS/READ_MATCH возвращает прежние configured/revision/key-match.
+Затем DELETE→configured=false/revision=t>r, EXIT→actual death→rebind/newPID, STATUS false/t и READ_MATCH=false; повтор SEED увеличивает revision>t, не reset0. PID reply/ACK/constructor reopen/Activity recreate не заменяют смерть и новый процесс. Instrumentation/main PID остаются живы и прежние. Использовать bounded bind/reply/death callbacks существующего test harness, один outstanding request; timeout→FAIL, без sleep/retry-until-green/force-stop package/clear data.
+
+R02 / AC-02,AC-07: actual Messenger IPC закрыт STATUS/SEED/READ_MATCH/DELETE/EXIT/PID. Positive response exact keys ok:Boolean,configured:Boolean,revision:Long,pid:Int,error:Int и echo what; error только OK/BUSY/INVALID_REQUEST/STORAGE_FAILURE, никаких extra fields/key/hash/ciphertext/messages.
+Negative requests: неизвестный what, nonempty Bundle с key/path/alias/query/endpoint/fault flags, missing replyTo → reject/no store mutation/no arbitrary execution; protocol errors не расширяют capability. Проверить busy admission без неограниченной очереди. Store IO только serial worker, main не блокируется; EXIT не обрывает предыдущее IO и завершает только собственный probe PID. No network/reset/livekey; synthetic key только debug constant, caller не выбирает цель.
+
+R03 / AC-02: source audit и actual store sync seams фиксируют порядок data FileDescriptor.sync() → AtomicFile.finishWrite/rename → parent directory fsync → authenticated readback → Success. Defaults реально вызывают FD.sync и directory fsync, directory FD закрывается в finally. Проверить replace и encrypted delete tombstone, не только replace. Сам AtomicFile.finishWrite/readback не заменяет explicit successful sync; alias/файлы Memory нетронуты.
+Fault table actual AndroidWebSearchCredentialStore: syncFile throws до finishWrite; syncDirectory throws после rename; отдельно existing rename/readback faults. В каждом случае operation Failure, никогда Success по успешному readback; callback/sync counters показывают точку и отсутствие повторной записи. Read-only последующий status/READ_MATCH сверяет фактическое доступное состояние либо typed storage error. До rename не выдумывать новую revision; после rename новый envelope/revision может уже существовать несмотря на Failure — не навязывать rollback/old revision и не переписывать исходный Failure как Success.
+Для seams считать attempts/порядок и запрет retry/overwrite/reset; mutable key arrays wiped при каждом fault. Fault seam internal/test-only, не UI/Intent/IPC bypass; production defaults неизменяемы пользователем. Syncfile/syncdir отказ сверять на реальном store/encrypted envelope, не только fake-return boolean.
+
+R04 / AC-02: сохранить writer static counterexample к выводу readback⇒durable commit: AOSP AtomicFile sync(false)/rename failure может лишь логировать. Это source counterexample, NOT EXECUTED RED; не заявлять power-cut/старый runtime failure. Executed fault fixtures после принятия документов отдельно сохраняют реальные команды/XML/исходный outcome; для фактически найденного существующего дефекта нужен genuine RED, нельзя создавать намеренно неисправный adapter ради RED.
+
+R05 / AC-07: debug merged manifest — non-exported probe, отдельный :webStoreProbe/sameUID; release merged manifest/APK/DEX не содержат Service registration И class/probe code/его synthetic key. Проверять реальные release artifacts, отсутствие только в main source недостаточно. Единственные delta зоны S73v1.1 — debug service/manifest, existing store fault seams и WebSearchCredentialStoreTest; core68/oldtests/audio/ASR/guards/permissions/UI/CI/Orchestrator/clearPackageData не менять.
+Финальный evidence связывает exact candidate, debug/release artifacts, actual method XML, PID-before/death/newPID/sameUID booleans, configured/revision/match и sync ordering/fault outcomes. Не экспортировать key/hash/ciphertext/private payload. После fixture остановить только probe, закрыть bind/listener/reply resources и удалить только fixed synthetic alias/file; failure cleanup не скрывать. Data между двумя restart не очищать.
+
+## Статус delta и ограничения
+
+R01–R05 добавляются к прежним C01–C07, остальные deadlines/guards/oracles сохраняются. Требуется новое независимое принятие exact S73/P73 1.1 до dependent delta; tester себя не принимает. Здесь только docs/source checks, без store/probe/runtime/build/CI запуска.
+Actual process death/newPID подтверждает межпроцессное хранение, не power-cut или физическую durability накопителя. Explicit sync fault gates не дают обещания нулевых heap копий/защиты от внешнего вмешательства. Если mandatory probe/sync/release-absence evidence недоступно, соответствующий AC остаётся открыт; старый compile/CI PASS не заменяет новое доказательство.
