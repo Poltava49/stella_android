@@ -115,7 +115,7 @@ class WebSearchController(private val clock: () -> Long) {
         is Outcome.Success -> {
             val items = outcome.items
             if (items.size !in 1..5 || outcome.skipped !in 0..20 || items.size + outcome.skipped > 20 ||
-                items.map { it.url }.toSet().size != items.size || items.any { WebSearchResult.validate(it.title, it.url, it.description) == null }) State.Error(Code.InvalidResponse)
+                items.map { it.url }.toSet().size != items.size || items.any { WebSearchResult.validate(it.title, it.url, it.description)?.url != it.url }) State.Error(Code.InvalidResponse)
             else State.Results(frozen(items), outcome.skipped)
         }
     }

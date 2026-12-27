@@ -332,4 +332,35 @@ class WebSearchControllerTest {
         }
     }
 
+
+    @Test fun rawUnicodeTypedResultIsRejectedDespiteValidCanonicalUri() {
+        val raw = "https://example.com/é"
+        val ascii = "https://example.com/%C3%A9"
+        assertEquals(ascii, WebSearchUri.validate(raw)?.ascii)
+        val constructor = WebSearchResult::class.java.getDeclaredConstructor(String::class.java, String::class.java, String::class.java).apply { isAccessible = true }
+        val malformed = constructor.newInstance("title", raw, null)
+        val f = Fixture(); val r = f.start()
+        assertEquals(Code.InvalidResponse, (f.done(r, Outcome.Success(listOf(malformed), 0)).snapshot.state as State.Error).code)
+    }
+
+    @Test fun unicodeAndAsciiTypedPairCannotBypassCanonicalDuplicatePolicy() {
+        val raw = "https://example.com/é"
+        val ascii = "https://example.com/%C3%A9"
+        val constructor = WebSearchResult::class.java.getDeclaredConstructor(String::class.java, String::class.java, String::class.java).apply { isAccessible = true }
+        val malformed = constructor.newInstance("title", raw, null)
+        val canonical = WebSearchResult.validate("title", ascii, null)!!
+        assertEquals(canonical.url, WebSearchUri.validate(malformed.url)?.ascii)
+        val f = Fixture(); val r = f.start()
+        assertEquals(Code.InvalidResponse, (f.done(r, Outcome.Success(listOf(malformed, canonical), 0)).snapshot.state as State.Error).code)
+    }
+
+    @Test fun factoryCanonicalizedUnicodeResultRemainsValid() {
+        val canonical = WebSearchResult.validate("title", "https://example.com/é", null)!!
+        assertEquals("https://example.com/%C3%A9", canonical.url)
+        val f = Fixture(); val r = f.start()
+        val results = f.done(r, Outcome.Success(listOf(canonical), 0)).snapshot.state as State.Results
+        assertEquals(listOf(canonical), results.items)
+        assertEquals("https://example.com/%C3%A9", results.items.single().url)
+    }
+
 }
