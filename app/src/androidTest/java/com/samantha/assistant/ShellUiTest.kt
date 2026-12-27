@@ -41,6 +41,7 @@ class ShellUiTest {
     private val context = instrumentation.targetContext
     private val device = UiDevice.getInstance(instrumentation)
     private val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+    private var backObservation: ShellBackObservation? = null
     private val permissions = listOf(Manifest.permission.RECORD_AUDIO,
         Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
 
@@ -208,19 +209,32 @@ class ShellUiTest {
     @Test
     fun diagnosticsRemainReachableAndBackReturnsThroughSettingsToHome() {
         ActivityScenario.launch(HomeActivity::class.java).use {
-            click(R.id.os1_nav_settings)
-            waitForScreen(SettingsActivity::class.java)
-            click(R.id.shell_diagnostics_button)
-            waitForScreen(MainActivity::class.java)
-            show(R.id.status_text)
-            assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "status_text")
-                .text(context.getString(R.string.permissions_required))), WAIT_MS))
-            onResumed(MainActivity::class.java) { assertFalse(it.findViewById<Button>(R.id.start_capture_button).isEnabled) }
-            assertNoAudio()
-            back()
-            waitForScreen(SettingsActivity::class.java)
-            back()
-            waitForScreen(HomeActivity::class.java)
+            val observation = ShellBackObservation()
+            backObservation = observation
+            var primary: Throwable? = null
+            try {
+                click(R.id.os1_nav_settings)
+                waitForScreen(SettingsActivity::class.java)
+                click(R.id.shell_diagnostics_button)
+                waitForScreen(MainActivity::class.java)
+                show(R.id.status_text)
+                assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "status_text")
+                    .text(context.getString(R.string.permissions_required))), WAIT_MS))
+                onResumed(MainActivity::class.java) { assertFalse(it.findViewById<Button>(R.id.start_capture_button).isEnabled) }
+                assertNoAudio()
+                observedBack(1)
+                waitForScreen(SettingsActivity::class.java)
+                observedBack(2)
+                waitForScreen(HomeActivity::class.java)
+            } catch (error: Throwable) {
+                primary = error
+                throw error
+            } finally {
+                backObservation = null
+                observation.finish(primary) { line ->
+                    instrumentation.sendStatus(0, android.os.Bundle().apply { putString("stream", line + "\n") })
+                }
+            }
         }
     }
 
@@ -302,13 +316,17 @@ class ShellUiTest {
     private fun waitForScreen(type: Class<out Activity>) {
         assertTrue("Expected resumed ${type.simpleName}", device.wait(Condition<UiDevice, Boolean> {
             var found = false
-            instrumentation.runOnMainSync { found = monitor.getActivitiesInStage(Stage.RESUMED).any(type::isInstance) }
+            instrumentation.runOnMainSync {
+                backObservation?.snapshotReached()
+                found = monitor.getActivitiesInStage(Stage.RESUMED).any(type::isInstance)
+            }
             found
         }, WAIT_MS))
     }
 
     private fun <T : Activity> onResumed(type: Class<T>, action: (T) -> Unit) {
         instrumentation.runOnMainSync {
+            backObservation?.snapshotReached()
             val activity = monitor.getActivitiesInStage(Stage.RESUMED).firstOrNull(type::isInstance)
             assertNotNull("Expected a resumed ${type.simpleName}", activity)
             action(checkNotNull(type.cast(checkNotNull(activity))))
@@ -413,6 +431,17 @@ class ShellUiTest {
             require(value.matches(Regex("[0-9.]+")))
             device.executeShellCommand("settings put system $name $value")
         }
+    }
+
+    private fun observedBack(index: Int) {
+        backObservation?.command(index, ShellBackObservation.CommandStatus.REQUESTED)
+        try {
+            back()
+        } catch (error: Throwable) {
+            backObservation?.command(index, ShellBackObservation.CommandStatus.THREW)
+            throw error
+        }
+        backObservation?.command(index, ShellBackObservation.CommandStatus.RETURNED)
     }
 
     private fun back() { device.executeShellCommand("input keyevent KEYCODE_BACK") }
