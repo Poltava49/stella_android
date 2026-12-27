@@ -163,7 +163,67 @@ class VoiceAdmissionTraceTest {
         }
     }
     @Test fun ownMemoryOriginsKeepExistingGuards() {
-        observed { c -> val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as SamanthaApplication; app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW - 1); val records = VoiceAdmissionTrace.snapshot(c).records; assertTrue(records.any { it.origin == VoiceAdmissionOrigin.APPLICATION && it.trim == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW - 1 }); assertFalse(records.any { it.event == VoiceAdmissionEvent.CANCEL }) }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val app = context.applicationContext as SamanthaApplication
+        listOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.POST_NOTIFICATIONS).forEach { instrumentation.uiAutomation.grantRuntimePermission(context.packageName, it) }
+        val low = ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        for (global in listOf(true, false)) for (level in listOf<Int?>(low - 1, low, low + 1, null))
+            for (question in listOf(false, true)) for (retained in listOf(false, true)) observed { trace ->
+                var owner: com.samantha.core.DictationSession? = null
+                val intent = android.content.Intent(context, VoiceInputActivity::class.java).putExtra(VoiceInputActivity.EXTRA_LOCAL_QUESTION, question)
+                try {
+                    androidx.test.core.app.ActivityScenario.launch<VoiceInputActivity>(intent).use { scenario ->
+                        try {
+                            scenario.onActivity { activity ->
+                                val host = System.identityHashCode(activity)
+                                VoiceAdmissionTrace.bindHost(trace, host)
+                                if (retained) {
+                                    owner = requireNotNull(DictationCoordinator.reserve(observation = trace, traceHost = host) { _, _ -> error("No capture in pressure fixture") })
+                                    activity.bindSession(requireNotNull(owner))
+                                    assertEquals(com.samantha.core.DictationPhase.CONNECTING, owner?.snapshot?.phase)
+                                }
+                                val before = VoiceAdmissionTrace.snapshot(trace)
+                                if (global) { if (level == null) app.onLowMemory() else app.onTrimMemory(level) }
+                                else { if (level == null) activity.onLowMemory() else activity.onTrimMemory(level) }
+                                val acts = (level == null || level >= low) && (global || question)
+                                if (retained) assertEquals(if (acts) com.samantha.core.DictationPhase.CANCELLED else com.samantha.core.DictationPhase.CONNECTING, owner?.snapshot?.phase)
+                                val after = VoiceAdmissionTrace.snapshot(trace)
+                                val delta = after.records.filter { it.seq > (before.records.lastOrNull()?.seq ?: 0) }
+                                val reason = when {
+                                    global && level == null -> VoiceAdmissionReason.APP_LOW_MEMORY
+                                    global -> VoiceAdmissionReason.APP_TRIM
+                                    level == null -> VoiceAdmissionReason.ACTIVITY_LOW_MEMORY
+                                    else -> VoiceAdmissionReason.ACTIVITY_TRIM
+                                }
+                                val callbacks = delta.filter { it.event == VoiceAdmissionEvent.CALLBACK }
+                                assertEquals(1, callbacks.size)
+                                val callback = callbacks.single()
+                                assertEquals(if (global) VoiceAdmissionOrigin.APPLICATION else VoiceAdmissionOrigin.ACTIVITY, callback.origin)
+                                assertEquals(reason, callback.reason); assertEquals(level, callback.trim)
+                                assertEquals(if (global) null else host, callback.host)
+                                val cancellations = delta.filter { it.event == VoiceAdmissionEvent.CANCEL && it.origin == VoiceAdmissionOrigin.DICTATION }
+                                assertEquals(if (retained && acts) 1 else 0, cancellations.size)
+                                cancellations.forEach { assertEquals(reason, it.reason); assertEquals(host, it.host); assertEquals(true, it.current); assertEquals(true, it.cancelled); assertTrue(callback.seq < it.seq) }
+                                val llmCancellations = delta.filter { it.event == VoiceAdmissionEvent.CANCEL && it.origin == VoiceAdmissionOrigin.LLM }
+                                assertEquals(if (global && acts) 1 else 0, llmCancellations.size)
+                                llmCancellations.forEach { assertEquals(reason, it.reason); assertEquals(false, it.current); assertNull(it.host); assertTrue(callback.seq < it.seq) }
+                                val clears = delta.filter { it.event == VoiceAdmissionEvent.UI_CLEAR && it.origin == VoiceAdmissionOrigin.ACTIVITY }
+                                assertEquals(if (!global && retained && acts) 1 else 0, clears.size)
+                                clears.forEach { assertEquals(reason, it.reason); assertTrue(callback.seq < it.seq) }
+                                assertEquals(0, after.dropped); assertFalse(after.terminal)
+                            }
+                        } finally {
+                            // Cleanup/onStop follows evidence and cannot be attributed to pressure.
+                            VoiceAdmissionTrace.disarm(trace)
+                            instrumentation.runOnMainSync { owner?.let { DictationCoordinator.cancel(it) } }
+                        }
+                    }
+                } finally {
+                    VoiceAdmissionTrace.disarm(trace)
+                    instrumentation.runOnMainSync { owner?.let { DictationCoordinator.cancel(it) } }
+                }
+            }
     }
     private fun sendBranchesUseActualButtonListener() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
