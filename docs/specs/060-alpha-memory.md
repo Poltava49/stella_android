@@ -1,4 +1,4 @@
-# Альфа-сценарий памяти #60 — спецификация 1.0
+# Альфа-сценарий памяти #60 — спецификация 1.1
 
 База `9b153ba84e3866496f8857dd0050b9a6685c63eb`, ветка `feat/60-alpha-memory`. Technical writer `/root/asr_repeatability_test_plan`, архитектор/интегратор root. [Source audit](../process/060/scenario-audit.md), [передача](../../agents/templates/handoff.md). Отдельный tester готовит план; отдельный reviewer принимает exact commits/SHA-256 spec/плана внешним решением до кода. Сейчас NOT ACCEPTED/NOT EXECUTED; автор не принимает себя.
 
@@ -26,10 +26,10 @@
 | AC-02 | Review/save/doubletap/repeated proposal→одна note; confirmed search→та же note без мутации | Реальный AndroidMemoryStorage snapshots, UI results; нельзя seed note вместо save |
 | AC-03 | Достигнутый через nav Memory: select/read/cancel→factory0; read+confirm→fake exact saved text | Consent UI, factory/request counters, same note ID/text; не direct Memory launch |
 | AC-04 | Stop/выход/ошибка теста→cleanup seams/activities/fake route, отсутствие capture | finally cleanup + assertions/latches; repository не меняется от TTS/cancel |
-| AC-05 | Только новый test, прежние tests/пины/guards неизменны; independent exactSHA checks | Source diff, author result, отдельные tester/reviewer reports; root targeted/обязательные проверки |
+| AC-05 | Только новый test, прежние tests/пины/guards неизменны; independent exactSHA checks | Source diff, author result, отдельные tester/reviewer reports; root существующая full suite/обязательные проверки |
 
 ## RED, независимая проверка и откат
 
-Это новое regression coverage, не bugfix: отсутствие класса НЕ RED. Отдельный tester задаёт checkpoints до кода. Если actual execution обнаружит отказ, сохранить первый XML/log/exact SHA/причину отдельно; без ослабления asserts/старых tests. До зависимого кода reviewer принимает точные spec+план. После — root compile/checks, independent source review, targeted existing Android runner новой class и обязательная CI exact candidate. Скриншот не заменяет runtime assertions.
+Это новое regression coverage, не bugfix: отсутствие класса НЕ RED. Отдельный tester задаёт checkpoints до кода. Если actual execution обнаружит отказ, сохранить первый XML/log/exact SHA/причину отдельно; без ослабления asserts/старых tests. До зависимого кода reviewer принимает точные spec+план. После — root compile/checks, independent source review и обязательная CI exact candidate с неизменённым workflow/full UI Orchestrator. Локального эмулятора нет; новая class может исполниться внутри существующей full suite, отдельный filtered run необязателен. Доказательство #60: XML нового метода exact candidate с 0 failures/errors/skips, всеми обязательными checkpoints и raw logs. Отказ suite, включая #59, сохраняется отдельно и не скрывается; PASS нового метода не означает whole-candidate PASS. Скриншот не заменяет runtime assertions.
 
 Fake ASR/TTS и эмулятор не подтверждают native audio/ASUS/другие устройства. Нет product-ready/hardware/main-H/#51/#52 acceptance. Документ не запускает build/CI/phone actions. Откат — обычный revert test-only commit по root процессу, без reset/force/удаления evidence или пользовательской памяти. Невыполненный AC остаётся открытым; изменение scope требует нового принятия.
