@@ -1,4 +1,4 @@
-name: Vosk native bootstrap observation
+name: Vosk public boundary observation
 'on':
   workflow_dispatch: null
 permissions:
@@ -33,11 +33,11 @@ jobs:
         target: google_apis
         disable-animations: true
         emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4096
-        script: ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.samantha.assistant.VoskNativeObservationTest
+        script: ./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.samantha.assistant.VoskPublicBoundaryProbeTest
     - if: always()
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
-        name: samantha-native-observation-v3
+        name: samantha-public-boundary-v4
         path: 'app/build/ui-screenshots/
 
           app/build/reports/androidTests/
