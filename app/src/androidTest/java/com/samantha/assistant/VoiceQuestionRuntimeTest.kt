@@ -21,7 +21,6 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Test
@@ -55,6 +54,9 @@ class VoiceQuestionRuntimeTest {
         val generated = AtomicInteger()
         val nativeResult = AtomicInteger(-1)
         val closed = CountDownLatch(1)
+        val successfulCloses = AtomicInteger()
+        val terminalObserver = LlmTerminalObserver()
+        var observerToken: Long? = null
         val native = NativeLlm()
         var confirmedText = ""
         var ownedPcm: CapturedPcm? = null
@@ -95,7 +97,10 @@ class VoiceQuestionRuntimeTest {
                 return result
             }
             override fun cancel(handle: Long) = native.cancel(handle)
-            override fun close(handle: Long) { try { native.close(handle) } finally { closed.countDown() } }
+            override fun close(handle: Long) {
+                try { native.close(handle); successfulCloses.incrementAndGet() }
+                finally { closed.countDown() }
+            }
         }
         val coordinator = LocalLlmCoordinator(context.applicationContext as Application, store, { engine })
         LocalLlmCoordinator.setForTests(coordinator)
@@ -174,6 +179,8 @@ class VoiceQuestionRuntimeTest {
                     assertTrue(ask.isEnabled)
                     VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CLICK_BEFORE, VoiceAdmissionOrigin.TEST,
                         host = traceHost)
+                    observerToken = coordinator.subscribe { state, _ -> terminalObserver.observe(state) }
+                    terminalObserver.arm(coordinator.snapshot())
                     ask.performClick()
                     VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CLICK_AFTER, VoiceAdmissionOrigin.TEST,
                         host = traceHost)
@@ -183,10 +190,17 @@ class VoiceQuestionRuntimeTest {
                     VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CLICK_AFTER, VoiceAdmissionOrigin.TEST,
                         host = traceHost)
                 }
-                assertTrue("Actual Qwen must finish and close after explicit confirmation", closed.await(120, TimeUnit.SECONDS))
+                try { terminalObserver.awaitSuccess() }
+                catch (failure: AssertionError) {
+                    throw AssertionError("${failure.message} created=${created.get()} generated=${generated.get()} " +
+                        "successful_closes=${successfulCloses.get()} closed=${closed.count}", failure)
+                }
+                assertEquals("Actual Qwen must really close before the final UI flush", 0L, closed.count)
+                assertEquals("Actual Qwen must close successfully once", 1, successfulCloses.get())
                 coordinator.workerBarrierForTests()
                 assertTrue("A partial answer followed by a native error is not successful decode", nativeResult.get() == 0 || nativeResult.get() == 1)
                 assertTrue(coordinator.snapshot().status in setOf(LocalLlmCoordinator.Status.DONE, LocalLlmCoordinator.Status.LIMIT))
+                assertFalse(coordinator.snapshot().busy)
                 instrumentation.waitForIdleSync()
                 scenario.onActivity { activity ->
                     val answer = activity.findViewById<TextView>(R.id.voice_question_answer).text.toString()
@@ -205,17 +219,27 @@ class VoiceQuestionRuntimeTest {
                     bodyFailure = failure
                     throw failure
                 } finally {
-                    diagnostics.report(VoiceRuntimeDiagnostics.Point.test_exit,
-                        if (bodyPassed) VoiceRuntimeDiagnostics.Outcome.pass else VoiceRuntimeDiagnostics.Outcome.fail,
-                        ::baseSnapshot, { diagnostics.sampleViews(liveActivity) })
-                    try {
-                        VoiceAdmissionTraceAssertions.finishAndEmit(checkNotNull(traceContext),
-                            if (bodyPassed) VoiceAdmissionResult.SUCCESS else VoiceAdmissionResult.FAILED,
-                            bodyFailure)
-                    } finally {
-                        diagnostics.close()
-                        liveActivity = null
-                    }
+                    terminalObserver.finish(bodyFailure, report = {
+                        var reportFailure = bodyFailure
+                        try {
+                            diagnostics.report(VoiceRuntimeDiagnostics.Point.test_exit,
+                                if (bodyPassed) VoiceRuntimeDiagnostics.Outcome.pass else VoiceRuntimeDiagnostics.Outcome.fail,
+                                ::baseSnapshot, { diagnostics.sampleViews(liveActivity) })
+                        } catch (failure: Throwable) {
+                            if (reportFailure == null) reportFailure = failure
+                            else if (reportFailure !== failure) checkNotNull(reportFailure).addSuppressed(failure)
+                            throw checkNotNull(reportFailure)
+                        } finally {
+                            try {
+                                VoiceAdmissionTraceAssertions.finishAndEmit(checkNotNull(traceContext),
+                                    if (bodyPassed) VoiceAdmissionResult.SUCCESS else VoiceAdmissionResult.FAILED,
+                                    reportFailure)
+                            } finally {
+                                diagnostics.close()
+                                liveActivity = null
+                            }
+                        }
+                    }, unsubscribe = { observerToken?.let(coordinator::unsubscribe) })
                 }
             }
         } finally {
