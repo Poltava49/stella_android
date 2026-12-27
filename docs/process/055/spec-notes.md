@@ -1,6 +1,6 @@
 # Передача спецификации диагностики #55
 
-Версия: 1.0. Роль: отдельный `voice_admission_spec_writer`. Исходный S: `f6e6d8a86ed583f6059e8b631df6e13f670d4adc`; ветка `chore/55-voice-admission-diagnostics`, worktree `samantha-voice-admission-diagnostics-worktree`. Архитектор/интегратор — root, разработчики — root и android_process_developer, отдельный tester — full_speech_v11_test_planner, независимый reviewer — main_transfer_reviewer.
+Версия: 1.1. Роль: отдельный `voice_admission_spec_writer`. Исходный S: `f6e6d8a86ed583f6059e8b631df6e13f670d4adc`; ветка `chore/55-voice-admission-diagnostics`, worktree `samantha-voice-admission-diagnostics-worktree`. Архитектор/интегратор — root, разработчики — root и android_process_developer, отдельный tester — full_speech_v11_test_planner, независимый reviewer — main_transfer_reviewer.
 
 Прочитаны AGENTS.md, agents/technical-writer/INSTRUCTIONS.md, agents/technical-writer/TOOLS.md, agents/README.md, agents/templates/handoff.md и docs/spec-template.md из точного S. Изменяемая область автора — только `docs/specs/055-voice-admission-diagnostics.md` и этот файл. Код, tests, tooling/workflow, CI, GitHub, phone и formal journal автор не меняет. Commit документов разрешён; push не выполняется.
 
@@ -22,6 +22,12 @@ Read-only источники:
 Root разрешил минимальные typed trace hooks в пяти существующих main files: SamanthaApplication, VoiceInputActivity, VoiceQuestionActions, LocalLlmCoordinator, DictationCoordinator. Shared types отдельно. Debug variant содержит bounded opt-in buffer без logger/обратных callbacks; release variant no-op без clock/keys/tag/buffer. AndroidTest активирует, сериализует и выводит trace. Main guards/решения/сроки/locks/cleanup не меняются. Это разрешение подготовить проверяемый контракт, не precode implementation grant.
 
 Приняты параметры draft-контракта для независимого review: ровно21 literal key, включая process-local generation; 62ordinary+first-post-review-cancel+terminal slots, максимум64×512B/32768B. `host` — signed32 ephemeral identityHashCode, null global/unbound. Null boolean значит not observed. First marker неизменяемый и отделён от startup clear/secondary cleanup; он не доказывает causal root при гонке. REVIEW_READY идёт после исходного review snapshot/assertion. Terminal/finally доFIRST_PAUSED, disarm обязателен. Old41-key contract полностью отдельный и неизменный.
+
+## Уточнение 1.1 до реализации
+
+По независимому precode-review уточнён только first-marker classifier: same gen, строго после REVIEW_READY и до TERMINAL, event CANCEL либо эффективный UI_CLEAR, current ровно true и host ровно bound target. Это одновременная конъюнкция, не эвристика по PID или близости во времени. Null/foreign host и current false/null никогда не занимают first-marker slot; доступны лишь как ordinary chronology с честным UNKNOWN. Application/global callback с host null не выдаётся за событие целевой Activity. Первый подходящий marker неизменяем; startup/secondary cleanup не заменяют его и не доказывают root cause.
+
+Исходный draft plan находится в родительском preliminary D55 `627fcab008feaca1d1cd5a49b0e993c91bd4d9b7`. Writer меняет только spec и notes; отдельный tester обновит свой план после этого коммита, затем требуется новое независимое принятие точных docs. Зависимый код не начат. Остальные схема21, API, лимиты, allowlist, AC и ограничения сохранены.
 
 ## Карта передачи
 
