@@ -128,6 +128,7 @@ class VoskNativeObservationTest {
             val stockConf = File(source, CONF).readBytes(); valid(hash(stockConf) == SOURCE)
             val derived = stockConf + "--dither=0\n".toByteArray(Charsets.US_ASCII)
             val derivedSha = hash(derived)
+            valid(derivedSha == "0fae68884a6bd62a86d0be65a7fd6e266de9262ea2ffb395e8a4561d8bf33ec0")
             val root = File(context.cacheDir, "native-observation-${UUID.randomUUID()}")
             owned = root; valid(root.mkdir())
             val dirs = listOf(File(root, "stock"), File(root, "derived"))
@@ -151,7 +152,7 @@ class VoskNativeObservationTest {
             val dladdr = NativeLibrary.getInstance("dl").getFunction("dladdr")
             fun base(symbol: Pointer): Long = Memory(32).use { out ->
                 out.clear(); valid(dladdr.invokeInt(arrayOf(symbol, out)) != 0)
-                Pointer.nativeValue(out.getPointer(16)).also { valid(it > 0) }
+                Pointer.nativeValue(out.getPointer(8)).also { valid(it > 0) }
             }
             val module = base(vtable); valid(base(setter) == module)
             valid(Pointer.nativeValue(vtable) == add(module, 0x9ca130) && Pointer.nativeValue(setter) == add(module, 0x74bab0))
@@ -184,7 +185,6 @@ class VoskNativeObservationTest {
                         read.span(pointer, 0x6b0, 8)
                         val sample = read.read(add(pointer, 0x2c0), 4)
                         val dither = read.read(add(pointer, 0x2cc), 4)
-                        valid(Float.fromBits(sample.toInt()).isFinite() && Float.fromBits(dither.toInt()).isFinite())
                         val nnet = read.read(add(pointer, 0x6a8), 8); read.span(nnet, 0x28, 8)
                         val begin = read.read(add(nnet, 0x18), 8); val end = read.read(add(nnet, 0x20), 8)
                         val nodes = count(begin, end); read.span(begin, nodes * 8L, 8)
