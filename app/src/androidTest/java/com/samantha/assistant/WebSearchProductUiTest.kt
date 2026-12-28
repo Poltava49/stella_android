@@ -532,11 +532,15 @@ class WebSearchProductUiTest {
                 scenario.onActivity { activity ->
                     assertSecure(activity)
                     val decor = activity.window.decorView as ViewGroup
-                    val view = View(activity).apply { setBackgroundColor(android.graphics.Color.MAGENTA) }
+                    val view = object : View(activity) {
+                        override fun onDraw(canvas: Canvas) { canvas.drawColor(android.graphics.Color.MAGENTA) }
+                    }
                     decor.overlay.add(view)
                     view.layout(0, 0, decor.width, decor.height)
                     marker.set(view)
-                    view.postOnAnimation { view.postOnAnimation { frames.countDown() } }
+                    assertTrue(decor.isHardwareAccelerated)
+                    decor.viewTreeObserver.registerFrameCommitCallback { frames.countDown() }
+                    decor.invalidate()
                 }
                 try {
                     assertTrue("Marker frame was not drawn", frames.await(5, TimeUnit.SECONDS))
