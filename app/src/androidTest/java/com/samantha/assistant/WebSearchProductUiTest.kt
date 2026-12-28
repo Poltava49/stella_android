@@ -527,12 +527,13 @@ class WebSearchProductUiTest {
     }
 
     @Test fun secureWindowsExcludeActuallyDrawnMarkerFromCompositorScreenshot() {
-        fun <T : android.app.Activity> verify(type: Class<T>) {
+        fun <T : android.app.Activity> verify(type: Class<T>, secure: Boolean) {
             ActivityScenario.launch(type).use { scenario ->
                 val marker = AtomicReference<View>()
                 val frames = CountDownLatch(1)
                 scenario.onActivity { activity ->
-                    assertSecure(activity)
+                    if (secure) assertSecure(activity) else assertEquals(0,
+                        activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
                     val decor = activity.window.decorView as ViewGroup
                     val view = object : View(activity) {
                         override fun onDraw(canvas: Canvas) { canvas.drawColor(android.graphics.Color.MAGENTA) }
@@ -548,7 +549,8 @@ class WebSearchProductUiTest {
                     assertTrue("Marker frame was not drawn", frames.await(5, TimeUnit.SECONDS))
                     instrumentation.waitForIdleSync()
                     scenario.onActivity { activity ->
-                        assertSecure(activity)
+                        if (secure) assertSecure(activity) else assertEquals(0,
+                        activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
                         val view = marker.get()
                         assertTrue(view.width > 0 && view.height > 0)
                         val native = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
@@ -557,24 +559,32 @@ class WebSearchProductUiTest {
                             assertEquals(android.graphics.Color.MAGENTA, native.getPixel(native.width / 2, native.height / 2))
                         } finally { native.recycle() }
                     }
-                    // Display capture excludes secure surfaces. Unlike View.draw, this uses SurfaceFlinger.
-                    val screenshot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
-                    try {
+                    // Android13 may deny an entire display capture containing a secure surface.
+                    // Same-API positive controls bracket each secure case, so null alone cannot pass.
+                    val screenshot = instrumentation.uiAutomation.takeScreenshot()
+                    if (!secure) assertNotNull("Nonsecure compositor capture must work", screenshot)
+                    if (screenshot != null) try {
                         val pixels = IntArray(screenshot.width * screenshot.height)
                         screenshot.getPixels(pixels, 0, screenshot.width, 0, 0, screenshot.width, screenshot.height)
-                        assertFalse("Secure marker escaped to display screenshot", pixels.any { it == android.graphics.Color.MAGENTA })
+                        val markerPresent = pixels.any { it == android.graphics.Color.MAGENTA }
+                        if (secure) assertFalse("Secure marker escaped to display screenshot", markerPresent)
+                        else assertTrue("Submitted nonsecure marker missing from compositor capture", markerPresent)
                     } finally { screenshot.recycle() }
-                    scenario.onActivity { assertSecure(it) }
+                    scenario.onActivity { if (secure) assertSecure(it) }
                 } finally {
                     scenario.onActivity { activity ->
                         (activity.window.decorView as ViewGroup).overlay.remove(marker.get())
-                        assertSecure(activity)
+                        if (secure) assertSecure(activity) else assertEquals(0,
+                        activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
                     }
                 }
             }
         }
-        verify(WebSearchActivity::class.java)
-        verify(WebSearchSettingsActivity::class.java)
+        for (type in listOf(WebSearchActivity::class.java, WebSearchSettingsActivity::class.java)) {
+            verify(HomeActivity::class.java, false)
+            verify(type, true)
+            verify(HomeActivity::class.java, false)
+        }
     }
 
 }
