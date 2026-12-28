@@ -223,4 +223,174 @@ class WebSearchCoordinatorTest {
         } finally { allowReturn.countDown(); closeRelease.countDown(); webMain { c.detach(session) } }
     }
 
+    private fun ownField(target: Any, name: String): Any? = target.javaClass.getDeclaredField(name).apply {
+        isAccessible = true
+    }.get(target)
+    private fun freezePoll(c: WebSearchCoordinator) {
+        check(Looper.myLooper() === Looper.getMainLooper())
+        (ownField(c, "handler") as android.os.Handler).removeCallbacks(ownField(c, "pump") as Runnable)
+        c.javaClass.getDeclaredField("pumpPosted").apply { isAccessible = true }.setBoolean(c, true)
+    }
+    private fun pollOnce(c: WebSearchCoordinator) = webMain {
+        try { (ownField(c, "pump") as Runnable).run() } finally { freezePoll(c) }
+    }
+    private fun terminated(thread: Thread) {
+        assertNotSame(Looper.getMainLooper(), Looper.myLooper())
+        thread.join(5000); assertEquals(Thread.State.TERMINATED, thread.state)
+    }
+    private fun storeExited(c: WebSearchCoordinator) {
+        val thread = webMain { ownField(c, "storeWork")?.let { ownField(it, "thread") as Thread } }
+        thread?.let(::terminated); pollOnce(c)
+    }
+    private fun manual(store: WebSearchCredentialStore, transport: SearchTransport): Pair<WebSearchCoordinator, WebSearchCoordinator.Session> {
+        val pair = webMain {
+            val c = WebSearchCoordinator(store, transport, now::get)
+            val s = c.attach {}; freezePoll(c); c to s
+        }
+        storeExited(pair.first)
+        return pair
+    }
+    private class HeldTransport : SearchTransport {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val thread = AtomicReference<Thread>()
+        val cancellation = AtomicReference<SearchCancellation>()
+        val closed = AtomicInteger()
+        val lateGate = AtomicReference<() -> Boolean>()
+        override fun execute(request: Core.Request, deadlineElapsedMs: Long, cancellation: SearchCancellation, gate: DispatchGate): Core.Outcome {
+            thread.set(Thread.currentThread()); this.cancellation.set(cancellation)
+            lateGate.set { gate.allowed(request) }
+            cancellation.registerClose { closed.incrementAndGet() }
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            return Core.Outcome.Empty
+        }
+    }
+    private fun finishHeld(transport: HeldTransport) {
+        transport.release.countDown(); terminated(checkNotNull(transport.thread.get()))
+        (ownField(checkNotNull(transport.cancellation.get()), "cleanupThread") as? Thread)?.let(::terminated)
+        assertEquals(1, transport.closed.get())
+    }
+    @Test fun exactSearchDeadlineAndroidFinishedBeforeTickAndTickBeforeFinished() {
+        for (time in listOf(20999L, 21000L, 21001L)) for (tickFirst in listOf(false, true)) {
+            now.set(1000)
+            val transport = HeldTransport()
+            val (c, session) = manual(WebSearchTestStore(), transport)
+            try {
+                start(c, session); assertTrue(transport.entered.await(5, TimeUnit.SECONDS))
+                assertEquals(21000L, (webMain { c.state().state } as Core.State.Searching).deadlineElapsedMs)
+                now.set(time)
+                if (tickFirst) {
+                    pollOnce(c)
+                    val state = webMain { c.state().state }
+                    if (time < 21000) assertTrue(state is Core.State.Searching)
+                    else assertEquals(time + 5000, (state as Core.State.Stopping).cleanupDeadlineElapsedMs)
+                }
+                finishHeld(transport); pollOnce(c)
+                val state = webMain { c.state().state }
+                if (time < 21000) assertTrue(state is Core.State.EmptyResults)
+                else assertEquals(Core.Code.Timeout, (state as Core.State.Error).code)
+                assertFalse(webMain { c.state().busy })
+            } finally {
+                finishHeld(transport); webMain { c.detach(session); freezePoll(c) }
+            }
+        }
+    }
+    @Test fun exactCleanupDeadlineAndroidFinishedAndTickOrderRemainStickyAtBoundary() {
+        for (time in listOf(6999L, 7000L, 7001L)) for (tickFirst in listOf(false, true)) {
+            now.set(1000)
+            val transport = HeldTransport()
+            val (c, session) = manual(WebSearchTestStore(), transport)
+            try {
+                start(c, session); assertTrue(transport.entered.await(5, TimeUnit.SECONDS))
+                now.set(2000); webMain { c.cancel(session) }
+                assertEquals(7000L, (webMain { c.state().state } as Core.State.Stopping).cleanupDeadlineElapsedMs)
+                now.set(time)
+                if (tickFirst) pollOnce(c)
+                finishHeld(transport); pollOnce(c)
+                if (time < 7000) assertSame(Core.State.Cancelled, webMain { c.state().state })
+                else {
+                    assertSame(Core.State.RestartRequired, webMain { c.state().state })
+                    webMain { c.attach {}; assertFalse(c.deleteKey()) }
+                    pollOnce(c)
+                    assertSame(Core.State.RestartRequired, webMain { c.state().state })
+                }
+                assertFalse(webMain { c.state().busy })
+            } finally { finishHeld(transport); webMain { c.detach(session); freezePoll(c) } }
+        }
+    }
+    @Test fun detachedOldListenerAndSessionCannotChangeNewSuccessfulResult() {
+        now.set(1000)
+        val calls = AtomicInteger(); val oldCalls = AtomicInteger(); val newCalls = AtomicInteger()
+        val held = HeldTransport()
+        val item = checkNotNull(com.samantha.core.WebSearchResult.validate("Источник", "https://example.com/b", null))
+        val (c, unused) = manual(WebSearchTestStore(), SearchTransport { request, deadline, cancellation, gate ->
+            if (calls.incrementAndGet() == 1) held.execute(request, deadline, cancellation, gate)
+            else Core.Outcome.Success(listOf(item), 0)
+        })
+        val old = webMain { c.detach(unused); c.attach { oldCalls.incrementAndGet() } }
+        var next: WebSearchCoordinator.Session? = null
+        try {
+            start(c, old); assertTrue(held.entered.await(5, TimeUnit.SECONDS))
+            webMain { c.detach(old) }
+            val stoppedCount = oldCalls.get()
+            next = webMain { c.attach { newCalls.incrementAndGet() } }
+            finishHeld(held); pollOnce(c)
+            start(c, checkNotNull(next))
+            val newThread = webMain { ownField(checkNotNull(ownField(c, "search")), "thread") as Thread }
+            terminated(newThread); pollOnce(c)
+            val results = webMain { c.state().state }
+            assertTrue(results is Core.State.Results)
+            val staleAllowed = AtomicReference<Boolean>()
+            val lateCallback = Thread { staleAllowed.set(checkNotNull(held.lateGate.get()).invoke()) }
+            lateCallback.start(); terminated(lateCallback)
+            assertEquals(false, staleAllowed.get())
+            webMain { c.edit(old, "stale"); c.review(old); c.confirm(old); c.cancel(old); c.detach(old) }
+            pollOnce(c)
+            assertSame(results, webMain { c.state().state })
+            assertSame(item, (results as Core.State.Results).items.single())
+            assertEquals(stoppedCount, oldCalls.get()); assertTrue(newCalls.get() > 0)
+            assertEquals(2, calls.get())
+        } finally { finishHeld(held); webMain { next?.let { c.detach(it) }; freezePoll(c) } }
+    }
+    @Test fun failedMutationReconcilesOldNewAndUnknownOnlyAfterActualSearchExit() {
+        for (mode in listOf("old", "new", "error")) for (delete in listOf(false, true)) {
+            now.set(1000)
+            val writes = AtomicInteger(); val reads = AtomicInteger()
+            val revision = AtomicLong(0); val available = java.util.concurrent.atomic.AtomicBoolean(true)
+            val store = object : WebSearchCredentialStore {
+                override fun status(): CredentialResult<CredentialStatus> {
+                    assertNotSame(Looper.getMainLooper(), Looper.myLooper())
+                    if (reads.incrementAndGet() > 1 && mode == "error") return CredentialResult.Failure
+                    return CredentialResult.Success(CredentialStatus(available.get(), revision.get()))
+                }
+                private fun fail(): CredentialResult<CredentialStatus> {
+                    assertNotSame(Looper.getMainLooper(), Looper.myLooper()); writes.incrementAndGet()
+                    if (mode == "new") { revision.set(1); available.set(!delete) }
+                    return CredentialResult.Failure
+                }
+                override fun replace(value: CharArray) = fail()
+                override fun delete() = fail()
+                override fun readForRevision(expectedRevision: Long, use: (CharArray) -> Core.Outcome): Core.Outcome = error("Unused test port")
+            }
+            val held = HeldTransport(); val (c, session) = manual(store, held)
+            val secret = charArrayOf('t')
+            try {
+                start(c, session); assertTrue(held.entered.await(5, TimeUnit.SECONDS))
+                webMain { assertTrue(if (delete) c.deleteKey() else c.replaceKey(secret)) }
+                assertTrue(held.cancellation.get().isCancelled)
+                assertEquals(0, writes.get()); assertTrue(webMain { c.state().state is Core.State.Stopping })
+                finishHeld(held); pollOnce(c); storeExited(c)
+                assertEquals(1, writes.get()); assertEquals(2, reads.get())
+                if (!delete) assertTrue(secret.all { it == '\u0000' })
+                val status = webMain { c.settingsStatus() }
+                assertEquals(Core.Code.CredentialStorageError, status.error)
+                assertEquals(if (mode == "new") 1L else 0L, status.revision)
+                assertEquals(mode != "error" && (mode != "new" || !delete), status.configured)
+                webMain { c.edit(session, "stale"); c.review(session); c.confirm(session) }
+                assertEquals(1, writes.get()); assertFalse(webMain { c.state().busy })
+            } finally { finishHeld(held); webMain { c.detach(session); freezePoll(c) } }
+        }
+    }
+
 }
