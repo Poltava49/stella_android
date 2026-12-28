@@ -13,8 +13,8 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class BraveWebSearchAdapterTest {
-    private fun request(): C.Request {
-        val c = C { 1000 }; val owner = c.step(C.Event.Attach(true, 1)).snapshot.owner!!
+    private fun request(revision: Long = 1): C.Request {
+        val c = C { 1000 }; val owner = c.step(C.Event.Attach(true, revision)).snapshot.owner!!
         c.step(C.Event.Edit(owner, "тест")); val r = c.step(C.Event.Review(owner)).snapshot.state as C.State.Review
         return (c.step(C.Event.Confirm(owner, r.reviewToken)).effects.single() as C.Effect.Start).request
     }
@@ -31,29 +31,45 @@ class BraveWebSearchAdapterTest {
     private class Connection(url: URL, val body: ByteArray, val status: Int = 200, val media: String = "application/json", val encoding: String? = null, val declared: Long = -1) : HttpsURLConnection(url) {
         var connectFailure: java.io.IOException? = null
         var writeFailure: java.io.IOException? = null
+        var partialWriteFailure: java.io.IOException? = null
         var readFailure: java.io.IOException? = null
         var readChunk = Int.MAX_VALUE
         var failClose = false
         var beforeRead: () -> Unit = {}
         var dispatches = 0; var disconnects = 0; var inputReads = 0; var inputCloses = 0; var outputCloses = 0
+        var outputWrites = 0; var outputOpens = 0; var inputOpens = 0; var responses = 0
+        var requestedWriteBytes = 0
+        private fun offMain() = assertNotSame("Controlled network IO must stay off main", android.os.Looper.getMainLooper(), android.os.Looper.myLooper())
         val sent = object : ByteArrayOutputStream() {
-            override fun write(b: ByteArray, off: Int, len: Int) { writeFailure?.let { throw it }; super.write(b, off, len) }
-            override fun close() { outputCloses++; super.close(); if (failClose) throw java.io.IOException("fixture") }
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                offMain(); outputWrites++; requestedWriteBytes += len; writeFailure?.let { throw it }
+                partialWriteFailure?.let { failure ->
+                    check(len > 1); super.write(b, off, len / 2); throw failure
+                }
+                super.write(b, off, len)
+            }
+            override fun flush() { offMain(); super.flush() }
+            override fun close() { offMain(); outputCloses++; super.close(); if (failClose) throw java.io.IOException("fixture") }
         }
-        override fun connect() { dispatches++; connectFailure?.let { throw it } }
-        override fun disconnect() { disconnects++ }
+        override fun connect() { offMain(); dispatches++; connectFailure?.let { throw it } }
+        override fun disconnect() { offMain(); disconnects++ }
         override fun usingProxy() = false
         override fun getCipherSuite() = "fixture"
         override fun getLocalCertificates(): Array<Certificate>? = null
         override fun getServerCertificates(): Array<Certificate> = emptyArray()
-        override fun getOutputStream() = sent
-        override fun getResponseCode() = status
-        override fun getContentType() = media
-        override fun getContentEncoding() = encoding
-        override fun getHeaderFieldLong(name: String?, default: Long) = if (name == "Content-Length") declared else default
-        override fun getInputStream() = object : ByteArrayInputStream(body) {
-            override fun read(b: ByteArray, off: Int, len: Int): Int { beforeRead(); readFailure?.let { throw it }; val n = super.read(b, off, minOf(len, readChunk)); if (n > 0) inputReads += n; return n }
-            override fun close() { inputCloses++; super.close() }
+        override fun getOutputStream(): ByteArrayOutputStream { offMain(); outputOpens++; return sent }
+        override fun getResponseCode(): Int { offMain(); responses++; return status }
+        override fun getContentType(): String { offMain(); return media }
+        override fun getContentEncoding(): String? { offMain(); return encoding }
+        override fun getHeaderFieldLong(name: String?, default: Long): Long {
+            offMain(); return if (name == "Content-Length") declared else default
+        }
+        override fun getInputStream(): ByteArrayInputStream {
+            offMain(); inputOpens++
+            return object : ByteArrayInputStream(body) {
+                override fun read(b: ByteArray, off: Int, len: Int): Int { offMain(); beforeRead(); readFailure?.let { throw it }; val n = super.read(b, off, minOf(len, readChunk)); if (n > 0) inputReads += n; return n }
+                override fun close() { offMain(); inputCloses++; super.close() }
+            }
         }
     }
     private fun parse(text: String) = WebSearchResponseParser().parse(text.toByteArray())
@@ -278,6 +294,86 @@ class BraveWebSearchAdapterTest {
             error(expected, BraveWebSearchAdapter(Store(), { 1000 }) { Connection(it, byteArrayOf(), status) }.execute(request(), 21000, SearchCancellation(), DispatchGate { true }))
         }
     }
+    @Test fun actualAndroidStoreAbsentAndStaleRevisionNeverEnterAdapterKeyCallbackOrDispatch() {
+        assertNotSame(android.os.Looper.getMainLooper(), android.os.Looper.myLooper())
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val suffix = java.util.UUID.randomUUID().toString()
+        val alias = "samantha.websearch.test.transport.$suffix"
+        val file = java.io.File(context.noBackupFilesDir, "web-transport-test-$suffix")
+        val actual = AndroidWebSearchCredentialStore(context, file, alias)
+        var primary: Throwable? = null
+        try {
+            fun denied(revision: Long, expected: C.Code?) {
+                var reads = 0; var callbacks = 0; var factories = 0; var gates = 0
+                val observed = object : WebSearchCredentialStore by actual {
+                    override fun readForRevision(expectedRevision: Long, use: (CharArray) -> C.Outcome): C.Outcome {
+                        assertNotSame(android.os.Looper.getMainLooper(), android.os.Looper.myLooper())
+                        reads++
+                        return actual.readForRevision(expectedRevision) { key -> callbacks++; use(key) }
+                    }
+                }
+                val cancellation = SearchCancellation()
+                val outcome = BraveWebSearchAdapter(observed, { 1000 }) {
+                    factories++; Connection(it, byteArrayOf())
+                }.execute(request(revision), 21000, cancellation, DispatchGate { gates++; true })
+                if (expected == null) assertSame(C.Outcome.Cancelled, outcome) else error(expected, outcome)
+                assertEquals(1, reads); assertEquals(0, callbacks)
+                assertEquals(0, factories); assertEquals(0, gates)
+                assertFalse(cancellation.cleanupFailed); assertTrue(cancellation.cleanupTerminated)
+            }
+            // A missing file is revision0. Matching it gives SetupRequired; stale rev1 is Cancelled.
+            assertFalse(file.exists())
+            denied(0, C.Code.SetupRequired); denied(1, null)
+            assertFalse(file.exists())
+            assertFalse(java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(alias))
+            val first = actual.replace("TransportSyntheticOnly".toCharArray()) as CredentialResult.Success<CredentialStatus>
+            assertEquals(1L, first.value.revision)
+            val second = actual.replace("TransportSyntheticOnly".toCharArray()) as CredentialResult.Success<CredentialStatus>
+            assertEquals(2L, second.value.revision)
+            val durable = file.readBytes()
+            denied(1, null)
+            assertArrayEquals(durable, file.readBytes())
+            val status = actual.status() as CredentialResult.Success<CredentialStatus>
+            assertTrue(status.value.configured); assertEquals(2L, status.value.revision)
+        } catch (failure: Throwable) { primary = failure; throw failure }
+        finally {
+            var cleanupFailure = primary
+            val actions = listOf<() -> Unit>(
+                { assertTrue(!file.exists() || file.delete()) },
+                { val path = java.io.File(file.path + ".new"); assertTrue(!path.exists() || path.delete()) },
+                { val path = java.io.File(file.path + ".bak"); assertTrue(!path.exists() || path.delete()) },
+                {
+                    val keys = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                    if (keys.containsAlias(alias)) keys.deleteEntry(alias)
+                    assertFalse(keys.containsAlias(alias))
+                },
+            )
+            for (action in actions) try { action() } catch (failure: Throwable) {
+                if (cleanupFailure == null) cleanupFailure = failure
+                else if (cleanupFailure !== failure) cleanupFailure.addSuppressed(failure)
+            }
+            if (primary == null) cleanupFailure?.let { throw it }
+        }
+    }
+
+    @Test fun partialActualOutputWriteFailsOnceAfterNonemptyPrefixAndClosesWithoutRetry() {
+        val store = Store(); var factories = 0; var gates = 0
+        val controlled = java.io.IOException("Controlled partial output failure")
+        val c = Connection(URL("https://example.com"), byteArrayOf()).apply { partialWriteFailure = controlled }
+        val cancellation = SearchCancellation()
+        error(C.Code.NetworkError, BraveWebSearchAdapter(store, { 1000 }) { factories++; c }
+            .execute(request(), 21000, cancellation, DispatchGate { gates++; true }))
+        assertEquals(1, store.reads); assertEquals(1, factories); assertEquals(1, gates)
+        assertEquals(1, c.dispatches); assertEquals(1, c.outputOpens); assertEquals(1, c.outputWrites)
+        assertTrue("Actual output contains a nonempty strict request prefix", c.sent.size() > 0)
+        assertEquals(c.requestedWriteBytes / 2, c.sent.size())
+        assertTrue(c.sent.size() < c.requestedWriteBytes)
+        assertEquals(0, c.responses); assertEquals(0, c.inputOpens); assertEquals(0, c.inputReads)
+        assertEquals(1, c.outputCloses); assertEquals(1, c.disconnects)
+        assertFalse(cancellation.cleanupFailed); assertTrue(cancellation.cleanupTerminated)
+        assertTrue(store.supplied!!.all { it == '\u0000' })
+    }
+
     @Test fun concurrentRegisterAndDoubleCancelCloseEachResourceOnce() {
         val cancellation = SearchCancellation()
         val start = java.util.concurrent.CyclicBarrier(3)
