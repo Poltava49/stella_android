@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -32,6 +31,14 @@ class VoiceInputActivity : Activity() {
     private var memoryActions: VoiceMemoryActions? = null
     private var questionActions: VoiceQuestionActions? = null
     private var questionMode = false
+    private var resumed = false
+    private var actionsGeneration = Any()
+    private lateinit var heading: TextView
+    private lateinit var introduction: TextView
+    private lateinit var routeMemory: Button
+    private lateinit var routeQuestion: Button
+    private lateinit var routeStatus: TextView
+    private lateinit var actionsContainer: LinearLayout
     private val traceContext = VoiceAdmissionTrace.capture()
     private val traceHost: Int? = traceContext?.let { System.identityHashCode(this) }
     private var available = emptyList<AudioDeviceInfo>()
@@ -96,28 +103,38 @@ class VoiceInputActivity : Activity() {
             })
             memoryActions?.refreshSpeechControls()
             questionActions?.refresh()
+            renderRouteAvailability()
             handler.postDelayed(this, 100)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         questionMode = intent.getBooleanExtra(EXTRA_LOCAL_QUESTION, false)
-        super.onCreate(if (questionMode) null else savedInstanceState)
-        if (questionMode || applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
+        // This host can enter either private route without recreation.
+        super.onCreate(null)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            if (questionMode) {
-                isSaveEnabled = false
-                importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            }
+            isSaveEnabled = false
+            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             val padding = (20 * resources.displayMetrics.density).toInt()
             setPadding(padding, padding, padding, padding)
         }
         UiStyle.card(layout)
-        layout.addView(UiStyle.heading(TextView(this).apply { setText(if (questionMode) R.string.voice_question_title else R.string.voice_title) }))
-        layout.addView(UiStyle.text(TextView(this).apply { setText(if (questionMode) R.string.voice_question_intro else R.string.voice_intro) }))
+        heading = UiStyle.heading(TextView(this).apply { isSaveEnabled = false })
+        introduction = UiStyle.text(TextView(this).apply { isSaveEnabled = false })
+        layout.addView(heading)
+        layout.addView(introduction)
+        routeMemory = routeButton(R.id.voice_route_memory, false)
+        routeQuestion = routeButton(R.id.voice_route_question, true)
+        layout.addView(routeMemory)
+        layout.addView(routeQuestion)
+        routeStatus = UiStyle.text(TextView(this).apply {
+            id = R.id.voice_route_status
+            isSaveEnabled = false
+            accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }, 14f, Palette.MUTED)
+        layout.addView(routeStatus)
         status = UiStyle.text(TextView(this).apply { id = R.id.voice_status; isSaveEnabled = false }, 14f, Palette.MUTED)
         layout.addView(status)
         devices = object : Spinner(this) {
@@ -154,7 +171,7 @@ class VoiceInputActivity : Activity() {
         }
         cancel = Button(this).apply {
             id = R.id.voice_cancel_button
-            setText(R.string.memory_cancel)
+            setText(R.string.voice_route_stop)
             isAllCaps = false
             setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(this@VoiceInputActivity)) cancelAndClear(VoiceAdmissionReason.USER_CANCEL) }
             UiStyle.button(this)
@@ -166,15 +183,91 @@ class VoiceInputActivity : Activity() {
         intentLabel = UiStyle.text(TextView(this).apply { id = R.id.voice_intent; isSaveEnabled = false })
         layout.addView(transcript)
         layout.addView(intentLabel)
+        actionsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isSaveEnabled = false
+            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
+        layout.addView(actionsContainer)
+        installSelectedActions()
+        UiStyle.install(this, layout)
+    }
+
+    private fun routeButton(viewId: Int, question: Boolean) = UiStyle.button(Button(this).apply {
+        id = viewId
+        isSaveEnabled = false
+        minimumHeight = UiStyle.dp(context, 48)
+        minimumWidth = UiStyle.dp(context, 48)
+        setOnClickListener { selectRoute(question) }
+    })
+
+    private fun canSelectRoute(): Boolean = active && unlocked() &&
+        !FullSpeechConfirmation.blocksUserActions(this) &&
+        !DictationCoordinator.isBusy() && !AudioDiagnosticService.snapshot.running &&
+        !VoiceMemoryActions.isWorkerBusy() && !AudioRuntime.isBusy() && !InferenceRuntime.isBusy() &&
+        !AudioRuntime.ownership.snapshot.quarantined && !InferenceRuntime.isQuarantined()
+
+    private fun selectRoute(question: Boolean) {
+        // A held View can invoke this handler even when its enabled state is stale.
+        if (question == questionMode || !canSelectRoute()) return
+        cancelAndClear(VoiceAdmissionReason.USER_CANCEL)
+        questionActions?.onPause()
+        questionActions?.stop()
+        questionActions = null
+        memoryActions = null
+        actionsContainer.removeAllViews()
+        questionMode = question
+        installSelectedActions()
+        if (active) questionActions?.start()
+        if (resumed) questionActions?.onResume()
+        questionActions?.onFocusChanged(hasWindowFocus())
+    }
+
+    private fun installSelectedActions() {
+        val generation = Any()
+        actionsGeneration = generation
+        heading.setText(if (questionMode) R.string.voice_question_title else R.string.voice_title)
+        introduction.setText(if (questionMode) R.string.voice_question_intro else R.string.voice_intro)
+        transcript.visibility = if (questionMode) android.view.View.GONE else android.view.View.VISIBLE
+        intentLabel.visibility = transcript.visibility
         if (questionMode) {
-            transcript.visibility = android.view.View.GONE
-            intentLabel.visibility = android.view.View.GONE
-            questionActions = VoiceQuestionActions(this, layout, ::authorized) { reason -> cancelAndClear(reason) }
+            questionActions = VoiceQuestionActions(this, actionsContainer,
+                { owner -> actionsGeneration === generation && authorized(owner) }) { reason ->
+                // Detached action Views must not cancel a later route's session.
+                if (actionsGeneration === generation) cancelAndClear(reason)
+            }
         } else {
-            memoryActions = VoiceMemoryActions(this, layout, ::authorized,
+            memoryActions = VoiceMemoryActions(this, actionsContainer,
+                { owner -> actionsGeneration === generation && authorized(owner) },
                 { speechHeadsetReader() }, { speechFactory() })
         }
-        UiStyle.install(this, layout)
+        renderRouteAvailability()
+    }
+
+    private fun renderRouteAvailability() {
+        val selectable = canSelectRoute()
+        fun render(button: Button, question: Boolean, label: Int) {
+            val selected = question == questionMode
+            button.isSelected = selected
+            button.isEnabled = selected || selectable
+            val text = if (selected) getString(R.string.voice_route_selected, getString(label)) else getString(label)
+            if (button.text.toString() != text) button.text = text
+        }
+        render(routeMemory, false, R.string.voice_route_memory_label)
+        render(routeQuestion, true, R.string.voice_route_question_label)
+        val reason = when {
+            !active -> R.string.voice_route_inactive
+            !unlocked() -> R.string.voice_locked
+            InferenceRuntime.isQuarantined() -> R.string.inference_cleanup_error
+            AudioRuntime.ownership.snapshot.quarantined -> R.string.speech_cleanup_error
+            FullSpeechConfirmation.blocksUserActions(this) -> R.string.voice_route_confirmation
+            !selectable -> R.string.voice_route_busy
+            else -> R.string.voice_route_ready
+        }
+        val description = getString(R.string.voice_route_description,
+            getString(if (questionMode) R.string.voice_route_question_label else R.string.voice_route_memory_label),
+            getString(reason))
+        if (routeStatus.text.toString() != description) routeStatus.text = description
     }
 
     private fun begin() {
@@ -272,8 +365,8 @@ class VoiceInputActivity : Activity() {
         handler.post(update)
     }
 
-    override fun onResume() { super.onResume(); questionActions?.onResume() }
-    override fun onPause() { questionActions?.onPause(); super.onPause() }
+    override fun onResume() { super.onResume(); resumed = true; questionActions?.onResume() }
+    override fun onPause() { resumed = false; questionActions?.onPause(); super.onPause() }
     override fun onStop() {
         active = false
         handler.removeCallbacks(update)
@@ -285,11 +378,11 @@ class VoiceInputActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         questionActions?.onFocusChanged(hasFocus)
-        if (questionMode && !hasFocus && !unlocked() && ::transcript.isInitialized) cancelAndClear(VoiceAdmissionReason.LOCKED_FOCUS)
+        if (!hasFocus && !unlocked() && ::transcript.isInitialized) cancelAndClear(VoiceAdmissionReason.LOCKED_FOCUS)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        if (!questionMode) super.onSaveInstanceState(outState)
+        // Neither route nor private review/answer/consent survives recreation.
     }
 
     override fun onTrimMemory(level: Int) {
@@ -297,14 +390,14 @@ class VoiceInputActivity : Activity() {
         VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CALLBACK, VoiceAdmissionOrigin.ACTIVITY,
             stage = VoiceAdmissionStage.ENTER, reason = VoiceAdmissionReason.ACTIVITY_TRIM, host = traceHost, trim = level)
         super.onTrimMemory(level)
-        if (questionMode && level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) cancelAndClear(VoiceAdmissionReason.ACTIVITY_TRIM)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) cancelAndClear(VoiceAdmissionReason.ACTIVITY_TRIM)
     }
 
     override fun onLowMemory() {
         VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CALLBACK, VoiceAdmissionOrigin.ACTIVITY,
             stage = VoiceAdmissionStage.ENTER, reason = VoiceAdmissionReason.ACTIVITY_LOW_MEMORY, host = traceHost)
         super.onLowMemory()
-        if (questionMode) cancelAndClear(VoiceAdmissionReason.ACTIVITY_LOW_MEMORY)
+        cancelAndClear(VoiceAdmissionReason.ACTIVITY_LOW_MEMORY)
     }
 
     companion object {
