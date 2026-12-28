@@ -3,7 +3,7 @@
 ## Назначение и версии
 
 Issue [#81](https://github.com/Poltava49/stella_android/issues/81), parent [#72](https://github.com/Poltava49/stella_android/issues/72).
-Версия 1.1, **DRAFT / NOT ACCEPTED**. База `34d4f6ee94234b6cdea6e8954c72d86a210dd694`.
+Версия 1.2, **DRAFT / NOT ACCEPTED**. База `34d4f6ee94234b6cdea6e8954c72d86a210dd694`.
 Технический писатель `wake_session_writer`; архитектор/интегратор root; тестировщик и ревьюер отдельные.
 Прочитаны AGENTS.md, technical-writer INSTRUCTIONS/TOOLS и канонический шаблон.
 [Задание и source notes](../process/081/spec-notes.md) составляют часть передачи.
@@ -132,16 +132,23 @@ Stop не меняются: его reason остаётся исходным, sna
    из pending и отмечается claimed. Повторный/чужой claim DENIED inert. До claim Started/StartFailed
    inert. Started текущего claimed START_WAKE до startup deadline → LISTENING, новый listening
    deadline; StartFailed → STOPPING/ADAPTER_FAILURE. Started не доказывает реальный capture.
-3. EnvironmentChanged требует свежий snapshot. В STARTING потеря RESUMED/UNLOCKED/INTERACTIVE
-   → STOPPING/START_CONTEXT_LOST: нельзя завершить новый запуск уже из фона/под lock.
+3. EnvironmentChanged проверяет свежесть snapshot. В STARTING потеря RESUMED/UNLOCKED/INTERACTIVE
+   добавляет кандидат START_CONTEXT_LOST: нельзя завершить новый запуск уже из фона/под lock.
+   Это не ранний return; итоговая причина выбирается по общему приоритету пункта4.
    В LISTENING только эти три изменения сохраняют текущую session/deadline и дают0 effects.
    Они не выдают новый START_WAKE/command authority. Восстановление контекста не перезапускает
    остановленную session. Устаревший/будущий/отрицательный timestamp текущего environment
-   → STOPPING/START_CONTEXT_LOST; это не callback старой session, который inert.
+   добавляет кандидат START_CONTEXT_LOST в STARTING и LISTENING, без раннего return;
+   остальные поля проверяются, затем применяется общий приоритет пункта4. Это не callback
+   старой session, который inert.
 4. Во STARTING/LISTENING потеря permission, notifications или headset; CALL, AUDIO_INTERRUPTED,
    BUSY или QUARANTINED → STOPPING с соответствующей Reason. При нескольких причинах приоритет:
    PERMISSION, NOTIFICATIONS, HEADSET, CALL, AUDIO_INTERRUPTED, QUARANTINED, BUSY,
-   START_CONTEXT_LOST. User Stop и Match текущей session → STOPPING/USER_STOP или MATCH.
+   START_CONTEXT_LOST. Context loss в STARTING и невалидный timestamp в любой активной фазе
+   участвуют как кандидаты в том же порядке, после всех hazard-причин. Например, LISTENING:
+   now=10000, observedAtMs=8999 либо10001 и permissions=MISSING → PERMISSION; те же timestamps
+   при остальных допустимых facts → START_CONTEXT_LOST. User Stop и Match текущей session
+   → STOPPING/USER_STOP или MATCH.
    Match не принимает речь и не распознаёт ключевую фразу; факт match — будущая adapter boundary.
 5. Любой переход в STOPPING сначала удаляет pending/claimed Start и отзывает authority
    session на дальнейшее listening/Started; затем фиксирует reason, cleanup deadline и один
@@ -182,7 +189,7 @@ pure-core тестом; будущий adapter обязан сериализов
 | --- | --- | --- |
 | AC-01 | OFF; только fresh explicit foreground+unlocked admission принимает Start. Каждый отдельный отсутствующий guard и возраст1001ms запрещают; возраст1000ms допускает. | Детерминированная таблица каждого guard, future/negative timestamp и literal ages;0 effects/generation increment на отказах. |
 | AC-02 | Одна owner identity/generation; повторный Start BUSY, foreign/old handles и action replay inert; новый accepted Start после RELEASED имеет больший g. | Две instance, stale g/handle, duplicate Start/claim/ack, MAX и source/API audit private issuance/public read-only kind/id/session/reason; Stop не имеет reason input, bounded state. |
-| AC-03 | STARTING→LISTENING только после claimed Start+typed Started; только LISTENING переживает context loss. Stop/Match и каждый hazard завершают; auto-rearm отсутствует. | Таблица переходов с обеих активных фаз, foreground/background/locked/screen-off, guard priority и0 command effects. |
+| AC-03 | STARTING→LISTENING только после claimed Start+typed Started; только LISTENING переживает context loss. Stop/Match и каждый hazard завершают; auto-rearm отсутствует. | Таблица переходов с обеих активных фаз, foreground/background/locked/screen-off, общий guard priority без раннего context return; literal now10000/observed8999 либо10001 с permissionMissing и без hazards;0 command effects. |
 | AC-04 | Stop/timeout/error отзывает Start до Stop descriptor; queued Start после отзыва claim DENIED. Duplicate stop не продлевает срок. | Controlled Start→Stop→claim(Start), stale Started/cleanup в новой generation, firstStop1000→deadline6000, timeout boundary;0 stale effects. |
 | AC-05 | Только timely RELEASED claimed Stop даёт OFF. FAILED/UNKNOWN/поздний ack/clock failure/overflow дают sticky ERROR, без повторного запуска. | Literal deadlines startup30000/listen600000/cleanup5000, deadline−1/deadline/deadline+1; counter/clock/non-Error/Error injections, возвращаемый emergency Stop и latch assertions; expired/clock-failed pending Stop: DENIED→ERROR→один cleanup-only claim без clock,0 новых effects, ack не снимает ERROR. |
 | AC-06 | Новый primitive не использует Invocation069 и не меняет 052/069/unlock/privacy guards; не выдаёт права на память/команду/сеть/UI/TTS. | Source diff/API audit, прежние core regression tests unchanged и зелёные; нет app wiring, Android/native/deps/build/CI изменений. |

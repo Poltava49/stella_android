@@ -1,6 +1,6 @@
 # #81: заметки технического писателя
 
-Версия 1.1, DRAFT / NOT ACCEPTED, 28.12.2026.
+Версия 1.2, DRAFT / NOT ACCEPTED, 28.12.2026.
 Роль `wake_session_writer`, архитектор root. База `34d4f6ee94234b6cdea6e8954c72d86a210dd694`.
 Ветка `docs/81-service-session-spec`, отдельный worktree. Область записи — только этот файл
 и [спецификация](../../specs/081-wake-service-session.md). Реализация/Android/build/CI запрещены.
@@ -51,6 +51,15 @@ adapter fact и не выдается за реальную проверку о�
 
 Это новая версия контракта, а не исправление кода. План и независимое precode-принятие должны
 ссылаться на точные S81v1.1 bytes; версия1.0 не является разрешением зависимой реализации.
+
+## Изменение 1.2 после precode-review
+
+B4: архитектор root сохранил общий priority с START_CONTEXT_LOST последним. Невалидный timestamp
+и потеря foreground/unlocked/interactive в STARTING добавляют context-кандидат без раннего return.
+Поля hazards проверяются до выбора общей причины. Literal: LISTENING, now=10000,
+observedAtMs=8999 либо10001 и permissions=MISSING → PERMISSION; при прочих допустимых facts
+те же timestamps → START_CONTEXT_LOST. Уточнение устраняет неоднозначность пунктов3/4 без
+расширения scope; код не меняется. План и precode-review должны ссылаться на exact S81v1.2.
 
 ## Передача и проверки
 
