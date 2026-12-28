@@ -15,7 +15,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.security.MessageDigest
 import java.util.zip.ZipFile
-import java.util.concurrent.atomic.AtomicReference
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -25,7 +24,7 @@ class AsrProcessBoundaryProbeTest {
     @Test fun originalBinderDeathsSeparateFourStockRecognitions() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val trace = AsrProcessBoundaryEvidence()
-        val firstFailure = AtomicReference<String?>(null)
+        val firstFailure = AsrProcessBoundaryControllerGate()
         val thread = HandlerThread("asr-process-v5-replies").apply { start() }
         val startedAt = SystemClock.elapsedRealtime()
         var starts = 0; var completed = 0; var deaths = 0
@@ -80,7 +79,7 @@ class AsrProcessBoundaryProbeTest {
                 require(firstFailure.get() == null)
             }
         } catch (_: Throwable) {
-            firstFailure.compareAndSet(null, "invalid")
+            firstFailure.fail("invalid")
             trace.emit("error", mapOf("label" to active?.label, "stage" to "cleanup", "category" to "other"), true)
             errorEmitted = true
         } finally {
@@ -96,7 +95,7 @@ class AsrProcessBoundaryProbeTest {
                 }
             }
             thread.quitSafely()
-            try { thread.join(remaining(5000, true)) } catch (_: Throwable) { firstFailure.compareAndSet(null, "cleanup") }
+            try { thread.join(remaining(5000, true)) } catch (_: Throwable) { firstFailure.fail("cleanup") }
         }
         val elapsed = SystemClock.elapsedRealtime() - startedAt
         val known = firstFailure.get() == null && !thread.isAlive && deaths == 3 && starts == 4 && completed == 4
@@ -128,7 +127,7 @@ class AsrProcessBoundaryProbeTest {
     }
 
     private class Life(val context: Context, val component: ComponentName, looper: Looper,
-        val failure: AtomicReference<String?>) {
+        val failure: AsrProcessBoundaryControllerGate) {
         var label: String? = null
         var pid = 0
         var observedStarted = 0
@@ -139,50 +138,60 @@ class AsrProcessBoundaryProbeTest {
         private val awaiting = AtomicInteger(0)
         private val retirement = AsrProcessBoundaryRetirement()
         private var bound = false
-        @Volatile var unbound = false
+        val unbound: Boolean get() = retirement.unbound
         var exitAck = false
         @Volatile private var original: IBinder? = null
         @Volatile private var remote: Messenger? = null
-        private val recipient = IBinder.DeathRecipient { died.countDown() }
+        private val recipient = IBinder.DeathRecipient { failure.observe {
+            if (!retirement.unbindAttempted) failure.fail("early-death")
+            died.countDown()
+        } }
         private val incoming = Messenger(object : Handler(looper) {
             override fun handleMessage(msg: Message) {
-                if (awaiting.get() != msg.what || awaiting.get() == 0 || !replies.offer(Message.obtain(msg))) failure.compareAndSet(null, "reply")
+                failure.receiveReply({ awaiting.get() }, msg.what) { replies.offer(Message.obtain(msg)) }
             }
         })
         private val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-                if (original != null || name != component || unbound) { failure.compareAndSet(null, "generation"); return }
+            override fun onServiceConnected(name: ComponentName, binder: IBinder) = failure.observe {
+                if (original != null || name != component || retirement.unbindAttempted) { failure.fail("generation"); return@observe }
                 try {
                     original = binder
                     binder.linkToDeath(recipient, 0)
                     remote = Messenger(binder)
-                } catch (_: Throwable) { failure.compareAndSet(null, "death") }
+                } catch (_: Throwable) { failure.fail("death") }
                 finally { connected.countDown() }
             }
-            override fun onServiceDisconnected(name: ComponentName) { if (!unbound) failure.compareAndSet(null, "disconnect") }
-            override fun onBindingDied(name: ComponentName) { failure.compareAndSet(null, "binding") }
-            override fun onNullBinding(name: ComponentName) { failure.compareAndSet(null, "binding"); connected.countDown() }
+            override fun onServiceDisconnected(name: ComponentName) = failure.observe { if (!retirement.unbindAttempted) failure.fail("disconnect") }
+            override fun onBindingDied(name: ComponentName) = failure.observe { failure.fail("binding") }
+            override fun onNullBinding(name: ComponentName) = failure.observe { failure.fail("binding"); connected.countDown() }
         }
         fun bind(ms: Long) {
-            bound = context.bindService(Intent().setComponent(component), connection, Context.BIND_AUTO_CREATE)
+            failure.admit { bound = context.bindService(Intent().setComponent(component), connection, Context.BIND_AUTO_CREATE) }
             require(bound && connected.await(ms, TimeUnit.MILLISECONDS) && remote != null && failure.get() == null)
         }
         fun request(op: Int, ms: Long): AsrProcessBoundaryReply {
-            require(replies.isEmpty())
-            require(awaiting.compareAndSet(0, op))
             try {
-                val message = Message.obtain(null, op).apply { replyTo = incoming }
-                checkNotNull(remote).send(message)
+                failure.admit(cleanup = op == 4) {
+                    require(replies.isEmpty())
+                    require(awaiting.compareAndSet(0, op))
+                    val message = Message.obtain(null, op).apply { replyTo = incoming }
+                    checkNotNull(remote).send(message)
+                }
                 val result = AsrProcessBoundaryEvidence.reply(checkNotNull(replies.poll(ms, TimeUnit.MILLISECONDS)), op)
                 observedStarted = maxOf(observedStarted, result.started)
                 observedCompleted = maxOf(observedCompleted, result.completed)
                 require(result.status == 0)
                 return result
-            } finally { awaiting.compareAndSet(op, 0) }
+            } catch (error: Throwable) {
+                failure.fail("request")
+                throw error
+            } finally { failure.observe { awaiting.compareAndSet(op, 0) } }
         }
 
         fun emergencyUnbind() {
-            if (bound && !unbound) { unbound = true; context.unbindService(connection) }
+            failure.observe {
+                retirement.unbind(bound) { context.unbindService(connection) }
+            }
         }
         fun retire(ackMs: Long, deathMs: () -> Long) {
             try {
@@ -191,9 +200,7 @@ class AsrProcessBoundaryProbeTest {
                     require(ack.state == "CLOSING")
                     exitAck = true
                 }
-            } finally {
-                if (bound && !unbound) { unbound = true; context.unbindService(connection) }
-            }
+            } finally { emergencyUnbind() }
             val wait = retirement.deathWait(SystemClock.elapsedRealtime(), deathMs())
             require(died.await(wait, TimeUnit.MILLISECONDS))
             // Keep the original strong proxy and recipient through the actual death, never unlink before it.

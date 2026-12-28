@@ -89,6 +89,21 @@ internal class AsrProcessBoundaryEvidence(private val output: (String) -> Unit =
 /** Production controller and controlled faults use the same one-shot retirement policy. */
 internal class AsrProcessBoundaryRetirement {
     private var exitAttempted = false
+    @Volatile var unbindAttempted = false
+        private set
+    @Volatile var unbound = false
+        private set
+    fun unbind(bound: Boolean, operation: () -> Unit) {
+        if (bound && claimUnbind()) {
+            operation()
+            unbound = true
+        }
+    }
+    fun claimUnbind(): Boolean {
+        if (unbindAttempted) return false
+        unbindAttempted = true
+        return true
+    }
     private var deathDeadline: Long? = null
     fun claimExit(): Boolean {
         if (exitAttempted) return false
@@ -101,5 +116,21 @@ internal class AsrProcessBoundaryRetirement {
         val remaining = checkNotNull(deathDeadline) - now
         require(remaining > 0)
         return minOf(cap, remaining)
+    }
+}
+
+/** The dispatch and callback fault linearization point is shared across every process life. */
+internal class AsrProcessBoundaryControllerGate {
+    private var failure: String? = null
+    @Synchronized fun get(): String? = failure
+    @Synchronized fun fail(reason: String) { if (failure == null) failure = reason }
+    @Synchronized fun <T> admit(cleanup: Boolean = false, dispatch: () -> T): T {
+        check(cleanup || failure == null) { "Controller admission closed" }
+        return dispatch()
+    }
+    @Synchronized fun <T> observe(callback: () -> T): T = callback()
+    @Synchronized fun receiveReply(expected: () -> Int, actual: Int, enqueue: () -> Boolean) {
+        val owner = expected()
+        if (owner == 0 || owner != actual || !enqueue()) fail("reply")
     }
 }

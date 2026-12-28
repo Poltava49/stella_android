@@ -115,4 +115,54 @@ class AsrProcessBoundaryContractTest {
             val input = message(); mutate(input); AsrProcessBoundaryEvidence.reply(input, 1)
         }
     }
+    @Test fun actualControllerGateRejectsLateStatusAndFaultBetweenLives() {
+        val gate = AsrProcessBoundaryControllerGate()
+        var binds = 0; var sends = 0; var owner = 0
+        gate.admit { binds++ }
+        gate.admit { owner = 1; sends++ }
+        gate.receiveReply({ owner }, 1) { true }
+        gate.observe { owner = 0 }
+        gate.receiveReply({ owner }, 1) { error("Unowned reply must not be queued") }
+        assertEquals("reply", gate.get())
+        assertThrows(IllegalStateException::class.java) { gate.admit { owner = 2; sends++ } }
+        assertThrows(IllegalStateException::class.java) { gate.admit { binds++ } }
+        assertEquals(1, binds); assertEquals(1, sends)
+        gate.fail("generation"); assertEquals("reply", gate.get())
+        gate.admit(cleanup = true) { sends++ }
+        for (reason in listOf("generation", "disconnect", "binding", "early-death", "request")) {
+            val failed = AsrProcessBoundaryControllerGate()
+            failed.observe { failed.fail(reason) }
+            assertThrows(IllegalStateException::class.java) { failed.admit { binds++ } }
+            assertThrows(IllegalStateException::class.java) { failed.admit { sends++ } }
+            assertEquals(reason, failed.get())
+        }
+        assertEquals(1, binds); assertEquals(2, sends)
+    }
+    @Test fun duplicateBusyTimeoutAndCleanupUseActualSharedPolicies() {
+        for (owner in listOf(0, 2)) {
+            val gate = AsrProcessBoundaryControllerGate()
+            var queued = 0
+            gate.receiveReply({ owner }, 1) { queued++; true }
+            assertEquals(0, queued); assertEquals("reply", gate.get())
+        }
+        val duplicate = AsrProcessBoundaryControllerGate()
+        duplicate.receiveReply({ 1 }, 1) { false }; assertEquals("reply", duplicate.get())
+        val timeout = AsrProcessBoundaryControllerGate()
+        timeout.fail("request") // Actual request catch handles timeout or BUSY status.
+        var exits = 0; var unbinds = 0; var ordinarySends = 0
+        val retirement = AsrProcessBoundaryRetirement()
+        repeat(2) {
+            if (retirement.claimExit()) timeout.admit(cleanup = true) { exits++ }
+            timeout.observe { retirement.unbind(true) { unbinds++ } }
+        }
+        assertThrows(IllegalStateException::class.java) { timeout.admit { ordinarySends++ } }
+        assertEquals(1, exits); assertEquals(1, unbinds); assertEquals(0, ordinarySends)
+        assertTrue(retirement.unbindAttempted); assertTrue(retirement.unbound)
+        val throwing = AsrProcessBoundaryRetirement(); var attempts = 0
+        throwing.unbind(false) { error("Not bound") }; assertFalse(throwing.unbindAttempted)
+        assertThrows(IllegalStateException::class.java) { throwing.unbind(true) { attempts++; error("Controlled unbind failure") } }
+        assertTrue(throwing.unbindAttempted); assertFalse(throwing.unbound)
+        throwing.unbind(true) { attempts++ }
+        assertEquals(1, attempts); assertFalse(throwing.unbound)
+    }
 }
