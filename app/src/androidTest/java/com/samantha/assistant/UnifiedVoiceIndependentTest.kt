@@ -72,9 +72,21 @@ class UnifiedVoiceIndependentTest {
     private fun click(host: VoiceInputActivity, id: Int) = main { host.findViewById<Button>(id).performClick() }
     private fun memory(host: VoiceInputActivity) = main {
         assertNotNull(host.findViewById<View>(R.id.voice_command_argument)); assertNull(host.findViewById<View>(R.id.voice_question_input))
+        selectedText(host, false)
     }
     private fun question(host: VoiceInputActivity) = main {
         assertNotNull(host.findViewById<View>(R.id.voice_question_input)); assertNull(host.findViewById<View>(R.id.voice_command_argument))
+        selectedText(host, true)
+    }
+    private fun selectedText(host: VoiceInputActivity, question: Boolean) {
+        val selected = host.getString(if (question) R.string.voice_route_question_label else R.string.voice_route_memory_label)
+        val other = host.getString(if (question) R.string.voice_route_memory_label else R.string.voice_route_question_label)
+        assertEquals(host.getString(R.string.voice_route_selected, selected),
+            host.findViewById<Button>(if (question) R.id.voice_route_question else R.id.voice_route_memory).text.toString())
+        assertEquals(other,
+            host.findViewById<Button>(if (question) R.id.voice_route_memory else R.id.voice_route_question).text.toString())
+        val description = host.findViewById<TextView>(R.id.voice_route_status).text.toString()
+        assertTrue("Textual mode and explanation", description.startsWith("$selected. ") && description.length > selected.length + 2)
     }
     private data class Proposal(val owner: DictationSession, val value: DictationProposal)
     private fun propose(host: VoiceInputActivity, text: String): Proposal {
@@ -370,6 +382,19 @@ class UnifiedVoiceIndependentTest {
             lateinit var host: VoiceInputActivity; scenario.onActivity { host = it }
             permissions.forEach { assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(it)) }
             click(host, R.id.voice_route_question); question(host); click(host, R.id.voice_route_memory); memory(host)
+            until {
+                var measured = false
+                main { measured = listOf(R.id.voice_route_memory, R.id.voice_route_question).all { id ->
+                    val button = host.findViewById<Button>(id)
+                    button.width >= UiStyle.dp(host, 48) && button.height >= UiStyle.dp(host, 48)
+                } }
+                measured
+            }
+            main {
+                assertEquals(host.getString(R.string.voice_route_description,
+                    host.getString(R.string.voice_route_memory_label), host.getString(R.string.voice_route_ready)),
+                    host.findViewById<TextView>(R.id.voice_route_status).text.toString())
+            }
             permissions.forEach { assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(it)) }
             assertEquals(0, f.engine.calls.get()); noCapture(); grant()
             for (text in listOf("Неизвестная команда 89", "Запомни", "Найди в интернете: синтетический запрос")) {
