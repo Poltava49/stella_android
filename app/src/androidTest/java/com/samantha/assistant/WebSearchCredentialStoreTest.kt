@@ -72,6 +72,9 @@ class WebSearchCredentialStoreTest {
         success(store().replace("test-key".toCharArray()))
         val valid = file.readBytes()
         val variants = listOf(
+            valid.copyOf().also { ByteBuffer.wrap(it).putInt(4, 99) },
+            valid.copyOf().also { it[25] = (it[25].toInt() xor 1).toByte() },
+            valid.copyOf().also { ByteBuffer.wrap(it).putInt(17, 17) },
             valid.copyOf().also { it[16] = 0 },
             valid.copyOf().also { ByteBuffer.wrap(it).putLong(8, 99) },
             valid.copyOf().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() },
@@ -475,13 +478,15 @@ class WebSearchCredentialStoreTest {
                 syncParent = { parentSync++; actualDirectorySync(it) },
                 writeEnvelope = { stream, envelope ->
                     writes++
-                    val prefix = envelope.size / 2
-                    assertTrue(prefix > 0 && prefix < envelope.size)
-                    stream.write(envelope, 0, prefix)
-                    assertEquals(prefix.toLong(), f.fresh.length())
-                    stream.close()
-                    try { stream.write(envelope, prefix, envelope.size - prefix) }
-                    catch (failure: java.io.IOException) { actualIoFailure = true; throw failure }
+                    stream.use { ownedStream ->
+                        val prefix = envelope.size / 2
+                        assertTrue(prefix > 0 && prefix < envelope.size)
+                        ownedStream.write(envelope, 0, prefix)
+                        assertEquals(prefix.toLong(), f.fresh.length())
+                        ownedStream.close()
+                        try { ownedStream.write(envelope, prefix, envelope.size - prefix) }
+                        catch (failure: java.io.IOException) { actualIoFailure = true; throw failure }
+                    }
                 })
             val input = "replacement-synthetic".toCharArray()
             assertSame(CredentialResult.Failure, if (delete) broken.delete() else broken.replace(input))
