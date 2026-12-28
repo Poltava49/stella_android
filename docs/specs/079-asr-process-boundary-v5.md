@@ -2,7 +2,7 @@
 
 ## Назначение и версии
 
-S79 v5.0 DRAFT. [Issue79](https://github.com/Poltava49/stella_android/issues/79), родитель59.
+S79 v5.1 DRAFT. [Issue79](https://github.com/Poltava49/stella_android/issues/79), родитель59.
 База `34d4f6ee94234b6cdea6e8954c72d86a210dd694`. Автор: asr_process_v5_writer;
 архитектор/интегратор: root; тестировщик: asr_process_v5_test_planner;
 независимый ревьюер: asr_process_v5_precode_reviewer. Разработчики назначаются после принятия документов.
@@ -118,7 +118,7 @@ life{kind,label,pid,uid,process,startedBefore}
 decode{kind,label,index,started,returned,completed,text,sha,pcmWiped}
 death{kind,label,pid,exitAck,unbound,originalBinderDied}
 error{kind,label,stage,category}
-summary{kind,outcome,decodesStarted,decodesCompleted,livesCompleted,cleanupKnown,limits}
+summary{kind,outcome,decodesStarted,decodesCompleted,livesCompleted,cleanupKnown,elapsedMs,limits}
 ```
 
 kind соответствующий literal;label P/Q/R,error.label может null до P. Integers/booleans strict;
@@ -130,6 +130,8 @@ decode counters — общий terminal aggregate snapshot reply,не per-return
 Stage: gates/assets/bind/status/decode/exit/unbind/death/emit/cleanup.
 Category: schema/integrity/access/protocol/timeout/decode/cleanup/other. Первичная error сохраняется.
 summary.limits literal `Finite public process contrast; cause UNKNOWN; no product fix`.
+summary.elapsedMs — фактический nonnegative integer elapsedRealtime delta от before-P-bind до summary,
+не capped; elapsedMs>=120000 означает INVALID. Per-await limits проверяются source и non-native tests.
 Summary counters фактические aggregates;livesCompleted observed original deaths;
 cleanupKnown true только normal returns/wipes и все требуемые смерти.
 Success order header,lifeP,decodeP1,decodeP2,deathP,lifeQ,decodeQ1,deathQ,lifeR,decodeR1,deathR,summary.

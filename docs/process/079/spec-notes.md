@@ -1,4 +1,4 @@
-# #79: источники S79 v5.0
+# #79: источники S79 v5.1
 
 DRAFT,автор asr_process_v5_writer,база `34d4f6ee94234b6cdea6e8954c72d86a210dd694`.
 Только документы;код/build/native run/CI не выполнялись. Контракт [S79](../../specs/079-asr-process-boundary-v5.md).
