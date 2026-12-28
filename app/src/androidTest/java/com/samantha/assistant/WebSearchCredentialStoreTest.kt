@@ -407,4 +407,196 @@ class WebSearchCredentialStoreTest {
         }
     }
 
+    private inner class OwnedFault {
+        val name = UUID.randomUUID().toString()
+        val keyAlias = "samantha.websearch.test.fault.$name"
+        val base = File(context.noBackupFilesDir, "web-fault-$name")
+        val fresh = File(base.path + ".new")
+        val backup = File(base.path + ".bak")
+        fun actual() = AndroidWebSearchCredentialStore(context, base, keyAlias)
+        fun baseline(): ByteArray {
+            assertEquals(1L, success(actual().replace("owned-synthetic-key".toCharArray())).revision)
+            return base.readBytes()
+        }
+        fun unchanged(prior: ByteArray) {
+            assertArrayEquals(prior, base.readBytes())
+            val state = success(actual().status())
+            assertTrue(state.configured); assertEquals(1L, state.revision)
+            var calls = 0
+            assertSame(Outcome.Empty, actual().readForRevision(1) { chars ->
+                calls++; assertTrue(chars.contentEquals("owned-synthetic-key".toCharArray())); Outcome.Empty
+            })
+            assertEquals(1, calls)
+        }
+        fun cleanup() {
+            var failure: Throwable? = null
+            fun attempt(action: () -> Unit) {
+                try { action() } catch (problem: Throwable) {
+                    if (failure == null) failure = problem else failure!!.addSuppressed(problem)
+                }
+            }
+            for (path in listOf(base, fresh, backup)) attempt {
+                if (path.isDirectory) {
+                    val marker = File(path, "owned-marker")
+                    if (marker.exists()) check(marker.delete()) { "Owned marker cleanup failed" }
+                }
+                if (path.exists()) check(path.delete()) { "Owned path cleanup failed" }
+            }
+            attempt {
+                val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                if (keys.containsAlias(keyAlias)) keys.deleteEntry(keyAlias)
+                check(!keys.containsAlias(keyAlias)) { "Owned alias cleanup failed" }
+            }
+            failure?.let { throw it }
+        }
+    }
+    private fun ownedFault(block: (OwnedFault) -> Unit) {
+        val fixture = OwnedFault()
+        var primary: Throwable? = null
+        try { block(fixture) } catch (failure: Throwable) { primary = failure; throw failure }
+        finally {
+            try { fixture.cleanup() } catch (cleanup: Throwable) {
+                if (primary == null) throw cleanup else primary.addSuppressed(cleanup)
+            }
+        }
+    }
+    private fun actualDirectorySync(directory: File) {
+        val descriptor = android.system.Os.open(directory.path,
+            android.system.OsConstants.O_RDONLY or android.system.OsConstants.O_DIRECTORY, 0)
+        try { android.system.Os.fsync(descriptor) } finally { android.system.Os.close(descriptor) }
+    }
+    @Test fun actualMidstreamClosedDescriptorWriteFailsReplaceAndDeleteWithoutCommit() {
+        for (delete in listOf(false, true)) ownedFault { f ->
+            val prior = f.baseline()
+            var writes = 0; var dataSync = 0; var parentSync = 0; var actualIoFailure = false
+            val broken = AndroidWebSearchCredentialStore(context, f.base, f.keyAlias,
+                syncFile = { dataSync++; it.sync() },
+                syncParent = { parentSync++; actualDirectorySync(it) },
+                writeEnvelope = { stream, envelope ->
+                    writes++
+                    val prefix = envelope.size / 2
+                    assertTrue(prefix > 0 && prefix < envelope.size)
+                    stream.write(envelope, 0, prefix)
+                    assertEquals(prefix.toLong(), f.fresh.length())
+                    stream.close()
+                    try { stream.write(envelope, prefix, envelope.size - prefix) }
+                    catch (failure: java.io.IOException) { actualIoFailure = true; throw failure }
+                })
+            val input = "replacement-synthetic".toCharArray()
+            assertSame(CredentialResult.Failure, if (delete) broken.delete() else broken.replace(input))
+            if (!delete) assertTrue(input.all { it == '\u0000' })
+            assertTrue(actualIoFailure); assertEquals(1, writes)
+            assertEquals(0, dataSync); assertEquals(0, parentSync)
+            assertFalse(f.fresh.exists()); assertFalse(f.backup.exists())
+            f.unchanged(prior)
+        }
+    }
+    @Test fun actualNonemptyRenameTargetFailsReplaceAndDeleteWithoutRollbackClaim() {
+        for (delete in listOf(false, true)) ownedFault { f ->
+            f.baseline()
+            var writes = 0; var dataSync = 0; var parentSync = 0
+            val broken = AndroidWebSearchCredentialStore(context, f.base, f.keyAlias,
+                syncFile = { descriptor ->
+                    dataSync++; descriptor.sync()
+                    assertTrue(f.base.delete()); assertTrue(f.base.mkdir())
+                    File(f.base, "owned-marker").writeText("obstacle")
+                }, syncParent = { parentSync++; actualDirectorySync(it) },
+                writeEnvelope = { stream, bytes -> writes++; stream.write(bytes) })
+            val input = "replacement-synthetic".toCharArray()
+            assertSame(CredentialResult.Failure, if (delete) broken.delete() else broken.replace(input))
+            if (!delete) assertTrue(input.all { it == '\u0000' })
+            assertEquals(1, writes); assertEquals(1, dataSync); assertEquals(1, parentSync)
+            assertTrue(f.base.isDirectory); assertTrue(File(f.base, "owned-marker").isFile)
+            // AtomicFile.openRead may clean its own leftover .new even when base is an obstacle.
+            assertTrue(!f.fresh.exists() || f.fresh.isFile)
+            assertSame(CredentialResult.Failure, f.actual().status())
+            assertTrue(!f.fresh.exists() || f.fresh.isFile)
+            assertTrue(f.base.isDirectory)
+            // The fixture intentionally destroyed base: no old-state or committed-revision claim.
+        }
+    }
+    @Test fun actualPostDirectorySyncTamperFailsAuthenticatedReadbackForReplaceAndDelete() {
+        for (delete in listOf(false, true)) ownedFault { f ->
+            f.baseline()
+            var writes = 0; var dataSync = 0; var parentSync = 0; var seamReturned = false
+            val broken = AndroidWebSearchCredentialStore(context, f.base, f.keyAlias,
+                syncFile = { dataSync++; it.sync() },
+                syncParent = { directory ->
+                    parentSync++; actualDirectorySync(directory)
+                    val bytes = f.base.readBytes()
+                    bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
+                    f.base.writeBytes(bytes)
+                    seamReturned = true
+                }, writeEnvelope = { stream, bytes -> writes++; stream.write(bytes) })
+            val input = "replacement-synthetic".toCharArray()
+            assertSame(CredentialResult.Failure, if (delete) broken.delete() else broken.replace(input))
+            if (!delete) assertTrue(input.all { it == '\u0000' })
+            assertTrue(seamReturned); assertEquals(1, writes); assertEquals(1, dataSync); assertEquals(1, parentSync)
+            val tampered = f.base.readBytes()
+            assertSame(CredentialResult.Failure, f.actual().status())
+            assertArrayEquals(tampered, f.base.readBytes())
+            assertEquals(1, writes); assertEquals(1, dataSync); assertEquals(1, parentSync)
+        }
+    }
+    @Test fun actualReadCallbackThrowIdentityAndCancelledWipeRetainedNonemptyArrays() {
+        for (throws in listOf(true, false)) ownedFault { f ->
+            val prior = f.baseline()
+            var retained: CharArray? = null
+            var calls = 0
+            val chosen = IllegalStateException("controlled callback")
+            var observed: Throwable? = null
+            var outcome: Outcome? = null
+            try {
+                outcome = f.actual().readForRevision(1) { chars ->
+                    calls++; assertTrue(chars.isNotEmpty()); retained = chars
+                    if (throws) throw chosen else Outcome.Cancelled
+                }
+            } catch (failure: Throwable) { observed = failure }
+            assertEquals(1, calls)
+            assertTrue(checkNotNull(retained).isNotEmpty())
+            assertTrue(checkNotNull(retained).all { it == '\u0000' })
+            if (throws) { assertSame(chosen, observed); assertNull(outcome) }
+            else { assertNull(observed); assertSame(Outcome.Cancelled, outcome) }
+            f.unchanged(prior)
+        }
+    }
+    @Test fun exactMalformed4095And4096AndOversize4097NeverMutateFileOrAlias() {
+        for (size in listOf(4095, 4096, 4097)) ownedFault { f ->
+            f.baseline()
+            val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val aliasBefore = keys.getKey(f.keyAlias, null)
+            val invalid = ByteArray(size) { 0x7f.toByte() }
+            f.base.writeBytes(invalid)
+            assertEquals(size.toLong(), f.base.length())
+            assertSame(CredentialResult.Failure, f.actual().status())
+            val input = "replacement-synthetic".toCharArray()
+            assertSame(CredentialResult.Failure, f.actual().replace(input))
+            assertTrue(input.all { it == '\u0000' })
+            assertSame(CredentialResult.Failure, f.actual().delete())
+            var calls = 0
+            val result = f.actual().readForRevision(1) { calls++; Outcome.Empty }
+            assertTrue(result is Outcome.Failure)
+            assertEquals(com.samantha.core.WebSearchController.Code.CredentialStorageError, (result as Outcome.Failure).code)
+            assertEquals(0, calls); assertArrayEquals(invalid, f.base.readBytes())
+            assertTrue(keys.containsAlias(f.keyAlias)); assertEquals(aliasBefore, keys.getKey(f.keyAlias, null))
+            assertFalse(f.fresh.exists()); assertFalse(f.backup.exists())
+        }
+    }
+    @Test fun nonemptyTemporaryDirectoryRejectsStartWriteSeparatelyFromMidstreamFault() {
+        for (delete in listOf(false, true)) ownedFault { f ->
+            val prior = f.baseline()
+            assertTrue(f.fresh.mkdir()); File(f.fresh, "owned-marker").writeText("obstacle")
+            var writes = 0; var syncs = 0
+            val broken = AndroidWebSearchCredentialStore(context, f.base, f.keyAlias,
+                syncFile = { syncs++; it.sync() }, syncParent = { syncs++; actualDirectorySync(it) },
+                writeEnvelope = { stream, bytes -> writes++; stream.write(bytes) })
+            val input = "replacement-synthetic".toCharArray()
+            assertSame(CredentialResult.Failure, if (delete) broken.delete() else broken.replace(input))
+            if (!delete) assertTrue(input.all { it == '\u0000' })
+            assertEquals(0, writes); assertEquals(0, syncs)
+            assertTrue(File(f.fresh, "owned-marker").isFile)
+            f.unchanged(prior)
+        }
+    }
+
 }
