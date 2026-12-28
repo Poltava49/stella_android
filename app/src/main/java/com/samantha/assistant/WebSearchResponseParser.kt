@@ -19,14 +19,25 @@ internal class WebSearchResponseParser {
         try {
             val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
-            var quoted = false; var escaped = false
+            var quoted = false; var escaped = false; var unicodeDigits = 0
             for ((index, c) in text.withIndex()) {
                 if (index % 4096 == 0) check()
                 if (quoted) {
                     if (c.code < 0x20) throw Invalid()
-                    if (escaped) escaped = false else if (c == '\\') escaped = true else if (c == '"') quoted = false
+                    if (unicodeDigits > 0) {
+                        if (c !in '0'..'9' && c !in 'a'..'f' && c !in 'A'..'F') throw Invalid()
+                        unicodeDigits--
+                    } else if (escaped) {
+                        when (c) {
+                            '"', '\\', '/', 'b', 'f', 'n', 'r', 't' -> Unit
+                            'u' -> unicodeDigits = 4
+                            else -> throw Invalid()
+                        }
+                        escaped = false
+                    } else if (c == '\\') escaped = true else if (c == '"') quoted = false
                 } else if (c == '"') quoted = true
             }
+            if (quoted || escaped || unicodeDigits != 0) throw Invalid()
             var tokens = 0
             fun token() { check(); if (++tokens > 4096) throw Limit() }
             fun string(value: String): String {

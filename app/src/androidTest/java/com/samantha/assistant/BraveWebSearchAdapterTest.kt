@@ -233,6 +233,23 @@ class BraveWebSearchAdapterTest {
         }
     }
     @Test fun malformedJsonAndNestedUnknownTraversalHaveLiteralOracles() {
+        // JSON escape grammar is checked even in ignored values and property names.
+        for (text in listOf(
+            """{"type":"search","x":"\"\\\/\b\f\n\r\t\u0041\uD83D\uDE00"}""",
+            """{"t\u0079pe":"search","x":{"a\u0062":["\u0061"]}}""")) assertSame(C.Outcome.Empty, parse(text))
+        val paired = parse("""{"type":"search","web":{"results":[{"title":"\u0041\uD83D\uDE00","url":"https://example.com"}]}}""") as C.Outcome.Success
+        assertEquals("A😀", paired.items.single().title)
+        for (text in listOf(
+            """{"type":"search","x":"\v"}""",
+            """{"type":"search","x":"\x41"}""",
+            """{"type":"search","x":"\u12xz"}""",
+            """{"type":"search","x":"\u１２３４"}""",
+            """{"type":"search","bad\q":null}""",
+            """{"type":"search","x":{"bad\u12":null}}""",
+            """{"type":"search","x":[{"ignored":"\q"}]}""",
+            "{\"type\":\"search\",\"x\":\"" + "\\",
+            "{\"type\":\"search\",\"x\":\"\\u",
+            "{\"type\":\"search\",\"x\":\"\\u123")) error(C.Code.InvalidResponse, parse(text))
         for (suffix in listOf("\"\\q\"", "01", "1.", "+1", "NaN", "[", "{", "\"unterminated"))
             error(C.Code.InvalidResponse, parse("{\"type\":\"search\",\"x\":$suffix}"))
         for (text in listOf(
