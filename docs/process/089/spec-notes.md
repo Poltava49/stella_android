@@ -2,7 +2,7 @@
 
 ## Версия и статус
 
-Спецификация [089-unified-voice.md](../../specs/089-unified-voice.md) 1.1.
+Спецификация [089-unified-voice.md](../../specs/089-unified-voice.md) 1.2.
 База `c147dd263406bd2d55f8b191e0856eebf0076327`. Writer
 `/root/unified89_writer`; root — архитектор/интегратор. NOT ACCEPTED до
 независимого плана и precode review; продуктовый код не написан в этом worktree.
@@ -72,3 +72,27 @@ source audit каждого predicate и полного call chain для эти
 stop/unsubscribe и удаления панели, чтобы его periodic refresh не переживал
 замену. Старый controller не получает последующий resume/refresh. Поведение
 single-controller, очистки контекста и синхронных guards не ослаблено.
+
+## Корректирующая версия 1.2
+
+Writer повторно прочитал инструкции technical-writer на базе
+`ca81f5a6daca6960ffd7a4076625b29677cd24ad` и оба независимых runtime-failure
+reports. Этот worktree меняет только спецификацию и notes. CI52307431198/1
+остаётся FAILED253/9; новые16PASS не разрешают merge.
+
+R89-01/T89-R01: восемь пустых legacy PNG конфликтуют с always-secure host и
+прежним запретом новой подготовки screenshots. Сохранён production always-secure;
+разрешена лишь узкая androidTest synthetic подготовка четырёх helpers с точной
+таблицей имён/показанного текста, secure-before, try/finally restore и secure-after.
+Оригинальные assertions и требования настоящего непустого PNG сохраняются.
+Точный системный errno не заявляется установленным.
+
+R89-02/T89-R02: исходный VoiceAdmissionTraceTest требует CONNECTING при MEMORY
+Activity-only pressure. Предыдущее обобщение S89/нового CASE013 этому противоречило.
+Версия1.2 сохраняет legacy oracle и Application cleanup; QUESTION Activity
+pressure сохраняет строгую отмену. Политика определяется текущим маршрутом,
+не initial extra/ever-question. Оба направления switch проверяются отдельно.
+Это восстановление точного старого контракта, не снижение guard.
+
+До исправления кода tester обновляет план, reviewer принимает новые exact pins.
+Прежняя precode-приёмка и runtime16PASS не заменяют эту процедуру. ASUS OPEN.

@@ -1,4 +1,4 @@
-# Единый голосовой экран — спецификация 1.1
+# Единый голосовой экран — спецификация 1.2
 
 ## Назначение и версии
 
@@ -7,7 +7,7 @@ Issue [#89](https://github.com/Poltava49/stella_android/issues/89). База —
 `/root/unified89_writer`, архитектор и интегратор — `root`. Инструкции роли,
 инструменты и [передача](../../agents/templates/handoff.md) прочитаны на этой базе.
 Отдельные tester и reviewer назначаются интегратором во внешнем журнале.
-Спецификация 1.1 подготовлена до кода; это **не принятие и не runtime PASS**.
+Спецификация 1.2 подготовлена до кода; это **не принятие и не runtime PASS**.
 План отдельного тестировщика будет в `docs/process/089/test-plan.md`.
 Точные коммиты и SHA-256 байтов документов, независимое решение и разрешение кода
 хранятся вне принимаемого коммита. [Архитектурные решения](../process/089/spec-notes.md).
@@ -125,10 +125,11 @@ MEMORY: этот host теперь может стать question без пер�
 согласие не сохраняются в Bundle, Intent, notification, логах или новых файлах.
 После recreation начальное назначение снова определяется только фиксированным
 entry extra; никакие private данные или consent не восстанавливаются.
-Новые production/debug обходы FLAG_SECURE для снимков запрещены.
+Новые production/debug обходы FLAG_SECURE для снимков запрещены. Узкое
+instrumentation-only исключение для synthetic fixtures задано ниже.
 
-onStop/recreation, потеря прав, lock, новая диктовка, Stop и значимое давление памяти
-отзывают текущий контекст и речь. Для question-ветки сохраняются все более строгие
+onStop/recreation, потеря прав, lock, новая диктовка и Stop отзывают текущий
+контекст и речь. Давление памяти следует точной матрице совместимости ниже. Для question-ветки сохраняются все более строгие
 существующие guards #27/#49, включая pause/focus для полного чтения и trim/low memory.
 Переход question→memory не возвращает уже очищенный личный контекст. Ссылки на
 private String снимаются; физическое обнуление JVM String не обещается.
@@ -143,8 +144,8 @@ private String снимаются; физическое обнуление JVM S
 | AC-03 | Из того же host допустимый выбор LOCAL_QUESTION удаляет memory controller/старый review. Новый вопрос редактируется и отправляет ровно текущую правку после отдельного tap. Командоподобный вопрос не меняет память; duplicate callback/tap не создают второй запрос. | Existing injected LLM engine, exact input/counters и repository before/after; один Activity identity, старые UI ID. Без настоящего native. |
 | AC-04 | После fake LLM answer чтение требует нового выбранного headset и full-speech consent. До confirm driver0; cancel driver0; confirm читает exact answer. Общий Stop останавливает собственную речь/сессию и убирает текст; старое согласие не повторяется. | Fake FullSpeechEnvironment и production consent UI; counters/ack/latches без sleep как барьера. Для памяти короткое сообщение отдельно от полного чтения; полный текст остаётся в MemoryActivity. |
 | AC-05 | Busy capture/ASR/memory worker/LLM/TTS/cleanup/quarantine, lock, inactive host или modal отклоняют смену без изменения route/owner/панели и без allocations. Повторный выбор текущего режима — no-op. Без разрешений idle switch пассивен. | Независимая матрица причин по разделу ниже; synchronous retained performClick и state/counters для управляемых случаев. Existing fake leases/latches, без новых bypass/reset. |
-| AC-06 | Idle switch, Stop, permission loss, lock, onStop/recreation и memory pressure отзывают старый context. Stale ASR/LLM callbacks и held action buttons не показывают текст, не пишут, не генерируют и не говорят. Новая сессия остаётся возможной после подтверждённого cleanup. | Событийные UI/lifecycle tests, captured old refs/generations, assertions до/после late delivery; FLAG_SECURE/view-state/autofill/source audit. Реальные повреждённые storage или native не запускаются. |
-| AC-07 | Старые direct entries и IDs, оба старых маршрута, границы прав/модальности/лимиты сохраняются. UI показывает выбранный режим текстом, доступный Stop и объяснение недоступности; офлайн нет сетевых вызовов. | Source diff + relevant unchanged UI tests и новые checks accessibility labels/48dp/selection/negative route. Старые test oracles, pins и workflow не меняются. |
+| AC-06 | Idle switch, Stop, permission loss, lock и onStop/recreation отзывают старый context; memory pressure следует матрице ниже. Stale ASR/LLM callbacks и held action buttons не показывают текст, не пишут, не генерируют и не говорят. Новая сессия остаётся возможной после подтверждённого cleanup. | Событийные UI/lifecycle tests, captured old refs/generations, assertions до/после late delivery; FLAG_SECURE/view-state/autofill/source audit. Реальные повреждённые storage или native не запускаются. |
+| AC-07 | Старые direct entries и IDs, оба старых маршрута, границы прав/модальности/лимиты сохраняются. UI показывает выбранный режим текстом, доступный Stop и объяснение недоступности; офлайн нет сетевых вызовов. | Source diff + relevant legacy UI tests с неизменными assertions и разрешённой test-only подготовкой снимков и новые checks accessibility labels/48dp/selection/negative route. Старые test oracles, pins и workflow не меняются. |
 | AC-08 | Exact candidate SHA прошёл независимые проверки, обязательные local checks и собственный CI; ревью того же SHA. Срез и незакрытые зависимости описаны отдельно. | Exact SHA, raw XML/log/hash и reviewer receipt. Первичный #88/main FAIL сохраняется; failed required suite блокирует итог, PASS новых кейсов не равен целому MVP. ASUS OPEN. |
 
 ## Уточнение доказательств AC-05 в версии 1.1
@@ -164,6 +165,76 @@ OPEN для аппаратной приёмки. Не добавлять hooks, 
 device-policy операции или weakening guards ради изоляции этих состояний.
 План и итоговый отчёт явно различают runtime, source-audit и аппаратное OPEN;
 общая программная приёмка этого среза не выдаётся за полную аппаратную приёмку.
+
+## Корректирующий контракт 1.2 до исправления кода
+
+Exact candidate `ca81f5a6daca6960ffd7a4076625b29677cd24ad`, CI52307431198/1:
+253tests/9failures/0errors/0skips; новые16PASS не означают PASS candidate.
+Writer прочитал независимые внешние reports
+`89-ca81f5a-reviewer-runtime-failure.json` и
+`89-ca81f5a-tester-runtime-failure.json`. Восемь legacy PNG пусты; pressure oracle
+получил CANCELLED вместо CONNECTING. Точный screencap errno и конкретная строка
+runtime-цикла неизвестны. Это не приписывается ASR59, parser84 или #88.
+
+Сохранение legacy контрактов имеет приоритет над прежним обобщением давления
+на весь host и буквальным запретом любой новой screenshot подготовки.
+CONNECTING, PNG assertions и старые guards не ослабляются. Исправление требует
+нового независимого принятия точных версий спецификации и плана до кода.
+
+### Давление памяти: точная совместимость
+
+Давление — onLowMemory либо onTrimMemory(level>=TRIM_MEMORY_RUNNING_LOW).
+При меньшем trim этот путь не добавляет отмену.
+
+| Источник | Текущий маршрут | Требование |
+| --- | --- | --- |
+| Application-global | MEMORY или LOCAL_QUESTION | Прежний глобальный cleanup/cancellation тяжёлых этапов сохраняется. |
+| Activity-only | MEMORY | Не вызывать cancelAndClear только из-за pressure. Retained reservation остаётся CONNECTING; не требуется новое очищение review от одного локального callback. |
+| Activity-only | LOCAL_QUESTION | Прежняя строгая отмена/очистка question сохраняется; retained reservation становится CANCELLED. |
+
+Назначение здесь **текущее**, не initial Intent и не ever-question history.
+MEMORY→QUESTION даёт question guard; QUESTION→MEMORY даёт memory guard.
+Старая question-сессия уже отозвана switch и не возвращается. Не вводить sticky
+pressure-policy. FLAG_SECURE/no-private-state остаются для всего host независимо
+от истории; lock/permissions/onStop/Stop guards неизменны. Старый
+VoiceAdmissionTraceTest oracle CONNECTING менять нельзя. Новые CASE013/AC-06
+pressure checks проверяют эту матрицу и оба направления switch, а не всеобщую
+Activity-only отмену MEMORY.
+
+### Узкая синтетическая подготовка screenshots
+
+Production VoiceInputActivity всегда FLAG_SECURE, включая debug. Разрешено только
+изменение androidTest screenshot helpers AssistUiTest, SpeechUiTest,
+VoiceInputUiTest и VoiceMemoryUiTest по существующему образцу VoiceQuestionUiTest.
+Никаких app/debug UI, Intent, manifest или production API обходов. Existing
+VoiceQuestionUiTest сохраняет свой ограниченный helper.
+
+| Helper: разрешённое имя | Точное разрешённое private содержимое MEMORY host |
+| --- | --- |
+| AssistUiTest: assistant-voice-stopped.png | Пустые transcript/argument/results. assistant-settings.png не требует изменения secure-флага чужого окна. |
+| VoiceInputUiTest: voice-empty.png, voice-no-headset.png | Пустые transcript/argument/results. |
+| SpeechUiTest: speech-saved-no-headset.png | Transcript «Запомни: Проверить фильтр в тестовой заметке.», argument «Проверить фильтр в тестовой заметке.», results пусты. |
+| SpeechUiTest: speech-search-no-headset.png | Transcript «Моя память: фильтр», argument «фильтр», единственный result «Проверить фильтр в тестовой заметке.». |
+| VoiceMemoryUiTest: voice-review-note.png, voice-note-saved.png | Transcript «Запомни: Купить фильтр для воды.», argument «Купить фильтр для воды.», results пусты. |
+| VoiceMemoryUiTest: voice-memory-results.png | Transcript «Моя память: ФИЛЬТР», argument «ФИЛЬТР», единственный result «Купить фильтр для воды.». |
+| VoiceMemoryUiTest: voice-unsupported.png | Transcript «Запомни:», argument/results пусты. |
+
+До снятия флага helper синхронно подтверждает debug target, точный resumed
+VoiceInputActivity, MEMORY route, разрешённое имя и всё private содержимое
+по таблице: transcript, argument, список result child texts; question input/answer
+отсутствуют. Status/labels содержат только ожидаемые resource strings, не
+произвольный private текст. Проверки equals, не общий prefix/contains allowlist.
+Проверяется исходный FLAG_SECURE; затем только окно этого Activity временно
+очищает флаг на время существующего screencap. try/finally гарантирует добавление
+FLAG_SECURE при любой ошибке; после восстановления требуется assert secure.
+Новые имена, реальные данные и произвольные payloads не разрешены.
+
+Оригинальные screenshot вызовы, viewport setup, file names и все assertions
+успеха/размера/PNG signature/ненулевых dimensions сохраняются. Нельзя подменять
+изображение, принимать пустой файл, skip снимок/тест либо подавлять ошибку ради PASS.
+Подготовка не снимает consent, не запускает действие и не меняет repository.
+Новый запуск — только для исправленного SHA после принятого контракта/плана;
+прежние RED evidence остаются FAILED.
 
 ## Независимая проверка и откат
 
