@@ -262,10 +262,24 @@ class WebSearchProductUiTest {
             val c = fixture()
             ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
                 scenario.onActivity { it.bindForTest(c) }; ready(c)
+                scenario.onActivity { assertTrue(it.findViewById<EditText>(R.id.web_query).requestFocus()) }
+                // A resumed Activity alone does not mean InputMethodManager serves its editor yet.
+                webEventually {
+                    var served = false
+                    if (scenario.state == androidx.lifecycle.Lifecycle.State.RESUMED) scenario.onActivity {
+                        val field = it.findViewById<EditText>(R.id.web_query)
+                        served = it.hasWindowFocus() && field.isAttachedToWindow && field.isShown &&
+                            field.isFocused && it.getSystemService(InputMethodManager::class.java).isActive(field)
+                    }
+                    served
+                }
                 scenario.onActivity {
                     val field = it.findViewById<EditText>(R.id.web_query)
-                    field.requestFocus()
-                    it.getSystemService(InputMethodManager::class.java).showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+                    val input = it.getSystemService(InputMethodManager::class.java)
+                    assertTrue("IME editor must remain served at the single show request",
+                        it.hasWindowFocus() && field.isAttachedToWindow && field.isShown &&
+                            field.isFocused && input.isActive(field))
+                    input.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
                 }
                 webEventually {
                     var visible = false
