@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.*
+import android.os.Process
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CountDownLatch
@@ -28,6 +29,7 @@ class AsrProcessBoundaryProbeTest {
         val thread = HandlerThread("asr-process-v5-replies").apply { start() }
         val startedAt = SystemClock.elapsedRealtime()
         var starts = 0; var completed = 0; var deaths = 0
+        var errorEmitted = false
         var active: Life? = null
         val texts = ArrayList<String>()
         val pids = HashSet<Int>()
@@ -80,6 +82,7 @@ class AsrProcessBoundaryProbeTest {
         } catch (_: Throwable) {
             firstFailure.compareAndSet(null, "invalid")
             trace.emit("error", mapOf("label" to active?.label, "stage" to "cleanup", "category" to "other"), true)
+            errorEmitted = true
         } finally {
             active?.let { life ->
                 try { life.retire(remaining(5000, true), { remaining(5000, true) }) } catch (_: Throwable) { }
@@ -98,6 +101,7 @@ class AsrProcessBoundaryProbeTest {
         val elapsed = SystemClock.elapsedRealtime() - startedAt
         val known = firstFailure.get() == null && !thread.isAlive && deaths == 3 && starts == 4 && completed == 4
         val outcome = AsrProcessBoundaryEvidence.classify(texts, known && elapsed < 120000)
+        if (outcome == "INVALID" && !errorEmitted) trace.emit("error", mapOf("label" to null, "stage" to "cleanup", "category" to "other"), true)
         trace.emit("summary", mapOf("outcome" to outcome, "decodesStarted" to starts, "decodesCompleted" to completed,
             "livesCompleted" to deaths, "cleanupKnown" to known, "elapsedMs" to elapsed,
             "limits" to "Finite public process contrast; cause UNKNOWN; no product fix"), true)
