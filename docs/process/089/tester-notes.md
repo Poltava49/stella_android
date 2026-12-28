@@ -1,25 +1,36 @@
-# Tester notes единого голосового экрана #89
+# Tester notes единого голосового экрана #89 — корректирующий план 1.1
 
-План [test-plan.md](test-plan.md) 1.0 подготовлен `/root/unified89_tester` до кода.
-Прочитаны инструкции, S89v1.0 и уточнённая S89v1.1 writer commit
-2273c9d48d0e1162c5b39469f216b9ce01846d7d. Продуктовый код, tests, builds, native,
-CI, API и credentials не тронуты. Это NOT EXECUTED / NOT ACCEPTED до отдельного review.
+Tester `/root/unified89_tester`, отдельный worktree `test/89-compatibility-plan`
+от `ca81f5a6daca6960ffd7a4076625b29677cd24ad`. Role INSTRUCTIONS/TOOLS и AGENTS
+перечитаны. Вход S89v1.2 writer361b6fe7c4b07f4c5fb7a3db991d8255a9e5546b:
+specSHA e4ed46c396ac8e05440499afcfc10c378947bcd84424a0fe3f7a7f40e5ce8026,
+notesSHA b9b2051a625ee1c2246f9ea9ea81b7db67aee3c5f49e7ca7379aaf6d4a37fe2f.
+Документы требуют отдельного независимого precode review. Это NOT EXECUTED.
 
-## Source audit исполнимости
+## Причина корректировки и согласованность
 
-- AlphaMemoryJourneyTest: launcher/lifecycle navigation, real memory и fake speech.
-- VoiceQuestionUiTest: completed DictationSession, fake store/Engine, existing
-  coordinator injection. Старый sleep loop не переносится в новые cases.
-- FullSpeechIndependentUiTest: production consent, fake driver/chunks/callbacks.
-- DictationCoordinator reserve/captureEnqueued/captureCleanupComplete удерживают lease
-  до queued cleanup ACK без микрофона/native decoder.
-- Existing ownership: controlled leases/quarantine в fresh process, без reset bypass.
-- Instance permissionReader доступен; lock-only platform bool seam отсутствует.
-  FullSpeechEnvironment.unlockedReader относится только к speech. Service snapshot
-  setter и memory worker/busy private. Root и S89v1.1 подтверждают EACH source predicate
-  + runtime representatives остальных причин без hooks/reflection/native/device policy.
-- Reviewer advisory: VoiceQuestionActions.stop сам не вызывает FullSpeechControls.onPause.
-  Только onPause снимает internal refresh. CASE-016 требует teardown до detach плюс
-  runtime held-buttons/late-callback отрицания. Новый production hook запрещён.
+Лично проверены original RED ZIP/XML ca81:253unique/9failure/0error/0skip,16newPASS.
+Предыдущий source audit пропустил legacy screenshot setup и полную pressure guard
+матрицу. Ошибка признана в runtime failure report; старые отчёты/FAIL не переписываются.
+P1.1 меняет явно принятый план до зависимого кода, не угадывает flake.
 
-Все AC OPEN. Root получает exact plan commit/hashes; reviewer принимает документы.
+P1.1 сохраняет CASE001–017 и добавляет CASE018–020 для исправления, 20cases всего.
+CASE013 уточнён по legacy current-route pressure matrix; остальные admission/Stop/
+privacy/ownership ожидания сохраняются. Новая instrumentation подготовка ровно четырёх
+existing screenshot helpers не меняет старые9 failing assertions/oracles. Production
+всегда secure. New unified secure assertions не редактируются; только новый ошибочный
+P1.0 both-route pressure oracle приводится к S1.2 с прямым current-mode regression.
+
+Source whitelist:2assist (1settings),2speech,2voice,4memory=10имён;9voicehost.
+Raw RED имел8emptyvoicePNG; latent voice-note-saved не был достигнут после раннего
+отказа voice-review-note. План требует все9voicePNG плюс unchanged Settings branch.
+Exact private field expectations берутся из принятой таблицы S1.2, не prefix/wildcard.
+Question fields отсутствуют; перед clear исходный secure asserted, finally restore
+и assert на том же target Activity, даже при failure. Release/debug production bypass
+и настоящие данные запрещены. Source exception-path review обязателен.
+
+Прочие existing seams и boundaries из P1.0 сохраняются. Runtime/source guard matrix
+трёх недоступных predicates не заменяется новыми hooks/reflection/native.
+Старый trace matrix и новый переход QUESTION→MEMORY вместе доказывают currentmode,
+а не initial extra/ever-question. Все AC пока OPEN для нового corrective candidate.
+Никакого кода/tests/build/native/CI/API/credentials в этой docs-only работе нет.
