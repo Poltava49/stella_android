@@ -2,7 +2,7 @@
 
 ## Версия и статус
 
-Спецификация [089-unified-voice.md](../../specs/089-unified-voice.md) 1.0.
+Спецификация [089-unified-voice.md](../../specs/089-unified-voice.md) 1.1.
 База `c147dd263406bd2d55f8b191e0856eebf0076327`. Writer
 `/root/unified89_writer`; root — архитектор/интегратор. NOT ACCEPTED до
 независимого плана и precode review; продуктовый код не написан в этом worktree.
@@ -56,3 +56,19 @@ retained listeners, busy causes, cleanup и exact assertions. После нег�
 reviewer принимает точные версии до кода. Открытая работа — план, независимое
 принятие, реализация и проверки. В архитектурном выборе этой версии TBD нет;
 невозможность проверки оставляет соответствующий AC OPEN.
+
+## Уточнение 1.1 до кода
+
+Архитектор root запретил новые hooks/reflection/native/device-policy для изоляции
+service-only running, memory-worker-only busy и lock-only. Поведение AC-05 не
+меняется: все три причины по-прежнему запрещают switch. Независимый план требует
+source audit каждого predicate и полного call chain для этих состояний; остальные
+управляемые busy/quarantine/modal/inactive/permissions cases проверяются runtime
+через existing seams. Статический результат не называется runtime PASS;
+аппаратный lock остаётся OPEN. Изменённый способ проверки принимается заново
+отдельным reviewer с точными pin спецификации и плана до кода.
+
+Также явно уточнён teardown: старый question controller получает onPause до
+stop/unsubscribe и удаления панели, чтобы его periodic refresh не переживал
+замену. Старый controller не получает последующий resume/refresh. Поведение
+single-controller, очистки контекста и синхронных guards не ослаблено.

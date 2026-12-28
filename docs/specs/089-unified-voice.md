@@ -1,4 +1,4 @@
-# Единый голосовой экран — спецификация 1.0
+# Единый голосовой экран — спецификация 1.1
 
 ## Назначение и версии
 
@@ -7,7 +7,7 @@ Issue [#89](https://github.com/Poltava49/stella_android/issues/89). База —
 `/root/unified89_writer`, архитектор и интегратор — `root`. Инструкции роли,
 инструменты и [передача](../../agents/templates/handoff.md) прочитаны на этой базе.
 Отдельные tester и reviewer назначаются интегратором во внешнем журнале.
-Спецификация 1.0 подготовлена до кода; это **не принятие и не runtime PASS**.
+Спецификация 1.1 подготовлена до кода; это **не принятие и не runtime PASS**.
 План отдельного тестировщика будет в `docs/process/089/test-plan.md`.
 Точные коммиты и SHA-256 байтов документов, независимое решение и разрешение кода
 хранятся вне принимаемого коммита. [Архитектурные решения](../process/089/spec-notes.md).
@@ -68,7 +68,8 @@ ASR/LLM/TTS и полный MVP остаются OPEN. Предпочтение 
    контекст существующим lifecycle-путём; выбор не становится способом доступа.
 6. Допустимый switch сначала отзывает текущую DictationSession и очищает review,
    результаты, предложения речи и согласия прежнего назначения. Для старого
-   question controller выполняется stop/unsubscribe. Затем удаляется старая
+   question controller сначала выполняется onPause, затем stop/unsubscribe. Это
+   снимает его refresh callbacks до удаления панели. Затем удаляется старая
    панель действий и создаётся только controller нового назначения. В question
    режиме VoiceMemoryActions отсутствует: нет repository/исполнителя памяти.
    В memory режиме VoiceQuestionActions отсутствует: нет LLM subscription.
@@ -141,10 +142,28 @@ private String снимаются; физическое обнуление JVM S
 | AC-02 | MEMORY: review «Запомни: синтетическая заметка» не пишет до confirm; confirm/double tap дают одну заметку. Новый «Моя память: маркер» после confirm возвращает её без изменения. Unknown/Invalid/SearchWeb не вызывают LLM/сеть. | Один связный UI journey, real repository snapshots, existing synthetic DictationSession и fake speech. Negative cases с counters; никакого seed вместо save. |
 | AC-03 | Из того же host допустимый выбор LOCAL_QUESTION удаляет memory controller/старый review. Новый вопрос редактируется и отправляет ровно текущую правку после отдельного tap. Командоподобный вопрос не меняет память; duplicate callback/tap не создают второй запрос. | Existing injected LLM engine, exact input/counters и repository before/after; один Activity identity, старые UI ID. Без настоящего native. |
 | AC-04 | После fake LLM answer чтение требует нового выбранного headset и full-speech consent. До confirm driver0; cancel driver0; confirm читает exact answer. Общий Stop останавливает собственную речь/сессию и убирает текст; старое согласие не повторяется. | Fake FullSpeechEnvironment и production consent UI; counters/ack/latches без sleep как барьера. Для памяти короткое сообщение отдельно от полного чтения; полный текст остаётся в MemoryActivity. |
-| AC-05 | Busy capture/ASR/memory worker/LLM/TTS/cleanup/quarantine, lock, inactive host или modal отклоняют смену без изменения route/owner/панели и без allocations. Повторный выбор текущего режима — no-op. Без разрешений idle switch пассивен. | Независимая матрица каждой причины, synchronous retained performClick и state/counters. Existing fake leases/latches, без новых bypass/reset. |
+| AC-05 | Busy capture/ASR/memory worker/LLM/TTS/cleanup/quarantine, lock, inactive host или modal отклоняют смену без изменения route/owner/панели и без allocations. Повторный выбор текущего режима — no-op. Без разрешений idle switch пассивен. | Независимая матрица причин по разделу ниже; synchronous retained performClick и state/counters для управляемых случаев. Existing fake leases/latches, без новых bypass/reset. |
 | AC-06 | Idle switch, Stop, permission loss, lock, onStop/recreation и memory pressure отзывают старый context. Stale ASR/LLM callbacks и held action buttons не показывают текст, не пишут, не генерируют и не говорят. Новая сессия остаётся возможной после подтверждённого cleanup. | Событийные UI/lifecycle tests, captured old refs/generations, assertions до/после late delivery; FLAG_SECURE/view-state/autofill/source audit. Реальные повреждённые storage или native не запускаются. |
 | AC-07 | Старые direct entries и IDs, оба старых маршрута, границы прав/модальности/лимиты сохраняются. UI показывает выбранный режим текстом, доступный Stop и объяснение недоступности; офлайн нет сетевых вызовов. | Source diff + relevant unchanged UI tests и новые checks accessibility labels/48dp/selection/negative route. Старые test oracles, pins и workflow не меняются. |
 | AC-08 | Exact candidate SHA прошёл независимые проверки, обязательные local checks и собственный CI; ревью того же SHA. Срез и незакрытые зависимости описаны отдельно. | Exact SHA, raw XML/log/hash и reviewer receipt. Первичный #88/main FAIL сохраняется; failed required suite блокирует итог, PASS новых кейсов не равен целому MVP. ASUS OPEN. |
+
+## Уточнение доказательств AC-05 в версии 1.1
+
+Поведение и все причины запрета AC-05 неизменны. Для dictation reserve/pending
+cleanup, управляемых audio/inference leases, fake LLM/TTS, audio/inference
+quarantine, modal, inactive host и passive selection без permissions тестировщик
+задаёт детерминированные runtime checks через существующие seams.
+
+Отдельные состояния service-only running, memory-worker-only busy и lock-only
+не имеют независимого управляемого seam в текущем API. Для них обязательны
+независимый source audit каждого predicate и полного call chain до изменения
+route/controller, включая отсутствие обхода из retained button callback и
+сохранение прежнего cancellation/cleanup. Это статическое доказательство,
+не runtime PASS этих трёх случаев. Runtime lock/физическое устройство остаётся
+OPEN для аппаратной приёмки. Не добавлять hooks, reflection, native execution,
+device-policy операции или weakening guards ради изоляции этих состояний.
+План и итоговый отчёт явно различают runtime, source-audit и аппаратное OPEN;
+общая программная приёмка этого среза не выдаётся за полную аппаратную приёмку.
 
 ## Независимая проверка и откат
 
