@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <queries>
+        <package android:name="com.samantha.assistant.test" />
+    </queries>
+    <application>
+        <!-- Lint 31.10.1 reads this standalone overlay for startForeground calls.
+             Repeat the existing microphone service; no type or capability is added to the probe. -->
+        <service android:name=".AudioDiagnosticService" android:foregroundServiceType="microphone"
+            tools:replace="android:foregroundServiceType" />
+        <service android:name=".AsrProcessBoundaryProbeService" android:exported="false" android:process=":asrProcessV5" />
+    </application>
+</manifest>
