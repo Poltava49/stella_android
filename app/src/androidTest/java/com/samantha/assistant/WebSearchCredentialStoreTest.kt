@@ -76,6 +76,9 @@ class WebSearchCredentialStoreTest {
             valid.copyOf().also { it[25] = (it[25].toInt() xor 1).toByte() },
             valid.copyOf().also { ByteBuffer.wrap(it).putInt(17, 17) },
             valid.copyOf().also { it[16] = 0 },
+            valid.copyOf().also { it[16] = 2 },
+            valid.copyOf().also { ByteBuffer.wrap(it).putInt(21, 15) },
+            valid.copyOf().also { ByteBuffer.wrap(it).putInt(21, 16) },
             valid.copyOf().also { ByteBuffer.wrap(it).putLong(8, 99) },
             valid.copyOf().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() },
             valid + byteArrayOf(1), ByteArray(4097), byteArrayOf(1),
@@ -270,18 +273,36 @@ class WebSearchCredentialStoreTest {
             }
         }
     }
+    private fun cleanupAttempts(primary: Throwable? = null, actions: List<() -> Unit>) {
+        var failure = primary
+        for (action in actions) try { action() } catch (problem: Throwable) {
+            if (failure == null) failure = problem else if (failure !== problem) failure.addSuppressed(problem)
+        }
+        if (primary == null) failure?.let { throw it }
+    }
     private fun removeProbeFixtureOnly() {
         val probeFile = File(context.noBackupFilesDir, WebSearchStoreProbeService.FILE_NAME)
-        for (path in listOf(probeFile, File(probeFile.path + ".bak"), File(probeFile.path + ".new"))) {
-            assertTrue("Synthetic probe file cleanup failed", !path.exists() || path.delete())
-        }
-        val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        if (keys.containsAlias(WebSearchStoreProbeService.ALIAS)) keys.deleteEntry(WebSearchStoreProbeService.ALIAS)
-        assertFalse(keys.containsAlias(WebSearchStoreProbeService.ALIAS))
+        val paths = listOf(probeFile, File(probeFile.path + ".bak"), File(probeFile.path + ".new"))
+        cleanupAttempts(actions = paths.map { path ->
+            { assertTrue("Synthetic probe file cleanup failed", !path.exists() || path.delete()) }
+        } + listOf({
+            val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (keys.containsAlias(WebSearchStoreProbeService.ALIAS)) keys.deleteEntry(WebSearchStoreProbeService.ALIAS)
+            assertFalse(keys.containsAlias(WebSearchStoreProbeService.ALIAS))
+        }))
+    }
+    private fun closeProbeFixture(client: ProbeClient?, primary: Throwable?) {
+        // Stop, unbind/join, and owned-file cleanup are all attempted even if an earlier phase fails.
+        cleanupAttempts(primary, listOf(
+            { client?.stopForCleanup(); Unit },
+            { client?.close(); Unit },
+            { removeProbeFixtureOnly() },
+        ))
     }
     @Test fun actualProbeDeathNewPidPreservesKeyAndTombstoneWithoutReseeding() {
         val originalPid = android.os.Process.myPid()
         var client: ProbeClient? = null
+        var primary: Throwable? = null
         try {
             client = ProbeClient()
             val initial = client.request(WebSearchStoreProbeService.STATUS)
@@ -314,15 +335,12 @@ class WebSearchCredentialStoreTest {
             val next = client.request(WebSearchStoreProbeService.SEED)
             assertTrue(next.ok && next.configured); assertTrue(next.revision > tombstone.revision)
             assertEquals(originalPid, android.os.Process.myPid())
-        } finally {
-            client?.let { active ->
-                try { active.stopForCleanup() } finally { active.close() }
-                removeProbeFixtureOnly()
-            }
-        }
+        } catch (failure: Throwable) { primary = failure; throw failure }
+        finally { closeProbeFixture(client, primary) }
     }
     @Test fun probeClosedProtocolRejectsUnknownDataArgsObjAndMissingReplyWithoutMutation() {
         var client: ProbeClient? = null
+        var primary: Throwable? = null
         try {
             client = ProbeClient()
             val initial = client.request(WebSearchStoreProbeService.STATUS)
@@ -341,12 +359,8 @@ class WebSearchCredentialStoreTest {
             assertTrue(after.ok); assertEquals(WebSearchStoreProbeService.OK, after.error)
             assertEquals(initial.configured, after.configured); assertEquals(initial.revision, after.revision)
             assertEquals(initial.pid, after.pid)
-        } finally {
-            client?.let { active ->
-                try { active.stopForCleanup() } finally { active.close() }
-                removeProbeFixtureOnly()
-            }
-        }
+        } catch (failure: Throwable) { primary = failure; throw failure }
+        finally { closeProbeFixture(client, primary) }
     }
 
     @Test fun actualProbeAdmissionRejectsBusyBeforeWorkerReleaseWithoutFaultIpc() {
