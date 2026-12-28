@@ -461,8 +461,9 @@ class WebSearchCredentialStoreTest {
         }
     }
     private fun actualDirectorySync(directory: File) {
+        check(directory.isDirectory)
         val descriptor = android.system.Os.open(directory.path,
-            android.system.OsConstants.O_RDONLY or android.system.OsConstants.O_DIRECTORY, 0)
+            android.system.OsConstants.O_RDONLY, 0)
         try { android.system.Os.fsync(descriptor) } finally { android.system.Os.close(descriptor) }
     }
     @Test fun actualMidstreamClosedDescriptorWriteFailsReplaceAndDeleteWithoutCommit() {
