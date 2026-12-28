@@ -1,0 +1,58 @@
+# Решения по единому голосовому экрану #89
+
+## Версия и статус
+
+Спецификация [089-unified-voice.md](../../specs/089-unified-voice.md) 1.0.
+База `c147dd263406bd2d55f8b191e0856eebf0076327`. Writer
+`/root/unified89_writer`; root — архитектор/интегратор. NOT ACCEPTED до
+независимого плана и precode review; продуктовый код не написан в этом worktree.
+Точные commit/SHA-256 и решение находятся во внешнем журнале, не в самом документе.
+
+## Source audit и выбранные решения
+
+- HomeActivity уже открывает default VoiceInputActivity через «Сказать».
+  LocalAnswerActivity открывает ту же Activity с фиксированным EXTRA_LOCAL_QUESTION.
+  Текст через этот extra не передаётся.
+- VoiceInputActivity.onCreate выбирает один из VoiceMemoryActions/VoiceQuestionActions.
+  showProposal проверяет identity/права, обрабатывает Stop и направляет review
+  только выбранному controller. cancelAndClear отзывает owner и чистит actions.
+- VoiceMemoryActions.confirm запускает существующий MemoryCommandSession;
+  некомандный текст не исполняется и не идёт к LLM. Worker process-wide busy.
+  Старые held listeners имеют private owner и должны отклоняться после clear.
+- VoiceQuestionActions имеет scoped subscription и FullSpeechControls; clear/stop
+  снимают предложения и cancel own job. Начало subscription не запускает модель.
+  Его нельзя держать активным в memory режиме только ради выбора маршрута.
+- Spec027 запрещает память в question режиме. Поэтому выбрана lazy замена панели,
+  а не одновременное создание двух controller. Пока question выбран, memory
+  controller/repository не создаются; после выхода question unsubscribe обязателен.
+- Архитектор root подтвердил explicit selector, lazy replacement и синхронный
+  modal guard. Из допустимых вариантов выбрана **отмена смены при busy**:
+  сначала пользователь нажимает Stop, затем ждёт существующий cleanup и выбирает
+  другой маршрут. Нет ожидания неизвестного cleanup внутри switch и pending switch.
+- Две кнопки маршрута предпочтительнее Spinner/авторазбора: фиксированный выбор
+  без late selection callbacks, без Unknown→LLM и без переноса private transcript.
+  Selector располагается до capture. Текстовый selected-state доступен TalkBack.
+- Усиление FLAG_SECURE/no saved private state относится ко всему unified host:
+  исходный memory экземпляр теперь может стать question без recreation.
+  Это не разрешает новый screenshot bypass и не меняет другие Activity.
+- Память озвучивает существующий generic Saved/SearchCount; полное чтение заметки
+  остаётся в MemoryActivity. FullSpeech consent локального ответа сохраняется.
+  Срез не обещает автоматический голосовой ответ сразу после распознавания.
+
+## Ограничения и передача
+
+Главный product gap — единый доступный из Home маршрут с выбором назначения,
+а не отсутствие всех внутренних модулей. Этот issue делает первый интеграционный
+срез; его завершение не закрывает фоновый wake, web voice, shared admission,
+реальные двигатели, аппаратные измерения или все release AC #72.
+
+#88 имеет неизвестную причину UI failure в текущем main; это не доказанная
+регрессия parser #84 и не доказанный ASR дефект. #86 требует отдельного принятия
+контракта. Оба исходных статуса и failed evidence сохраняются. Поиск остаётся
+phone-only и без списаний; новая сеть/провайдер здесь не добавляются.
+
+Следующий адресат — отдельный tester: план каждой AC-01…08 с synthetic journey,
+retained listeners, busy causes, cleanup и exact assertions. После него отдельный
+reviewer принимает точные версии до кода. Открытая работа — план, независимое
+принятие, реализация и проверки. В архитектурном выборе этой версии TBD нет;
+невозможность проверки оставляет соответствующий AC OPEN.
