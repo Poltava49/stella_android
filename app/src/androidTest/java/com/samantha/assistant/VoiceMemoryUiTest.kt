@@ -365,16 +365,86 @@ class VoiceMemoryUiTest {
         assertTrue(context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
         require(name in setOf("voice-review-note.png", "voice-note-saved.png",
             "voice-memory-results.png", "voice-unsupported.png"))
-        val path = "/sdcard/Download/samantha-ui/$name"
-        device.executeShellCommand("mkdir -p /sdcard/Download/samantha-ui")
-        device.executeShellCommand("rm -f $path")
-        device.executeShellCommand("screencap -p $path")
-        val png = Base64.decode(device.executeShellCommand("base64 $path"), Base64.DEFAULT)
-        assertTrue("Screenshot must have a PNG signature", png.size >= 8 &&
-            png.copyOfRange(0, 8).contentEquals(byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)))
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
-        assertTrue("Screenshot must decode to nonzero dimensions", bounds.outWidth > 0 && bounds.outHeight > 0)
+        var screenshotHost: VoiceInputActivity? = null
+        fun prepare(activity: VoiceInputActivity) {
+            org.junit.Assert.assertEquals(context.packageName, activity.packageName)
+            org.junit.Assert.assertEquals(VoiceInputActivity::class.java.name, activity.componentName.className)
+            org.junit.Assert.assertTrue(activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
+            val resumed = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+                .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).filterIsInstance<VoiceInputActivity>().single()
+            org.junit.Assert.assertSame(activity, resumed)
+            org.junit.Assert.assertTrue(activity.findViewById<Button>(R.id.voice_route_memory).isSelected)
+            org.junit.Assert.assertTrue(activity.findViewById<android.view.View>(R.id.voice_question_input) == null)
+            org.junit.Assert.assertTrue(activity.findViewById<android.view.View>(R.id.voice_question_answer) == null)
+            val expected = when (name) {
+                "voice-review-note.png" -> Triple("Запомни: Купить фильтр для воды.", "Купить фильтр для воды.", listOf<String>())
+                "voice-note-saved.png" -> Triple("Запомни: Купить фильтр для воды.", "Купить фильтр для воды.", listOf<String>())
+                "voice-memory-results.png" -> Triple("Моя память: ФИЛЬТР", "ФИЛЬТР", listOf<String>("Купить фильтр для воды."))
+                "voice-unsupported.png" -> Triple("Запомни:", "", listOf<String>())
+                else -> error("Unapproved synthetic screenshot")
+            }
+            org.junit.Assert.assertEquals(expected.first, activity.findViewById<TextView>(R.id.voice_transcript).text.toString())
+            org.junit.Assert.assertEquals(expected.second, activity.findViewById<TextView>(R.id.voice_command_argument).text.toString())
+            val results = activity.findViewById<android.widget.LinearLayout>(R.id.voice_command_results)
+            org.junit.Assert.assertEquals(expected.third, (0 until results.childCount).map { (results.getChildAt(it) as TextView).text.toString() })
+            val notes = AndroidMemoryStorage(context).repository().all().map { it.text }.sorted()
+            val expectedNotes = when (name) {
+                "voice-review-note.png" -> listOf<String>()
+                "voice-note-saved.png" -> listOf<String>("Купить фильтр для воды.")
+                "voice-memory-results.png" -> listOf<String>("Заказать книгу в субботу.", "Купить фильтр для воды.")
+                "voice-unsupported.png" -> listOf<String>()
+                else -> error("Unapproved synthetic repository")
+            }
+            org.junit.Assert.assertEquals(expectedNotes.sorted(), notes)
+            val commandStatus = when (name) {
+                "voice-review-note.png" -> context.getString(R.string.voice_command_review_note)
+                "voice-note-saved.png" -> context.getString(R.string.voice_command_saved)
+                "voice-memory-results.png" -> context.getString(R.string.voice_command_count, 1)
+                "voice-unsupported.png" -> context.getString(R.string.voice_intent_invalid)
+                else -> error("Unapproved synthetic status")
+            }
+            org.junit.Assert.assertEquals(commandStatus, activity.findViewById<TextView>(R.id.voice_command_status).text.toString())
+            org.junit.Assert.assertTrue(activity.findViewById<TextView>(R.id.voice_status).text.toString() in setOf("",
+                context.getString(R.string.permissions_required), context.getString(R.string.voice_no_headset),
+                context.getString(R.string.voice_ready), context.getString(R.string.voice_review)))
+            org.junit.Assert.assertFalse(AudioDiagnosticService.snapshot.running)
+            org.junit.Assert.assertFalse(DictationCoordinator.isBusy())
+            org.junit.Assert.assertFalse(AudioRuntime.isBusy())
+            org.junit.Assert.assertFalse(InferenceRuntime.isBusy())
+            org.junit.Assert.assertTrue(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+            screenshotHost = activity
+            activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        var captureFailure: Throwable? = null
+        try {
+            scenario.onActivity { prepare(it) }
+            instrumentation.waitForIdleSync()
+            val path = "/sdcard/Download/samantha-ui/$name"
+            device.executeShellCommand("mkdir -p /sdcard/Download/samantha-ui")
+            device.executeShellCommand("rm -f $path")
+            device.executeShellCommand("screencap -p $path")
+            val png = Base64.decode(device.executeShellCommand("base64 $path"), Base64.DEFAULT)
+            assertTrue("Screenshot must have a PNG signature", png.size >= 8 &&
+                png.copyOfRange(0, 8).contentEquals(byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)))
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
+            assertTrue("Screenshot must decode to nonzero dimensions", bounds.outWidth > 0 && bounds.outHeight > 0)
+        } catch (failure: Throwable) {
+            captureFailure = failure
+            throw failure
+        } finally {
+            try {
+                screenshotHost?.let { host ->
+                    instrumentation.runOnMainSync {
+                        host.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                        org.junit.Assert.assertTrue(host.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+                    }
+                }
+            } catch (restoration: Throwable) {
+                val primary = captureFailure
+                if (primary != null) primary.addSuppressed(restoration) else throw restoration
+            }
+        }
     }
 
     companion object {

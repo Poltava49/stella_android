@@ -390,14 +390,14 @@ class VoiceInputActivity : Activity() {
         VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CALLBACK, VoiceAdmissionOrigin.ACTIVITY,
             stage = VoiceAdmissionStage.ENTER, reason = VoiceAdmissionReason.ACTIVITY_TRIM, host = traceHost, trim = level)
         super.onTrimMemory(level)
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) cancelAndClear(VoiceAdmissionReason.ACTIVITY_TRIM)
+        if (questionMode && level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) cancelAndClear(VoiceAdmissionReason.ACTIVITY_TRIM)
     }
 
     override fun onLowMemory() {
         VoiceAdmissionTrace.mark(traceContext, VoiceAdmissionEvent.CALLBACK, VoiceAdmissionOrigin.ACTIVITY,
             stage = VoiceAdmissionStage.ENTER, reason = VoiceAdmissionReason.ACTIVITY_LOW_MEMORY, host = traceHost)
         super.onLowMemory()
-        cancelAndClear(VoiceAdmissionReason.ACTIVITY_LOW_MEMORY)
+        if (questionMode) cancelAndClear(VoiceAdmissionReason.ACTIVITY_LOW_MEMORY)
     }
 
     companion object {
