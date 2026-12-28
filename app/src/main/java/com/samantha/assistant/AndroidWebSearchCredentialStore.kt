@@ -13,6 +13,7 @@ import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.io.File
 import java.io.FileDescriptor
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -28,6 +29,7 @@ internal class AndroidWebSearchCredentialStore(
     private val alias: String = "samantha.websearch.credentials.v1",
     private val syncFile: (FileDescriptor) -> Unit = { it.sync() },
     private val syncParent: (File) -> Unit = { syncDirectory(it) },
+    private val writeEnvelope: (FileOutputStream, ByteArray) -> Unit = { stream, envelope -> stream.write(envelope) },
 ) : WebSearchCredentialStore {
     private class Record(val configured: Boolean, val revision: Long, val key: ByteArray) {
         fun erase() { key.fill(0) }
@@ -87,7 +89,7 @@ internal class AndroidWebSearchCredentialStore(
             val parent = checkNotNull(file.parentFile)
             check(parent.isDirectory || parent.mkdirs())
             val stream = atomic.startWrite()
-            try { stream.write(envelope); syncFile(stream.fd); atomic.finishWrite(stream) }
+            try { writeEnvelope(stream, envelope); syncFile(stream.fd); atomic.finishWrite(stream) }
             catch (failure: Exception) { atomic.failWrite(stream); throw failure }
             // AtomicFile logs some sync failures; explicitly require data and rename durability.
             syncParent(parent)
