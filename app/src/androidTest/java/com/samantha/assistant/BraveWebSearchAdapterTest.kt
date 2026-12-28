@@ -32,6 +32,7 @@ class BraveWebSearchAdapterTest {
         var connectFailure: java.io.IOException? = null
         var writeFailure: java.io.IOException? = null
         var readFailure: java.io.IOException? = null
+        var readChunk = Int.MAX_VALUE
         var failClose = false
         var beforeRead: () -> Unit = {}
         var dispatches = 0; var disconnects = 0; var inputReads = 0; var inputCloses = 0; var outputCloses = 0
@@ -51,7 +52,7 @@ class BraveWebSearchAdapterTest {
         override fun getContentEncoding() = encoding
         override fun getHeaderFieldLong(name: String?, default: Long) = if (name == "Content-Length") declared else default
         override fun getInputStream() = object : ByteArrayInputStream(body) {
-            override fun read(b: ByteArray, off: Int, len: Int): Int { beforeRead(); readFailure?.let { throw it }; val n = super.read(b, off, len); if (n > 0) inputReads += n; return n }
+            override fun read(b: ByteArray, off: Int, len: Int): Int { beforeRead(); readFailure?.let { throw it }; val n = super.read(b, off, minOf(len, readChunk)); if (n > 0) inputReads += n; return n }
             override fun close() { inputCloses++; super.close() }
         }
     }
@@ -108,6 +109,40 @@ class BraveWebSearchAdapterTest {
             error(C.Code.InvalidResponse, BraveWebSearchAdapter(Store(), { 1000 }) { c }.execute(request(), 21000, SearchCancellation(), DispatchGate { true }))
         }
     }
+    @Test fun actualTransportMediaBodyBoundsAndSplitUtf8() {
+        fun execute(c: Connection): C.Outcome {
+            val result = BraveWebSearchAdapter(Store(), { 1000 }) { c }.execute(request(), 21000, SearchCancellation(), DispatchGate { true })
+            assertEquals(1, c.dispatches); assertEquals(1, c.disconnects)
+            assertEquals(1, c.outputCloses); assertEquals(1, c.inputCloses)
+            return result
+        }
+        val base = """{"type":"search"}"""
+        // S51 JSON media types, UTF-8 default/explicit, absent/identity encoding.
+        for (media in listOf("application/json", "application/json; charset=utf-8", "application/json; charset=\"UTF-8\"", "application/problem+json")) {
+            for (encoding in listOf(null, "identity")) {
+                val c = Connection(URL("https://example.com"), base.toByteArray(), media = media, encoding = encoding)
+                assertSame(C.Outcome.Empty, execute(c)); assertEquals(base.length, c.inputReads)
+            }
+        }
+        // Actual transport counts bytes regardless of absent or underreported Content-Length.
+        for (size in listOf(1048575, 1048576, 1048577)) for (declared in listOf(-1L, 1L)) {
+            val c = Connection(URL("https://example.com"), (base + " ".repeat(size - base.length)).toByteArray(), declared = declared)
+            val out = execute(c)
+            if (size <= 1048576) assertSame(C.Outcome.Empty, out) else error(C.Code.ResponseLimit, out)
+            assertEquals(size, c.inputReads)
+        }
+        val prefix = """{"type":"search","web":{"results":[{"title":"""".toByteArray()
+        val suffix = """","url":"https://example.com/a"}]}}""".toByteArray()
+        // One byte per InputStream read forces both bytes of Cyrillic and all four emoji bytes across reads.
+        val valid = Connection(URL("https://example.com"), prefix + "я😀".toByteArray() + suffix).apply { readChunk = 1 }
+        val out = execute(valid) as C.Outcome.Success
+        assertEquals("я😀", out.items.single().title); assertEquals(valid.body.size, valid.inputReads)
+        for (bad in listOf(byteArrayOf(0xc3.toByte(), 0x28), byteArrayOf(0xf0.toByte(), 0x9f.toByte()))) {
+            val c = Connection(URL("https://example.com"), prefix + bad + suffix).apply { readChunk = 1 }
+            error(C.Code.InvalidResponse, execute(c)); assertEquals(c.body.size, c.inputReads)
+        }
+    }
+
     @Test fun literalItemCapsSafeUrisAndFatalAfterValidItem() {
         fun item(title: String = "Title", url: String = "https://example.com/a", description: Any? = org.json.JSONObject.NULL) = org.json.JSONObject()
             .put("title", title).put("url", url).put("description", description).toString()
@@ -125,14 +160,25 @@ class BraveWebSearchAdapterTest {
             val out = parse(envelope(listOf(item(url = prefix + "a".repeat(size - prefix.length)))))
             if (size == 2048) assertTrue(out is C.Outcome.Success) else assertSame(C.Outcome.NoSafe, out)
         }
-        for (url in listOf("http://example.com", "https://u@example.com", "https://127.0.0.1", "https://foo.local", "https://example.com:444", "https://пример.рф"))
+        for (url in listOf("http://example.com", "https://u@example.com", "https://127.0.0.1", "https://foo.local", "https://localhost", "https://foo.internal", "https://example.com/a\u0001", "https://example.com:444", "https://пример.рф"))
             assertSame(C.Outcome.NoSafe, parse(envelope(listOf(item(url = url)))))
+        val punycode = parse(envelope(listOf(item(url = "https://xn--e1afmkfd.xn--p1ai/a")))) as C.Outcome.Success
+        assertEquals("https://xn--e1afmkfd.xn--p1ai/a", punycode.items.single().url)
+        val nullDescription = parse(envelope(listOf(item()))) as C.Outcome.Success
+        assertNull(nullDescription.items.single().description)
+        assertSame(C.Outcome.NoSafe, parse(envelope(listOf(item(description = "")))))
+        val absent = parse(envelope(listOf("""{"title":"Title","url":"https://example.com/a"}"""))) as C.Outcome.Success
+        assertNull(absent.items.single().description)
         val mixed = parse(envelope(listOf(item(), item(), item(url = "http://example.com")))) as C.Outcome.Success
         assertEquals(1, mixed.items.size); assertEquals(2, mixed.skipped)
+        val six = (0..5).map { item(url = "https://example.com/$it") }
+        val ordered = parse(envelope(listOf(item(url = "http://example.com"), six[0], six[0]) + six.drop(1))) as C.Outcome.Success
+        assertEquals((0..4).map { "https://example.com/$it" }, ordered.items.map { it.url })
+        assertEquals(2, ordered.skipped)
         error(C.Code.InvalidResponse, parse(envelope(listOf(item(), "{\"title\":1,\"title\":2}"))))
-        for (size in listOf(16384, 16385)) {
+        for (size in listOf(16383, 16384, 16385)) {
             val out = parse("{\"type\":\"search\",\"${"x".repeat(size)}\":null}")
-            if (size == 16384) assertSame(C.Outcome.Empty, out) else error(C.Code.ResponseLimit, out)
+            if (size <= 16384) assertSame(C.Outcome.Empty, out) else error(C.Code.ResponseLimit, out)
         }
     }
     @Test fun independentLiteralParserLimitsAndSchemaVectors() {
