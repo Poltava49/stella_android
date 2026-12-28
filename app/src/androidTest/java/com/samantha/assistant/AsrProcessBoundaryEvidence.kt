@@ -20,7 +20,7 @@ internal class AsrProcessBoundaryEvidence(private val output: (String) -> Unit =
         data.forEach { (key, value) -> json.put(key, value ?: JSONObject.NULL) }
         val line = PREFIX + json.toString()
         val size = utf8(line).size
-        require(size <= 3500 && records < (if (terminal) 32 else 29) && bytes.toLong() + size <= (if (terminal) 65536 else 57344))
+        require(admits(records, bytes, size, terminal))
         records++; bytes += size; output(line)
     }
     companion object {
@@ -38,6 +38,9 @@ internal class AsrProcessBoundaryEvidence(private val output: (String) -> Unit =
             "death" to setOf("label","pid","exitAck","unbound","originalBinderDied"),
             "error" to setOf("label","stage","category"),
             "summary" to setOf("outcome","decodesStarted","decodesCompleted","livesCompleted","cleanupKnown","elapsedMs","limits"))
+        fun admits(records: Int, bytes: Int, size: Int, terminal: Boolean): Boolean =
+            records >= 0 && bytes >= 0 && size in 0..3500 && records < (if (terminal) 32 else 29) &&
+                bytes.toLong() + size <= (if (terminal) 65536 else 57344)
         fun utf8(text: String): ByteArray {
             val buffer = Charsets.UTF_8.newEncoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).encode(CharBuffer.wrap(text))
             return ByteArray(buffer.remaining()).also { buffer.get(it) }
@@ -80,5 +83,23 @@ internal class AsrProcessBoundaryEvidence(private val output: (String) -> Unit =
             }
             return AsrProcessBoundaryReply(status, pid, uid, PROCESS, state, started, returned, completed, texts.map { it as String }, wipes.copyOf(), pins)
         }
+    }
+}
+
+/** Production controller and controlled faults use the same one-shot retirement policy. */
+internal class AsrProcessBoundaryRetirement {
+    private var exitAttempted = false
+    private var deathDeadline: Long? = null
+    fun claimExit(): Boolean {
+        if (exitAttempted) return false
+        exitAttempted = true
+        return true
+    }
+    fun deathWait(now: Long, cap: Long): Long {
+        require(cap > 0)
+        if (deathDeadline == null) deathDeadline = now + cap
+        val remaining = checkNotNull(deathDeadline) - now
+        require(remaining > 0)
+        return minOf(cap, remaining)
     }
 }

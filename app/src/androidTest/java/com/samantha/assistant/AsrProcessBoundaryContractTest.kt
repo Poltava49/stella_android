@@ -71,4 +71,48 @@ class AsrProcessBoundaryContractTest {
             assertEquals(4, complete.admitMode(2)); assertFalse(complete.canDecode())
         }
     }
+    @Test fun oneExitAndAbsoluteDeathDeadlineSurviveCleanupReentry() {
+        val retirement = AsrProcessBoundaryRetirement()
+        var sends = 0
+        if (retirement.claimExit()) sends++
+        // Simulate ACK timeout; the finally path must not issue another EXIT.
+        if (retirement.claimExit()) sends++
+        assertEquals(1, sends)
+        assertEquals(5000L, retirement.deathWait(100, 5000))
+        assertEquals(1L, retirement.deathWait(5099, 5000))
+        assertThrows(IllegalArgumentException::class.java) { retirement.deathWait(5100, 5000) }
+        assertThrows(IllegalArgumentException::class.java) { retirement.deathWait(6000, 5000) }
+    }
+    @Test fun exactAggregateByteBoundsAndOverflowAreClosed() {
+        assertTrue(AsrProcessBoundaryEvidence.admits(0, 57343, 1, false))
+        assertFalse(AsrProcessBoundaryEvidence.admits(0, 57344, 1, false))
+        assertTrue(AsrProcessBoundaryEvidence.admits(31, 65535, 1, true))
+        assertFalse(AsrProcessBoundaryEvidence.admits(31, 65536, 1, true))
+        assertFalse(AsrProcessBoundaryEvidence.admits(32, 0, 1, true))
+        assertFalse(AsrProcessBoundaryEvidence.admits(0, Int.MAX_VALUE, 3500, true))
+    }
+    @Test fun independentReplyParserRejectsMissingExtraTypesCountsAndIdentity() {
+        fun message(): android.os.Message = android.os.Message.obtain(null, 1).apply {
+            data = android.os.Bundle().apply {
+                putInt("v", 1); putInt("status", 0); putInt("pid", 123); putInt("uid", 456)
+                putString("process", AsrProcessBoundaryEvidence.PROCESS); putString("state", "FRESH")
+                putInt("started", 0); putInt("returned", 0); putInt("completed", 0)
+                putStringArrayList("texts", arrayListOf()); putBooleanArray("pcmWiped", booleanArrayOf())
+                for (key in listOf("fixtureSha","pcmSha","manifestSha","configSha")) putString(key, null)
+            }
+        }
+        assertEquals(0, AsrProcessBoundaryEvidence.reply(message(), 1).started)
+        val mutations: List<(android.os.Message) -> Unit> = listOf(
+            { it.what = 2 }, { it.data.remove("v") }, { it.data.putInt("extra", 1) },
+            { it.data.putString("v", "1") }, { it.data.putBoolean("pid", true) },
+            { it.data.putInt("pid", 0) }, { it.data.putString("process", "wrong") },
+            { it.data.putString("state", "UNKNOWN") }, { it.data.putInt("status", 10) },
+            { it.data.putInt("returned", 1) }, { it.data.putInt("completed", 1) },
+            { it.data.putBooleanArray("pcmWiped", booleanArrayOf(true)) },
+            { it.data.putStringArrayList("texts", arrayListOf("а")) },
+            { it.data.putString("pcmSha", "bad") }, { it.data.putString("process", "x".repeat(40000)) })
+        for (mutate in mutations) assertThrows(IllegalArgumentException::class.java) {
+            val input = message(); mutate(input); AsrProcessBoundaryEvidence.reply(input, 1)
+        }
+    }
 }

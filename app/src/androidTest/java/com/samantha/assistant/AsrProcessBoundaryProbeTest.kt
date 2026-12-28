@@ -11,6 +11,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.security.MessageDigest
+import java.util.zip.ZipFile
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +38,7 @@ class AsrProcessBoundaryProbeTest {
             val component = ComponentName(context.packageName, "com.samantha.assistant.AsrProcessBoundaryProbeService")
             val info = context.packageManager.getServiceInfo(component, PackageManager.ComponentInfoFlags.of(0))
             require(!info.exported && info.processName == AsrProcessBoundaryEvidence.PROCESS)
+            verifyNativeApk(context)
             trace.emit("header", linkedMapOf("v" to 1, "runtime" to "com.alphacephei:vosk-android:0.3.75@aar",
                 "aarSha" to "ab2f8b91ac8051561aa325546b35fed9a68b36b8121bac5c6fb927525c4adfad",
                 "nativeSha" to "139c42691fae9f5a65c390c0a1311fac1fc9119be662469f32e1af6cefbe496f",
@@ -100,6 +104,25 @@ class AsrProcessBoundaryProbeTest {
         check(outcome != "INVALID") { "Finite process contrast INVALID; inspect bounded evidence" }
     }
 
+    private fun verifyNativeApk(context: Context) {
+        ZipFile(context.applicationInfo.sourceDir).use { apk ->
+            val entry = checkNotNull(apk.getEntry("lib/x86_64/libvosk.so"))
+            require(entry.size == 10335120L)
+            val digest = MessageDigest.getInstance("SHA-256")
+            var count = 0L
+            apk.getInputStream(entry).use { input ->
+                val buffer = ByteArray(65536)
+                while (true) {
+                    val size = input.read(buffer)
+                    if (size < 0) break
+                    count += size; require(count <= 10335120L); digest.update(buffer, 0, size)
+                }
+            }
+            require(count == 10335120L && digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } ==
+                "139c42691fae9f5a65c390c0a1311fac1fc9119be662469f32e1af6cefbe496f")
+        }
+    }
+
     private class Life(val context: Context, val component: ComponentName, looper: Looper,
         val failure: AtomicReference<String?>) {
         var label: String? = null
@@ -108,7 +131,9 @@ class AsrProcessBoundaryProbeTest {
         var observedCompleted = 0
         val died = CountDownLatch(1)
         private val connected = CountDownLatch(1)
-        private val replies = LinkedBlockingQueue<Message>(2)
+        private val replies = LinkedBlockingQueue<Message>(1)
+        private val awaiting = AtomicInteger(0)
+        private val retirement = AsrProcessBoundaryRetirement()
         private var bound = false
         @Volatile var unbound = false
         var exitAck = false
@@ -117,7 +142,7 @@ class AsrProcessBoundaryProbeTest {
         private val recipient = IBinder.DeathRecipient { died.countDown() }
         private val incoming = Messenger(object : Handler(looper) {
             override fun handleMessage(msg: Message) {
-                if (!replies.offer(Message.obtain(msg))) failure.compareAndSet(null, "reply")
+                if (awaiting.get() != msg.what || awaiting.get() == 0 || !replies.offer(Message.obtain(msg))) failure.compareAndSet(null, "reply")
             }
         })
         private val connection = object : ServiceConnection {
@@ -140,20 +165,24 @@ class AsrProcessBoundaryProbeTest {
         }
         fun request(op: Int, ms: Long): AsrProcessBoundaryReply {
             require(replies.isEmpty())
-            val message = Message.obtain(null, op).apply { replyTo = incoming }
-            checkNotNull(remote).send(message)
-            val result = AsrProcessBoundaryEvidence.reply(checkNotNull(replies.poll(ms, TimeUnit.MILLISECONDS)), op)
-            observedStarted = maxOf(observedStarted, result.started)
-            observedCompleted = maxOf(observedCompleted, result.completed)
-            require(result.status == 0)
-            return result
+            require(awaiting.compareAndSet(0, op))
+            try {
+                val message = Message.obtain(null, op).apply { replyTo = incoming }
+                checkNotNull(remote).send(message)
+                val result = AsrProcessBoundaryEvidence.reply(checkNotNull(replies.poll(ms, TimeUnit.MILLISECONDS)), op)
+                observedStarted = maxOf(observedStarted, result.started)
+                observedCompleted = maxOf(observedCompleted, result.completed)
+                require(result.status == 0)
+                return result
+            } finally { awaiting.compareAndSet(op, 0) }
         }
+
         fun emergencyUnbind() {
             if (bound && !unbound) { unbound = true; context.unbindService(connection) }
         }
         fun retire(ackMs: Long, deathMs: () -> Long) {
             try {
-                if (!exitAck && remote != null && died.count != 0L) {
+                if (remote != null && died.count != 0L && retirement.claimExit()) {
                     val ack = request(4, ackMs)
                     require(ack.state == "CLOSING")
                     exitAck = true
@@ -161,7 +190,8 @@ class AsrProcessBoundaryProbeTest {
             } finally {
                 if (bound && !unbound) { unbound = true; context.unbindService(connection) }
             }
-            require(died.await(deathMs(), TimeUnit.MILLISECONDS))
+            val wait = retirement.deathWait(SystemClock.elapsedRealtime(), deathMs())
+            require(died.await(wait, TimeUnit.MILLISECONDS))
             // Keep the original strong proxy and recipient through the actual death, never unlink before it.
             require(original != null && exitAck && unbound)
         }
