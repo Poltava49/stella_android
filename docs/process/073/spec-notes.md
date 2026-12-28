@@ -87,3 +87,25 @@ READ_MATCH использует существующее ok как boolean equal
 не является STORAGE_FAILURE. В остальных командах ok — command-success. Closed response не расширяется.
 Same UID подтверждается ComponentInfo.applicationInfo.uid==Process.myUid() на test-side; IPC UID поле не добавляется.
 Это уточнение S73v1.1 не меняет commands/доступ/полномочия. Новый delta code остаётся остановленным до precode.
+
+
+## Уточнение1.2: прямой отказ записи и недостающие literal fixtures
+
+База3dff9fba673c80d428bea8a6745426474b46b478, docs/73-write-fault-delta; AGENTS,
+writer INSTRUCTIONS/TOOLS и template/handoff прочитаны. Только S73/notes; зависимый код остановлен.
+Root final review нашёл AC-02/AC-07 coverage gaps при actual CI272/0: write/rename/readback faults,
+read callback throw/Cancelled wipe, literal file4095/4096. Прежний зелёный запуск не доказывает эти случаи.
+Это missing coverage NOT EXECUTED, не новый executed RED и не намеренно сломанный production.
+Accepted1.1 разрешал только syncFile/syncDirectory: прямой write fault требует свежего S/P/precode.
+Новая permission ровно internal constructor private writeEnvelope(FileOutputStream,ByteArray), default
+stream.write(envelope), один вызов на прежнем месте до FD.sync/finishWrite/dirfsync/authenticated readback.
+Только encrypted bounded bytes/worker; no UI/IPC/probe/network/reset/permissions/bypass/новых seams.
+Fault fixture обязан получить IOException реальной write после partial write и FD close; Failure/no retry,
+input wipe, отсутствие дальнейшего commit pipeline, прежний encrypted base сохранён.
+Rename-block nonempty directory и tamper после настоящего dirsync используют existing seams/filesystem;
+после неопределённой записи только read-only reconcile, без выдуманного rollback/revision восстановления.
+Callback throw/Cancelled проверяет finally wipe реального выданного nonempty массива;4095/4096 malformed
+within-cap и4097 oversize не подменяют schema/аутентификацию разрешением больших валидных ключей.
+Семь AC сохранены; старые fixtures/limits/CI/guards/ASR/models неизменны. Independent tester уточняет план,
+reviewer принимает новые pins до delta code. Writer не выполняет Gradle/CI/runtime; откат ordinary revert
+узкого delta без удаления credentials/notes. Parent51/72 и live-key/hardware gates остаются открытыми.

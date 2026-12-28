@@ -1,4 +1,4 @@
-# #73: ручной интернет-поиск Android, спецификация 1.1
+# #73: ручной интернет-поиск Android, спецификация 1.2
 
 Issue #73, parent [#51](https://github.com/Poltava49/stella_android/issues/51), конечный voice MVP — #72.
 База `b07989bedbf9e0f2eaec0701ac0bacc8baf4c70f`, feat/73-web-search-android. DRAFT/NOT ACCEPTED.
@@ -94,7 +94,30 @@ Reconcile только read-only: сверить доступный envelope/sta
 подмены revision, сброса повреждения или объявления прежнего неуспеха Success по одному readback.
 Разрешены internal fault seams syncFile(FileDescriptor)/syncDirectory(File) для deterministic tests;
 production defaults выполняют реальные FD.sync и directory fsync (с закрытием directory FD).
-Seams недоступны через UI/Intent/IPC/настройки и не являются пользовательским bypass.
+Дополнение1.2: единственный новый seam — internal constructor private val
+`writeEnvelope: (FileOutputStream, ByteArray) -> Unit = { stream, envelope -> stream.write(envelope) }`.
+Вызов ровно один вместо прежнего stream.write(envelope), worker-only, на том же месте:
+writeEnvelope → syncFile(stream.fd) → finishWrite → syncParent(directory) → authenticated readback.
+Аргумент — только уже encrypted bounded envelope; production default и порядок записи неизменны.
+Seams недоступны через UI/Intent/IPC/probe/настройки/сеть и не являются пользовательским bypass.
+Новых permissions/reset/пользовательских параметров нет. Другие seams не разрешаются.
+
+Обязательства fault-проверок1.2 (existing WebSearchCredentialStoreTest, отдельный synthetic alias/file):
+- Write fault: seam реально пишет prefix envelope, закрывает FD и следующей реальной write получает IOException;
+  заменить реальный отказ одним искусственным throw недостаточно. Результат Failure, no retry,
+  replace input wiped, sync/finishWrite/dirsync/readback после отказа не выполняются;
+  прежний encrypted base и его revision/key сохранены, без plaintext в файлах.
+- Rename fault: через existing syncFile после реального sync создать controlled nonempty directory
+  на rename target; реальный finishWrite не может заменить его. Failure, no retry/Success,
+  затем только read-only reconcile. Не обещать прежний base после уже изменённой filesystem state.
+- Readback fault: existing syncParent выполняет настоящий directory fsync, затем портит новый envelope;
+  authenticated readback даёт Failure, reconcile только read-only, никаких повторных write/delete/reset.
+- readForRevision callback бросает заранее выбранное исключение или возвращает Cancelled:
+  callback вызван один раз, его mutable key array стёрт finally; exception/Cancelled не заменяются Success.
+  Проверяется сохранённая ссылка на nonempty array после выхода, не сравнение нового пустого буфера.
+- Файлы ровно4095 и4096 bytes с заведомо неверным envelope дают storage Failure и callback0;
+  это within-cap malformed fixtures, а не утверждение валидности файлов этих размеров.
+  Существующая4097-byte oversize проверка и все прежние schema/bounds oracles сохраняются.
 Input1..512 ASCII0x21..0x7E, без trim. Mutable input/key arrays стираются finally; heap String/Keystore wipe не обещается.
 
 Метод, endpoint, exact JSON12fields и app headers строго S51; системный TLS/hostname verifier, no custom trust.
@@ -153,8 +176,10 @@ OS1 palette, labels/touch targets48dp, fontScale2/IME/Back без clipping. Те
 - AC-02: actual Android Keystore/noBackup replace/delete/restart/revision/tombstone/corruption/failure,
   независимый alias, ciphertext вместо ключа, bounds и no secret leakage; stale consent не отправляет.
   Mandatory: debug probe actual death/new PID/same UID persistence и tombstone across restart;
-  syncfile/syncdir fault fixtures дают Failure и read-only reconcile, explicit sync ordering подтверждён.
-  Constructor recreation не заменяет process restart; readback не заменяет sync; runtime пока NOT EXECUTED.
+  syncfile/syncdir/write/rename/readback fault fixtures дают Failure без retry и с read-only reconcile;
+  literal4095/4096/4097 file bounds, callback throw/Cancelled wipe и explicit sync ordering обязательны.
+  Constructor recreation не заменяет process restart; readback не заменяет sync.
+  На базе3dff9fba own CI272/0 подтверждает прежние positive tests; новые1.2 fault obligations NOT EXECUTED.
 - AC-03: real production adapter с controlled HTTPS fixture проверяет exact POST URL/headers/body/count,
   TLS/redirect/cache/cookie/cancel/timeouts/no-retry, recheck ПОСЛЕ key read и до dispatch. Не fake production output.
 - AC-04: настоящий bounded parser на bytes/UTF8/media/encoding/depth/token/string/item/duplicates,
@@ -166,6 +191,7 @@ OS1 palette, labels/touch targets48dp, fontScale2/IME/Back без clipping. Те
 - AC-07: unchanged core68/old tests/eight Back flags/notes/audio/ASR/guards; full exactSHA checks и own CI,
   independent tester/reviewer; release manifest/class audit: probe absent, debug non-exported separate process,
   закрытый synthetic IPC без сетевых/credential capabilities. CI/Orchestrator/clearPackageData неизменны.
+  Delta1.2 не меняет прежние oracles/лимиты/CI/guards/ASR/models; exactSHA regression обязателен.
   Live authenticated API и hardware отдельно NOT_CHECKED без ключа/ASUS.
 
 Root получает separate tester plan и независимое precode до кода. Новые классы не fake RED отсутствием.
