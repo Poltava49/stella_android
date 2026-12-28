@@ -353,18 +353,19 @@ class UnifiedVoiceIndependentTest {
                     var old = propose(host, proposalText); denied.set(true); textIs(host, privateId, "")
                     main { host.showProposal(old.owner, old.value) }; textIs(host, privateId, "")
                     denied.set(false); propose(host, proposalText)
+                    val afterLocalPressure = if (questionRoute) "" else NOTE
                     main {
                         val observation = MemoryResourceProbe.controlledPressureBegin(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
                         host.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
                         MemoryResourceProbe.controlledPressureEnd(observation, ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
                     }
-                    textIs(host, privateId, "")
+                    textIs(host, privateId, afterLocalPressure)
                     propose(host, proposalText)
                     main {
                         val observation = MemoryResourceProbe.controlledPressureBegin(null)
                         host.onLowMemory(); MemoryResourceProbe.controlledPressureEnd(observation, null)
                     }
-                    textIs(host, privateId, "")
+                    textIs(host, privateId, afterLocalPressure)
                     old = propose(host, proposalText)
                     scenario.moveToState(Lifecycle.State.CREATED); scenario.moveToState(Lifecycle.State.RESUMED)
                     main { host.showProposal(old.owner, old.value) }; textIs(host, privateId, "")
@@ -375,6 +376,53 @@ class UnifiedVoiceIndependentTest {
             main { assertTrue(host.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) }
             assertEquals(0, f.engine.calls.get()); assertTrue(repository.all().isEmpty()); noCapture()
         } }
+    }
+
+    @Test fun currentRoutePressureMatrixSurvivesRoundTripAndDirectQuestionEntry() {
+        grant()
+        fixture().use { f ->
+            val app = context.applicationContext as SamanthaApplication
+            val low = ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+            for (directQuestion in listOf(false, true)) {
+                val entry = android.content.Intent(context, VoiceInputActivity::class.java)
+                    .putExtra(VoiceInputActivity.EXTRA_LOCAL_QUESTION, directQuestion)
+                ActivityScenario.launch<VoiceInputActivity>(entry).use { scenario ->
+                    lateinit var host: VoiceInputActivity; scenario.onActivity { host = it }
+                    val routes = if (directQuestion) listOf(true, false) else listOf(false, true, false)
+                    for (questionRoute in routes) {
+                        click(host, if (questionRoute) R.id.voice_route_question else R.id.voice_route_memory)
+                        if (questionRoute) question(host) else memory(host)
+                        for (global in listOf(false, true)) for (level in listOf<Int?>(low - 1, low, low + 1, null)) {
+                            click(host, R.id.voice_cancel_button)
+                            val source = checkNotNull(DictationCoordinator.reserve { _, _ -> error("No capture in pressure matrix") })
+                            try {
+                                main {
+                                    host.bindSession(source)
+                                    assertEquals(DictationPhase.CONNECTING, source.snapshot.phase)
+                                    assertTrue(host.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+                                    val observation = MemoryResourceProbe.controlledPressureBegin(level)
+                                    if (global) {
+                                        if (level == null) app.onLowMemory() else app.onTrimMemory(level)
+                                    } else {
+                                        if (level == null) host.onLowMemory() else host.onTrimMemory(level)
+                                    }
+                                    MemoryResourceProbe.controlledPressureEnd(observation, level)
+                                    val cancels = (level == null || level >= low) && (global || questionRoute)
+                                    assertEquals("Current route pressure matrix", if (cancels) DictationPhase.CANCELLED
+                                        else DictationPhase.CONNECTING, source.snapshot.phase)
+                                    assertTrue(host.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+                                }
+                            } finally {
+                                DictationCoordinator.cancel(source)
+                                click(host, R.id.voice_cancel_button)
+                            }
+                            noCapture(); assertFalse(InferenceRuntime.isBusy()); assertEquals(0, f.engine.calls.get())
+                            assertTrue(repository.all().isEmpty())
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Test fun passiveSwitchAndUnsupportedMemoryCommandsNeverStartLocalInference() {
