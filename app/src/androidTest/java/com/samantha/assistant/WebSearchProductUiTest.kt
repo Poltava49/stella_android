@@ -550,10 +550,12 @@ class WebSearchProductUiTest {
                 val stage = AtomicReference("window readiness pending")
                 try {
                     webEventually {
+                        // ActivityScenario.state waits for idle; read it on the instrumentation thread.
+                        val resumed = scenario.state == androidx.lifecycle.Lifecycle.State.RESUMED
                         var ready = false
                         scenario.onActivity { activity ->
                             val decor = activity.window.decorView as ViewGroup
-                            ready = scenario.state == androidx.lifecycle.Lifecycle.State.RESUMED &&
+                            ready = resumed &&
                                 decor.isAttachedToWindow && decor.isLaidOut && decor.width > 0 &&
                                 decor.height > 0 && decor.hasWindowFocus()
                             stage.set("window: attached=${decor.isAttachedToWindow}, laidOut=${decor.isLaidOut}, " +
