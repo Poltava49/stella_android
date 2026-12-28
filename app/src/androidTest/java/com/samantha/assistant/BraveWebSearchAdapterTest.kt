@@ -221,7 +221,7 @@ class BraveWebSearchAdapterTest {
     }
     @Test fun blockedActualKeyReadThenControllerRevocationPreventsDispatch() {
         assertNotSame(android.os.Looper.getMainLooper(), android.os.Looper.myLooper())
-        for (credentialsChanged in listOf(false, true)) {
+        for (revocation in listOf("cancel", "credentials", "detach")) {
             val controller = C { 1000 }; val lock = Any()
             val owner = controller.step(C.Event.Attach(true, 1)).snapshot.owner!!
             controller.step(C.Event.Edit(owner, "request")); val review = controller.step(C.Event.Review(owner)).snapshot.state as C.State.Review
@@ -239,7 +239,7 @@ class BraveWebSearchAdapterTest {
             worker.start()
             try {
                 assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS))
-                synchronized(lock) { controller.step(if (credentialsChanged) C.Event.Credentials(true, 2) else C.Event.Cancel(owner)) }
+                synchronized(lock) { controller.step(when (revocation) { "credentials" -> C.Event.Credentials(true, 2); "detach" -> C.Event.Detach(owner); else -> C.Event.Cancel(owner) }) }
             } finally { release.countDown(); worker.join(3000) }
             assertFalse(worker.isAlive); assertEquals(1, gates); assertSame(C.Outcome.Cancelled, outcome)
             assertEquals(0, c.dispatches); assertEquals(1, c.disconnects)
@@ -278,6 +278,80 @@ class BraveWebSearchAdapterTest {
             error(expected, BraveWebSearchAdapter(Store(), { 1000 }) { Connection(it, byteArrayOf(), status) }.execute(request(), 21000, SearchCancellation(), DispatchGate { true }))
         }
     }
+    @Test fun concurrentRegisterAndDoubleCancelCloseEachResourceOnce() {
+        val cancellation = SearchCancellation()
+        val start = java.util.concurrent.CyclicBarrier(3)
+        val registered = java.util.concurrent.atomic.AtomicInteger()
+        val early = java.util.concurrent.atomic.AtomicInteger()
+        val late = java.util.concurrent.atomic.AtomicInteger()
+        val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
+        cancellation.registerClose { early.incrementAndGet() }
+        val tasks = listOf<() -> Unit>(
+            { cancellation.registerClose { registered.incrementAndGet() } },
+            { cancellation.cancel() }, { cancellation.cancel() })
+        val workers = tasks.map { task -> Thread {
+            try { start.await(3, java.util.concurrent.TimeUnit.SECONDS); task() }
+            catch (t: Throwable) { failure.compareAndSet(null, t) }
+        } }
+        workers.forEach { it.start() }
+        try { workers.forEach { it.join(4000) }; workers.forEach { assertFalse(it.isAlive) }; assertNull(failure.get()) }
+        finally { workers.forEach { if (it.isAlive) it.interrupt() } }
+        awaitClosed(cancellation)
+        cancellation.registerClose { late.incrementAndGet() }
+        cancellation.cancel(); cancellation.closeResources(); cancellation.closeResources()
+        assertTrue(cancellation.isCancelled); assertFalse(cancellation.cleanupFailed)
+        assertEquals(1, early.get()); assertEquals(1, registered.get()); assertEquals(1, late.get())
+    }
+
+    @Test fun adapterDeadlineExpiresDuringBlockedKeyReadReadAndActualParser() {
+        val now = java.util.concurrent.atomic.AtomicLong(1000)
+        val entered = java.util.concurrent.CountDownLatch(1); val release = java.util.concurrent.CountDownLatch(1)
+        val store = Store().apply { beforeUse = { entered.countDown(); check(release.await(3, java.util.concurrent.TimeUnit.SECONDS)) } }
+        var factories = 0; var gates = 0
+        val result = java.util.concurrent.atomic.AtomicReference<C.Outcome>()
+        val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
+        val worker = Thread {
+            try { result.set(BraveWebSearchAdapter(store, { now.get() }) { factories++; Connection(it, byteArrayOf()) }
+                .execute(request(), 21000, SearchCancellation(), DispatchGate { gates++; true })) }
+            catch (t: Throwable) { failure.set(t) }
+        }
+        worker.start()
+        try { assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS)); now.set(21000) }
+        finally { release.countDown(); worker.join(4000) }
+        assertFalse(worker.isAlive); assertNull(failure.get()); error(C.Code.Timeout, result.get())
+        assertEquals(1, store.reads); assertEquals(0, factories); assertEquals(0, gates)
+        assertTrue(store.supplied!!.all { it == '\u0000' })
+        for (stage in listOf("read", "parse")) {
+            now.set(1000)
+            var parserClockReads = 0
+            val c = Connection(URL("https://example.com"), """{"type":"search"}""".toByteArray())
+            if (stage == "read") c.beforeRead = { now.set(21000) }
+            val clock = {
+                // Observe actual parser callback provenance rather than hardcoding adapter call counts.
+                if (stage == "parse" && Thread.currentThread().stackTrace.any { it.className == "com.samantha.assistant.WebSearchResponseParser" }) {
+                    parserClockReads++; now.set(21000)
+                }
+                now.get()
+            }
+            error(C.Code.Timeout, BraveWebSearchAdapter(Store(), clock) { c }
+                .execute(request(), 21000, SearchCancellation(), DispatchGate { true }))
+            assertEquals(if (stage == "parse") 1 else 0, parserClockReads)
+            assertEquals(c.body.size, c.inputReads); assertEquals(1, c.dispatches)
+            assertEquals(1, c.inputCloses); assertEquals(1, c.outputCloses); assertEquals(1, c.disconnects)
+        }
+    }
+
+    @Test fun safeFirstItemNeverEscapesLaterGlobalDepthTokenOrStringFailure() {
+        val safe = """{"title":"ok","url":"https://example.com/a"}"""
+        val prefix = """{"type":"search","web":{"results":[$safe,{"title":1,"x":"""
+        // Item is depth4, so30 nested arrays place the deepest container at34 (>32).
+        val depth = prefix + "[".repeat(30) + "null" + "]".repeat(30) + "}]}}"
+        // More than4096 primitive tokens alone; exact boundary vectors are tested separately.
+        val tokens = prefix + "[" + List(4097) { "null" }.joinToString(",") + "]}]}}"
+        val string = prefix + "\"" + "a".repeat(16385) + "\"}]}}"
+        for (text in listOf(depth, tokens, string)) error(C.Code.ResponseLimit, parse(text))
+    }
+
     @Test fun malformedJsonAndNestedUnknownTraversalHaveLiteralOracles() {
         // JSON escape grammar is checked even in ignored values and property names.
         for (text in listOf(
