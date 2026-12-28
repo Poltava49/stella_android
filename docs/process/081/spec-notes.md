@@ -1,6 +1,6 @@
 # #81: заметки технического писателя
 
-Версия 1.0, DRAFT / NOT ACCEPTED, 28.12.2026.
+Версия 1.1, DRAFT / NOT ACCEPTED, 28.12.2026.
 Роль `wake_session_writer`, архитектор root. База `34d4f6ee94234b6cdea6e8954c72d86a210dd694`.
 Ветка `docs/81-service-session-spec`, отдельный worktree. Область записи — только этот файл
 и [спецификация](../../specs/081-wake-service-session.md). Реализация/Android/build/CI запрещены.
@@ -36,6 +36,21 @@ Root согласовал консервативный срез: match толь�
 и effect ids1/2 делают admission и replay bounded. Once-only claim моделирует отзыв queued
 Start до исполнения; это не доказательство отсутствия Android race. Typed ack моделирует
 adapter fact и не выдается за реальную проверку очистки. Unknown sticky, без reset/auto-rearm.
+
+## Изменения 1.1 после precode-review
+
+Архитектор root принял три исправления blocker до реализации:
+
+- B1: Effect явно раскрывает public read-only kind/id/session/reason для dispatch и проверки;
+  issuance, private implementation и проверка identity остаются закрытыми.
+- B2: событие Stop(session) не принимает Reason; только USER_STOP определяется самим событием.
+- B3: первый expired либо clock-failed claim pending Stop даёт DENIED/sticky ERROR и сохраняет
+  тот же unclaimed Stop. Следующий claim в ERROR без clock допускает единственный cleanup;
+  новых Stop нет, повторы/ack не снимают ERROR и не разрешают запуск. При fatal Error сохранение
+  handle/fail-closed происходит до проброса. Reason старого descriptor неизменен.
+
+Это новая версия контракта, а не исправление кода. План и независимое precode-принятие должны
+ссылаться на точные S81v1.1 bytes; версия1.0 не является разрешением зависимой реализации.
 
 ## Передача и проверки
 

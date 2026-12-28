@@ -3,7 +3,7 @@
 ## Назначение и версии
 
 Issue [#81](https://github.com/Poltava49/stella_android/issues/81), parent [#72](https://github.com/Poltava49/stella_android/issues/72).
-Версия 1.0, **DRAFT / NOT ACCEPTED**. База `34d4f6ee94234b6cdea6e8954c72d86a210dd694`.
+Версия 1.1, **DRAFT / NOT ACCEPTED**. База `34d4f6ee94234b6cdea6e8954c72d86a210dd694`.
 Технический писатель `wake_session_writer`; архитектор/интегратор root; тестировщик и ревьюер отдельные.
 Прочитаны AGENTS.md, technical-writer INSTRUCTIONS/TOOLS и канонический шаблон.
 [Задание и source notes](../process/081/spec-notes.md) составляют часть передачи.
@@ -44,7 +44,8 @@ I/O, persistence, зависимостей Android, reset или API восст�
 | AdmissionFacts | action: EXPLICIT_ENABLE / ABSENT; consent: SESSION_SCOPE_ACCEPTED / ABSENT; foreground: RESUMED / OTHER; lock: UNLOCKED / LOCKED; screen: INTERACTIVE / OFF; permissions: READY / MISSING; notifications: READY / MISSING; headset: SELECTED_READY / MISSING; resources: IDLE / BUSY / QUARANTINED; interruption: CLEAR / CALL / AUDIO_INTERRUPTED; observedAtMs: Long |
 | EnvironmentFacts | foreground, lock, screen, permissions, notifications, headset, resources, interruption и observedAtMs с теми же закрытыми типами; без action/consent |
 | Session | opaque, owner-issued in-process identity; private final implementation, без public constructor/copy/payload/serialization; generation принадлежит policy |
-| Effect | opaque owner-issued START_WAKE или STOP_WAKE(session, reason); private implementation, identity equality; id внутри generation: 1 для Start, 2 для Stop |
+| EffectKind | START_WAKE, STOP_WAKE |
+| Effect | opaque owner-issued handle с public read-only полями kind: EffectKind, id: Int, session: Session, reason: Reason?; START_WAKE имеет id=1/reason=null, STOP_WAKE id=2/reason non-null; private implementation, identity equality |
 | CleanupOutcome | RELEASED, FAILED, UNKNOWN |
 | Decision | ACCEPTED, DENIED, BUSY, IGNORED; accepted Start дополнительно возвращает Session |
 | Transition | immutable snapshot, decision, список новых Effect длиной 0 или 1 |
@@ -53,7 +54,9 @@ I/O, persistence, зависимостей Android, reset или API восст�
 
 `Session` и `Effect` — sealed public handles с private issued implementation; raw generation
 или сконструированный caller объект их не заменяет. Проверка по `===` требует именно
-текущий handle этой instance. Snapshot не раскрывает handles. Максимум одна session,
+текущий handle этой instance. Read-only поля Effect нужны для выбора действия consumer и
+проверки соответствия session/reason; они не дают права конструировать или копировать handle.
+Snapshot не раскрывает handles. Максимум одна session,
 один pending descriptor и один ожидаемый claimed descriptor; история/очередь не хранятся.
 Generation — внутренний положительный Long, начинается с1 и увеличивается только при принятом
 Start. Не оборачивается и не переиспользуется в instance. После Long.MAX_VALUE новый Start
@@ -73,9 +76,10 @@ foreground, маршрут или cleanup. В будущей интеграци�
 ## Операции и время
 
 `handle(event): Transition`; закрытые события: `Start(AdmissionFacts)`, `Started(startEffect)`,
-`StartFailed(startEffect)`, `Stop(session, reason)`, `Match(session)`,
+`StartFailed(startEffect)`, `Stop(session)`, `Match(session)`,
 `EnvironmentChanged(session, EnvironmentFacts)`, `Cleanup(stopEffect, CleanupOutcome)`, `Tick`.
-У Stop допустим только USER_STOP; внешние причины приходят через типизированные события.
+Stop(session) всегда означает USER_STOP; входного поля reason нет, другой Reason через Stop
+невыразим. Внешние причины приходят через остальные типизированные события.
 `claim(effect): ClaimOutcome` — отдельный однократный gate непосредственно перед будущим
 исполнением описателя. Он не исполняет действие и не гарантирует атомарность core→Android.
 Успешное изменение через handle даёт ACCEPTED; допустимый Tick без изменения — IGNORED.
@@ -93,15 +97,23 @@ Stale/foreign handles, duplicate claims/acks и phase-ineligible события 
 Start в STARTING/LISTENING/STOPPING возвращает BUSY без clock/effects; Start в ERROR DENIED.
 Каждый eligible handle event, Start из OFF и Tick в активной фазе читает clock ровно один раз;
 решение использует этот now. claim текущего pending descriptor читает clock один раз,
-кроме emergency Stop в ERROR (он не требует clock). При истечении claim возвращает DENIED
-и тот же timeout-переход с новым STOP_WAKE в ClaimOutcome, если Stop ещё не выдавался.
+кроме текущего ещё не claimed Stop в ERROR (он не требует clock). При истечении claim
+возвращает DENIED и тот же timeout-переход с новым STOP_WAKE в ClaimOutcome, если Stop
+ещё не выдавался. Если истёк cleanup deadline уже pending Stop, первый claim даёт DENIED,
+sticky ERROR и0 effects, сохраняя именно этот Stop pending; следующий claim в ERROR может
+один раз дать AUTHORIZED только для cleanup без чтения clock. Новый descriptor не выдаётся.
 
 Отрицательный/обратный clock, overflow срока/counter или non-Error Throwable из clock
 дают sticky ERROR/CLEANUP_UNKNOWN и отзыв Start/Session authority до любых новых effects.
 Текст/cause исключения не хранится. Для Error сначала тот же fail-closed переход, затем
 пробрасывается тот же Error. Если session существовала и Stop ещё не выдавался, возвращающаяся операция выдаёт
 один emergency STOP_WAKE. Любой ещё не claimed текущий Stop можно claim в ERROR без clock,
-но последующий ack не снимает ERROR. Если Stop уже был выдан/claimed, второго нет.
+но последующий ack не снимает ERROR. Clock failure при первом eligible claim pending Stop
+даёт DENIED/sticky ERROR,0 effects и сохраняет этот Stop unclaimed. Следующий claim в ERROR
+без clock может один раз дать AUTHORIZED только для cleanup. При fatal Error fail-closed
+сохранение Stop происходит до проброса того же Error. Если Stop уже был выдан/claimed,
+второго нет; после успешного claim повторный claim DENIED inert. Метаданные сохранённого
+Stop не меняются: его reason остаётся исходным, snapshot.reason в ERROR=CLEANUP_UNKNOWN.
 При пробросе fatal Error выдача описателя не гарантируется: authority уже отозвана, cleanup
 неизвестен. Нет бесконечного retry/таймера или скрытого восстановления.
 
@@ -140,11 +152,15 @@ Start в STARTING/LISTENING/STOPPING возвращает BUSY без clock/effe
    Cleanup принимается только от текущего claimed Stop. RELEASED до deadline → OFF, handles
    удалены; FAILED/UNKNOWN → sticky ERROR/CLEANUP_UNKNOWN. RELEASED означает полный release
    всех ресурсов будущего adapter, не «запрос Stop отправлен». Никакой новый Start до ack.
-   Поздний RELEASED после deadline и любой ack после ERROR не снимают latch.
+   Поздний RELEASED после deadline и любой ack после ERROR не снимают latch. Истечение
+   cleanup deadline или clock failure при claim pending Stop не потребляет этот handle:
+   первый claim DENIED/ERROR, следующий claim в ERROR может один раз AUTHORIZED без clock.
+   Даже RELEASED после такого аварийного claim не разрешает новый Start;0 новых descriptors.
 7. Eligible event сначала проверяет deadline текущей фазы. Startup/listen expiry → STOPPING/TIMEOUT;
    событие не выполняется дальше. Cleanup expiry → ERROR/CLEANUP_UNKNOWN. При переходе из
    активной фазы Stop deadline считается от observed now, не от старого deadline.
-   И handle, и claim возвращают новый Stop сразу в своём результате. Новых описателей нет,
+   При первом переходе из STARTING/LISTENING и handle, и claim возвращают новый Stop сразу
+   в своём результате. При cleanup expiry новый Stop не создаётся. Новых описателей нет,
    пока уже выданный Stop ждёт claim/ack. Pending Start всегда удалён до появления Stop.
 8. OFF не хранит действующее согласие/authority. Новый Start после RELEASED требует нового
    EXPLICIT_ENABLE и свежих facts; нормальный cleanup не возобновляет listening. ERROR sticky
@@ -165,10 +181,10 @@ pure-core тестом; будущий adapter обязан сериализов
 | AC | Дано / когда / тогда | Проверка и ожидаемое доказательство |
 | --- | --- | --- |
 | AC-01 | OFF; только fresh explicit foreground+unlocked admission принимает Start. Каждый отдельный отсутствующий guard и возраст1001ms запрещают; возраст1000ms допускает. | Детерминированная таблица каждого guard, future/negative timestamp и literal ages;0 effects/generation increment на отказах. |
-| AC-02 | Одна owner identity/generation; повторный Start BUSY, foreign/old handles и action replay inert; новый accepted Start после RELEASED имеет больший g. | Две instance, stale g/handle, duplicate Start/claim/ack, MAX и source/API audit opaque private issuance, bounded state. |
+| AC-02 | Одна owner identity/generation; повторный Start BUSY, foreign/old handles и action replay inert; новый accepted Start после RELEASED имеет больший g. | Две instance, stale g/handle, duplicate Start/claim/ack, MAX и source/API audit private issuance/public read-only kind/id/session/reason; Stop не имеет reason input, bounded state. |
 | AC-03 | STARTING→LISTENING только после claimed Start+typed Started; только LISTENING переживает context loss. Stop/Match и каждый hazard завершают; auto-rearm отсутствует. | Таблица переходов с обеих активных фаз, foreground/background/locked/screen-off, guard priority и0 command effects. |
 | AC-04 | Stop/timeout/error отзывает Start до Stop descriptor; queued Start после отзыва claim DENIED. Duplicate stop не продлевает срок. | Controlled Start→Stop→claim(Start), stale Started/cleanup в новой generation, firstStop1000→deadline6000, timeout boundary;0 stale effects. |
-| AC-05 | Только timely RELEASED claimed Stop даёт OFF. FAILED/UNKNOWN/поздний ack/clock failure/overflow дают sticky ERROR, без повторного запуска. | Literal deadlines startup30000/listen600000/cleanup5000, deadline−1/deadline/deadline+1; counter/clock/non-Error/Error injections, возвращаемый emergency Stop и latch assertions. |
+| AC-05 | Только timely RELEASED claimed Stop даёт OFF. FAILED/UNKNOWN/поздний ack/clock failure/overflow дают sticky ERROR, без повторного запуска. | Literal deadlines startup30000/listen600000/cleanup5000, deadline−1/deadline/deadline+1; counter/clock/non-Error/Error injections, возвращаемый emergency Stop и latch assertions; expired/clock-failed pending Stop: DENIED→ERROR→один cleanup-only claim без clock,0 новых effects, ack не снимает ERROR. |
 | AC-06 | Новый primitive не использует Invocation069 и не меняет 052/069/unlock/privacy guards; не выдаёт права на память/команду/сеть/UI/TTS. | Source diff/API audit, прежние core regression tests unchanged и зелёные; нет app wiring, Android/native/deps/build/CI изменений. |
 | AC-07 | Один controlled clock/caller, детерминированные pure events/effects; нет sleep, реального audio или скрытых jobs. | Независимый план по exact spec; тесты проверяют clock read counts, reason/deadline/effect identity и order, а не только общий success. |
 | AC-08 | Software PASS ограничен policy; runtime/locked capture/FGS/native/ASUS не объявлены доказанными. | `python3 checks.py`, `git diff --check`, полный core/project gate после кода и независимое review exact candidate; docs/source audit исключений. Hardware остаётся NOT_CHECKED. |
