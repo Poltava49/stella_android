@@ -352,4 +352,38 @@ class WakeServiceSessionIndependentTest {
         assertEquals(EffectKind.START_WAKE, a.kind); assertEquals(1, a.id); assertNull(a.reason)
         assertEquals(Snapshot(Phase.STARTING, 1, null, 30000), result.snapshot)
     }
+
+    @Test fun f02AllInvalidAdmissionCannotCreateAuthorityOrConsumeGeneration() {
+        val f = Fixture(); f.now = 2000
+        val allInvalid = AdmissionFacts(Action.ABSENT, Consent.ABSENT, Foreground.OTHER, Lock.LOCKED,
+            Screen.OFF, Permissions.MISSING, Notifications.MISSING, Headset.MISSING,
+            Resources.QUARANTINED, Interruption.CALL, -1)
+        f.once {
+            val result = f.policy.handle(Event.Start(allInvalid))
+            assertEquals(Decision.DENIED, result.decision); assertTrue(result.effects.isEmpty())
+            assertEquals(Snapshot(Phase.OFF, null, null, null), result.snapshot)
+        }
+        f.state(Phase.OFF, generation = null)
+        val accepted = f.start(admission(2000))
+        assertEquals(EffectKind.START_WAKE, accepted.kind)
+        f.state(Phase.STARTING, deadline = 32000, generation = 1)
+    }
+
+    @Test fun f06AllInvalidRepresentableEnvironmentKeepsPermissionAsHighestPriority() {
+        for (listening in listOf(false, true)) for (resources in listOf(Resources.BUSY, Resources.QUARANTINED)) {
+            for (interruption in listOf(Interruption.CALL, Interruption.AUDIO_INTERRUPTED)) {
+                val f = Fixture(); val a = if (listening) f.listen() else f.start(); f.now = 10000
+                val allInvalid = EnvironmentFacts(Foreground.OTHER, Lock.LOCKED, Screen.OFF,
+                    Permissions.MISSING, Notifications.MISSING, Headset.MISSING, resources, interruption, -1)
+                f.once {
+                    val result = f.policy.handle(Event.EnvironmentChanged(a.session, allInvalid))
+                    assertEquals(Decision.ACCEPTED, result.decision)
+                    assertEquals(Snapshot(Phase.STOPPING, 1, Reason.PERMISSION, 15000), result.snapshot)
+                    stopMetadata(result.effects.single(), a.session, Reason.PERMISSION)
+                }
+                f.state(Phase.STOPPING, Reason.PERMISSION, 15000)
+                f.inert { assertEquals(ClaimResult.DENIED, f.policy.claim(a).result) }
+            }
+        }
+    }
 }
