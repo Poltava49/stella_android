@@ -544,52 +544,95 @@ class WebSearchProductUiTest {
         fun <T : android.app.Activity> verify(type: Class<T>, secure: Boolean) {
             ActivityScenario.launch(type).use { scenario ->
                 val marker = AtomicReference<View>()
+                val hardwareDraws = AtomicInteger()
+                val frameCommits = AtomicInteger()
                 val frames = CountDownLatch(1)
-                scenario.onActivity { activity ->
-                    if (secure) assertSecure(activity) else assertEquals(0,
-                        activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
-                    val decor = activity.window.decorView as ViewGroup
-                    val view = object : View(activity) {
-                        override fun onDraw(canvas: Canvas) { canvas.drawColor(android.graphics.Color.MAGENTA) }
-                    }
-                    decor.overlay.add(view)
-                    view.layout(0, 0, decor.width, decor.height)
-                    marker.set(view)
-                    assertTrue(decor.isHardwareAccelerated)
-                    decor.viewTreeObserver.registerFrameCommitCallback { frames.countDown() }
-                    decor.invalidate()
-                }
+                val stage = AtomicReference("window readiness pending")
                 try {
-                    assertTrue("Marker frame was not drawn", frames.await(5, TimeUnit.SECONDS))
+                    webEventually {
+                        var ready = false
+                        scenario.onActivity { activity ->
+                            val decor = activity.window.decorView as ViewGroup
+                            ready = scenario.state == androidx.lifecycle.Lifecycle.State.RESUMED &&
+                                decor.isAttachedToWindow && decor.isLaidOut && decor.width > 0 &&
+                                decor.height > 0 && decor.hasWindowFocus()
+                            stage.set("window: attached=${decor.isAttachedToWindow}, laidOut=${decor.isLaidOut}, " +
+                                "focused=${decor.hasWindowFocus()}, size=${decor.width}x${decor.height}")
+                        }
+                        ready
+                    }
+                    scenario.onActivity { activity ->
+                        if (secure) assertSecure(activity) else assertEquals(0,
+                            activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
+                        val decor = activity.window.decorView as ViewGroup
+                        assertTrue(decor.isHardwareAccelerated)
+                        val view = object : View(activity) {
+                            override fun onDraw(canvas: Canvas) {
+                                canvas.drawColor(android.graphics.Color.MAGENTA)
+                                // Count only rendering into the hardware window, never native View.draw below.
+                                if (canvas.isHardwareAccelerated && hardwareDraws.incrementAndGet() == 1) {
+                                    // Schedule a following frame only after this real marker draw.
+                                    post {
+                                        viewTreeObserver.registerFrameCommitCallback {
+                                            frameCommits.incrementAndGet()
+                                            frames.countDown()
+                                        }
+                                        invalidate()
+                                    }
+                                }
+                            }
+                        }
+                        marker.set(view)
+                        // A normal child participates in attachment/layout/display-list traversal.
+                        // The former manually laid-out overlay did not prove hardware marker drawing.
+                        decor.addView(view, ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                        decor.bringChildToFront(view)
+                        view.invalidate()
+                    }
+                    val committed = frames.await(5, TimeUnit.SECONDS)
+                    assertTrue("Hardware marker frame not submitted: ${stage.get()}, " +
+                        "draws=${hardwareDraws.get()}, commits=${frameCommits.get()}", committed)
                     instrumentation.waitForIdleSync()
                     scenario.onActivity { activity ->
                         if (secure) assertSecure(activity) else assertEquals(0,
-                        activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
+                            activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
+                        val decor = activity.window.decorView as ViewGroup
                         val view = marker.get()
-                        assertTrue(view.width > 0 && view.height > 0)
+                        stage.set("marker: attached=${view.isAttachedToWindow}, laidOut=${view.isLaidOut}, " +
+                            "focused=${decor.hasWindowFocus()}, size=${view.width}x${view.height}, " +
+                            "draws=${hardwareDraws.get()}, commits=${frameCommits.get()}")
+                        assertSame(decor, view.parent)
+                        assertTrue(stage.get(), view.isAttachedToWindow && view.isLaidOut && view.isShown &&
+                            decor.hasWindowFocus() && view.width > 0 && view.height > 0)
+                        assertTrue(stage.get(), hardwareDraws.get() >= 2 && frameCommits.get() == 1)
                         val native = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
                         try {
                             view.draw(Canvas(native))
                             assertEquals(android.graphics.Color.MAGENTA, native.getPixel(native.width / 2, native.height / 2))
                         } finally { native.recycle() }
                     }
+                    // A submitted hardware frame is a prerequisite, not proof of compositor contents.
                     // Android13 may deny an entire display capture containing a secure surface.
                     // Same-API positive controls bracket each secure case, so null alone cannot pass.
                     val screenshot = instrumentation.uiAutomation.takeScreenshot()
-                    if (!secure) assertNotNull("Nonsecure compositor capture must work", screenshot)
+                    if (!secure) assertNotNull("Nonsecure compositor capture must work: ${stage.get()}", screenshot)
                     if (screenshot != null) try {
                         val pixels = IntArray(screenshot.width * screenshot.height)
                         screenshot.getPixels(pixels, 0, screenshot.width, 0, 0, screenshot.width, screenshot.height)
-                        val markerPresent = pixels.any { it == android.graphics.Color.MAGENTA }
-                        if (secure) assertFalse("Secure marker escaped to display screenshot", markerPresent)
-                        else assertTrue("Submitted nonsecure marker missing from compositor capture", markerPresent)
+                        val markerPixels = pixels.count { it == android.graphics.Color.MAGENTA }
+                        val observation = "${stage.get()}, capture=${screenshot.width}x${screenshot.height}, markerPixels=$markerPixels"
+                        if (secure) assertEquals("Secure marker escaped to display screenshot: $observation", 0, markerPixels)
+                        else assertTrue("Submitted nonsecure marker missing from compositor capture: $observation", markerPixels > 0)
                     } finally { screenshot.recycle() }
                     scenario.onActivity { if (secure) assertSecure(it) }
                 } finally {
+                    android.util.Log.i("WebSearchCaptureProbe", "${type.simpleName}: ${stage.get()}, " +
+                        "draws=${hardwareDraws.get()}, commits=${frameCommits.get()}")
                     scenario.onActivity { activity ->
-                        (activity.window.decorView as ViewGroup).overlay.remove(marker.get())
+                        marker.get()?.let { (it.parent as? ViewGroup)?.removeView(it) }
                         if (secure) assertSecure(activity) else assertEquals(0,
-                        activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
+                            activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
                     }
                 }
             }
