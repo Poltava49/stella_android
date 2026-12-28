@@ -45,4 +45,30 @@ class AsrProcessBoundaryContractTest {
         repeat(3) { reserve.emit("error", error, true) }
         assertThrows(IllegalArgumentException::class.java) { reserve.emit("error", error, true) }
     }
+    @Test fun serviceAdmissionPureVectorsAndRetirement() {
+        fun request(op: Int = 1, uid: Int = 123, reply: Boolean = true, arg1: Int = 0,
+            arg2: Int = 0, obj: Boolean = false, empty: Boolean = true) =
+            AsrProcessBoundaryProtocol.requestStatus(op, uid, 123, reply, arg1, arg2, obj, empty)
+        assertEquals(0, request()); assertEquals(2, request(uid = -1)); assertEquals(2, request(uid = 124))
+        for (op in listOf(0, 5, Int.MAX_VALUE)) assertEquals(1, request(op = op))
+        assertEquals(1, request(reply = false)); assertEquals(1, request(arg1 = 1))
+        assertEquals(1, request(arg2 = 1)); assertEquals(1, request(obj = true)); assertEquals(1, request(empty = false))
+        assertTrue(AsrProcessBoundaryProtocol.withinParcelLimit(65536))
+        assertFalse(AsrProcessBoundaryProtocol.withinParcelLimit(65537))
+        assertFalse(AsrProcessBoundaryProtocol.withinParcelLimit(-1))
+        val admission = AsrProcessBoundaryAdmission()
+        assertFalse(admission.canDecode()); assertEquals(1, admission.admitMode(1))
+        assertEquals(0, admission.admitMode(2)); assertEquals(3, admission.admitMode(3))
+        assertTrue(admission.beginDecodeEntry()); admission.enteredDecode()
+        assertTrue(admission.retire()); assertFalse(admission.retire())
+        admission.complete(true); assertEquals("CLOSING", admission.state)
+        assertFalse(admission.canDecode()); assertFalse(admission.beginDecodeEntry())
+        assertEquals(4, admission.admitMode(2))
+        for (success in listOf(true, false)) {
+            val complete = AsrProcessBoundaryAdmission()
+            assertEquals(0, complete.admitMode(3)); complete.complete(success)
+            assertEquals(if (success) "COMPLETE" else "FAILED", complete.state)
+            assertEquals(4, complete.admitMode(2)); assertFalse(complete.canDecode())
+        }
+    }
 }
