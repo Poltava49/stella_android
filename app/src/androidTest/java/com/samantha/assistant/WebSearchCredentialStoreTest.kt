@@ -3,6 +3,7 @@ package com.samantha.assistant
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.samantha.core.WebSearchController.Code
 import com.samantha.core.WebSearchController.Outcome
 import org.junit.After
 import org.junit.Assert.*
@@ -34,6 +35,14 @@ class WebSearchCredentialStoreTest {
     @Test fun encryptedDurableRevisionFreshIvTombstoneAndReopen() {
         val initial = success(store().status())
         assertFalse(initial.configured); assertEquals(0L, initial.revision)
+        val initialKeys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        assertFalse(initialKeys.containsAlias(alias)); assertFalse(file.exists())
+        var missingCalls = 0
+        val missing = store().readForRevision(0) { missingCalls++; Outcome.Empty }
+        assertTrue(missing is Outcome.Failure)
+        assertEquals(Code.SetupRequired, (missing as Outcome.Failure).code)
+        assertEquals(0, missingCalls)
+        assertFalse(initialKeys.containsAlias(alias)); assertFalse(file.exists())
         val input = "synthetic-test-key".toCharArray()
         val first = success(store().replace(input))
         assertTrue(input.all { it == '\u0000' })
@@ -50,6 +59,18 @@ class WebSearchCredentialStoreTest {
         assertEquals(2L, second.revision)
         val secondBytes = file.readBytes()
         assertFalse(firstBytes.copyOfRange(25, 37).contentEquals(secondBytes.copyOfRange(25, 37)))
+        assertFalse(firstBytes.copyOfRange(37, firstBytes.size).contentEquals(secondBytes.copyOfRange(37, secondBytes.size)))
+        var currentCalls = 0
+        var secondRetained: CharArray? = null
+        assertSame(Outcome.Empty, store().readForRevision(2) { chars ->
+            currentCalls++; assertArrayEquals("synthetic-test-key".toCharArray(), chars)
+            secondRetained = chars; Outcome.Empty
+        })
+        assertEquals(1, currentCalls); assertTrue(checkNotNull(secondRetained).all { it == '\u0000' })
+        var staleCalls = 0
+        assertSame(Outcome.Cancelled, store().readForRevision(1) { staleCalls++; Outcome.Empty })
+        assertEquals(0, staleCalls)
+        assertArrayEquals(secondBytes, file.readBytes())
         val deleted = success(store().delete())
         assertFalse(deleted.configured); assertEquals(3L, deleted.revision)
         val reopened = success(store().status())
@@ -81,19 +102,39 @@ class WebSearchCredentialStoreTest {
             valid.copyOf().also { ByteBuffer.wrap(it).putInt(21, 16) },
             valid.copyOf().also { ByteBuffer.wrap(it).putLong(8, 99) },
             valid.copyOf().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() },
+            // Offset 37 is the first ciphertext byte, distinct from the final authentication tag.
+            valid.copyOf().also { it[37] = (it[37].toInt() xor 1).toByte() },
             valid + byteArrayOf(1), ByteArray(4097), byteArrayOf(1),
+            ByteArray(0), valid.copyOf(7), valid.copyOf(24),
         )
         for (bad in variants) {
             file.writeBytes(bad)
             assertSame(CredentialResult.Failure, store().status())
             assertSame(CredentialResult.Failure, store().replace("replacement".toCharArray()))
             assertSame(CredentialResult.Failure, store().delete())
+            var callbacks = 0
+            val read = store().readForRevision(1) { callbacks++; Outcome.Empty }
+            assertTrue(read is Outcome.Failure)
+            assertEquals(Code.CredentialStorageError, (read as Outcome.Failure).code)
+            assertEquals(0, callbacks)
             assertArrayEquals(bad, file.readBytes())
+            assertTrue(KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(alias))
         }
         file.writeBytes(valid)
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) }
+        val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) }
+        assertFalse(keys.containsAlias(alias))
         assertSame(CredentialResult.Failure, store().status())
+        assertFalse(keys.containsAlias(alias))
         assertSame(CredentialResult.Failure, store().replace("replacement".toCharArray()))
+        assertFalse(keys.containsAlias(alias))
+        assertSame(CredentialResult.Failure, store().delete())
+        assertFalse(keys.containsAlias(alias))
+        var missingAliasCalls = 0
+        val missingAlias = store().readForRevision(1) { missingAliasCalls++; Outcome.Empty }
+        assertTrue(missingAlias is Outcome.Failure)
+        assertEquals(Code.CredentialStorageError, (missingAlias as Outcome.Failure).code)
+        assertEquals(0, missingAliasCalls)
+        assertFalse(KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias(alias))
         assertArrayEquals(valid, file.readBytes())
     }
     @Test fun missingParentCannotProduceFalseSuccessOrLeakPrivateFailure() {
@@ -216,7 +257,12 @@ class WebSearchCredentialStoreTest {
                 assertTrue("Probe bind timeout", connected.await(5, java.util.concurrent.TimeUnit.SECONDS))
                 assertNull("Probe connection failure", callbackFailure.get())
                 assertTrue(checkNotNull(binder.get()).isBinderAlive)
-            } catch (failure: Throwable) { close(); throw failure }
+            } catch (failure: Throwable) {
+                try { close() } catch (cleanupFailure: Throwable) {
+                    if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
+                }
+                throw failure
+            }
         }
         @Suppress("DEPRECATION")
         fun request(command: Int, data: android.os.Bundle? = null, arg1: Int = 0, arg2: Int = 0,
@@ -596,7 +642,7 @@ class WebSearchCredentialStoreTest {
             var calls = 0
             val result = f.actual().readForRevision(1) { calls++; Outcome.Empty }
             assertTrue(result is Outcome.Failure)
-            assertEquals(com.samantha.core.WebSearchController.Code.CredentialStorageError, (result as Outcome.Failure).code)
+            assertEquals(Code.CredentialStorageError, (result as Outcome.Failure).code)
             assertEquals(0, calls); assertArrayEquals(invalid, f.base.readBytes())
             assertTrue(keys.containsAlias(f.keyAlias)); assertEquals(aliasBefore, keys.getKey(f.keyAlias, null))
             assertFalse(f.fresh.exists()); assertFalse(f.backup.exists())
