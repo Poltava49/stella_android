@@ -109,3 +109,11 @@ within-cap и4097 oversize не подменяют schema/аутентифика
 Семь AC сохранены; старые fixtures/limits/CI/guards/ASR/models неизменны. Independent tester уточняет план,
 reviewer принимает новые pins до delta code. Writer не выполняет Gradle/CI/runtime; откат ordinary revert
 узкого delta без удаления credentials/notes. Parent51/72 и live-key/hardware gates остаются открытыми.
+
+
+### Уточнение границы write-fault cleanup перед precode1.2
+
+Запрет после write fault относится только к store pipeline callbacks syncFile/finishWrite/syncParent
+и authenticated commit readback. Existing AtomicFile.failWrite в catch остаётся bounded cleanup;
+его попытки FileUtils.sync/close/delete .new даже с закрытым FD разрешены и не считаются продолжением
+commit pipeline или durability/Success. Контракт не требует изменения production catch или отказа от cleanup.

@@ -105,7 +105,10 @@ Seams недоступны через UI/Intent/IPC/probe/настройки/с�
 Обязательства fault-проверок1.2 (existing WebSearchCredentialStoreTest, отдельный synthetic alias/file):
 - Write fault: seam реально пишет prefix envelope, закрывает FD и следующей реальной write получает IOException;
   заменить реальный отказ одним искусственным throw недостаточно. Результат Failure, no retry,
-  replace input wiped, sync/finishWrite/dirsync/readback после отказа не выполняются;
+  replace input wiped; store pipeline callbacks syncFile, finishWrite, syncParent и authenticated
+  commit readback после отказа не выполняются. Existing catch вызывает AtomicFile.failWrite для bounded
+  cleanup: его FileUtils.sync/close/delete .new допустимы даже при закрытом FD. Это cleanup, не продолжение
+  commit pipeline и не подтверждение durability/Success; менять production catch не требуется;
   прежний encrypted base и его revision/key сохранены, без plaintext в файлах.
 - Rename fault: через existing syncFile после реального sync создать controlled nonempty directory
   на rename target; реальный finishWrite не может заменить его. Failure, no retry/Success,
