@@ -501,6 +501,8 @@ class WebSearchProductUiTest {
                 scenario.onActivity { it.findViewById<Button>(R.id.web_confirm).performClick() }
                 assertTrue(entered.await(5, TimeUnit.SECONDS))
                 scenario.onActivity { it.onBackPressed() }
+                // Back schedules finish; wait for its real onPause/detach before observing cancellation.
+                webEventually { scenario.state == androidx.lifecycle.Lifecycle.State.DESTROYED }
                 assertTrue(webMain { c.state().state is Core.State.Stopping })
                 release.countDown(); ready(c)
                 assertSame(Core.State.Cancelled, webMain { c.state().state })
