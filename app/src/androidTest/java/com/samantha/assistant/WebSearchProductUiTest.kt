@@ -524,4 +524,51 @@ class WebSearchProductUiTest {
         } finally { release.countDown() }
     }
 
+    @Test fun secureWindowsExcludeActuallyDrawnMarkerFromCompositorScreenshot() {
+        fun <T : android.app.Activity> verify(type: Class<T>) {
+            ActivityScenario.launch(type).use { scenario ->
+                val marker = AtomicReference<View>()
+                val frames = CountDownLatch(1)
+                scenario.onActivity { activity ->
+                    assertSecure(activity)
+                    val decor = activity.window.decorView as ViewGroup
+                    val view = View(activity).apply { setBackgroundColor(android.graphics.Color.MAGENTA) }
+                    decor.overlay.add(view)
+                    view.layout(0, 0, decor.width, decor.height)
+                    marker.set(view)
+                    view.postOnAnimation { view.postOnAnimation { frames.countDown() } }
+                }
+                try {
+                    assertTrue("Marker frame was not drawn", frames.await(5, TimeUnit.SECONDS))
+                    instrumentation.waitForIdleSync()
+                    scenario.onActivity { activity ->
+                        assertSecure(activity)
+                        val view = marker.get()
+                        assertTrue(view.width > 0 && view.height > 0)
+                        val native = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                        try {
+                            view.draw(Canvas(native))
+                            assertEquals(android.graphics.Color.MAGENTA, native.getPixel(native.width / 2, native.height / 2))
+                        } finally { native.recycle() }
+                    }
+                    // Display capture excludes secure surfaces. Unlike View.draw, this uses SurfaceFlinger.
+                    val screenshot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+                    try {
+                        val pixels = IntArray(screenshot.width * screenshot.height)
+                        screenshot.getPixels(pixels, 0, screenshot.width, 0, 0, screenshot.width, screenshot.height)
+                        assertFalse("Secure marker escaped to display screenshot", pixels.any { it == android.graphics.Color.MAGENTA })
+                    } finally { screenshot.recycle() }
+                    scenario.onActivity { assertSecure(it) }
+                } finally {
+                    scenario.onActivity { activity ->
+                        (activity.window.decorView as ViewGroup).overlay.remove(marker.get())
+                        assertSecure(activity)
+                    }
+                }
+            }
+        }
+        verify(WebSearchActivity::class.java)
+        verify(WebSearchSettingsActivity::class.java)
+    }
+
 }
