@@ -243,6 +243,12 @@ class WebSearchProductUiTest {
                 assertEquals(0, intent.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
                 assertEquals(2, browserCalls.get())
                 assertEquals("Source taps must not retry search", 1, requests.get())
+                // The successful synthetic ActivityResult must exercise the real pause/resume revoke.
+                webEventually { webMain { c.state().state is Core.State.Draft } }
+                scenario.onActivity {
+                    assertEquals("", it.findViewById<EditText>(R.id.web_query).text.toString())
+                    assertEquals(0, it.findViewById<ViewGroup>(R.id.web_results).childCount)
+                }
             }
         } finally { instrumentation.removeMonitor(monitor) }
     }
@@ -300,4 +306,222 @@ class WebSearchProductUiTest {
         else if (value.matches(Regex("[0-9.]+"))) device.executeShellCommand("settings put $table $key $value")
         else fail("Unexpected numeric test setting")
     }
+    @Test fun literalOutcomesExposeLocalActionAndRequireFreshReviewBeforeSecondRequest() {
+        val outcomes = listOf(Core.Outcome.Empty, Core.Outcome.NoSafe, Core.Outcome.Cancelled) + listOf(
+            Core.Code.CredentialStorageError, Core.Code.AuthenticationFailed, Core.Code.RateLimited,
+            Core.Code.ProviderUnavailable, Core.Code.RequestRejected, Core.Code.RedirectRejected,
+            Core.Code.NetworkError, Core.Code.TlsError, Core.Code.Timeout, Core.Code.ResponseLimit,
+            Core.Code.InvalidResponse).map { Core.Outcome.Failure(it) }
+        for (outcome in outcomes) {
+            val calls = AtomicInteger(); val c = fixture(calls = calls, outcome = outcome)
+            ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
+                scenario.onActivity { it.bindForTest(c) }; ready(c); review(scenario)
+                scenario.onActivity { it.findViewById<Button>(R.id.web_confirm).performClick() }; ready(c)
+                scenario.onActivity { activity ->
+                    val expected = when (outcome) {
+                        Core.Outcome.Empty -> R.string.web_empty
+                        Core.Outcome.NoSafe -> R.string.web_no_safe
+                        Core.Outcome.Cancelled -> R.string.web_cancelled
+                        is Core.Outcome.Failure -> webErrorResource(outcome.code)
+                        else -> error("Unexpected fixture outcome")
+                    }
+                    assertEquals(activity.getString(expected), activity.findViewById<TextView>(R.id.web_status).text.toString())
+                    assertTrue(activity.findViewById<Button>(R.id.web_new_query).isEnabled)
+                    assertEquals(1, calls.get())
+                    activity.findViewById<Button>(R.id.web_new_query).performClick()
+                }
+                assertEquals(1, calls.get()); review(scenario); assertEquals(1, calls.get())
+                scenario.onActivity { it.findViewById<Button>(R.id.web_confirm).performClick() }; ready(c)
+                assertEquals(2, calls.get())
+            }
+        }
+    }
+    @Test fun invalidQueryAndMissingKeyAreLocalAndReviewEditsCancelRecreateRevokeHeldButton() {
+        for (configured in listOf(false, true)) {
+            val calls = AtomicInteger(); val c = fixture(WebSearchTestStore(configured), calls)
+            ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
+                scenario.onActivity { it.bindForTest(c) }; ready(c)
+                scenario.onActivity {
+                    it.findViewById<EditText>(R.id.web_query).setText(if (configured) " " else "синтетический")
+                    it.findViewById<Button>(R.id.web_review).performClick()
+                    assertEquals(it.getString(if (configured) R.string.web_error_invalid_query else R.string.web_error_setup_required),
+                        it.findViewById<TextView>(R.id.web_status).text.toString())
+                    assertTrue(it.findViewById<Button>(R.id.web_new_query).isEnabled)
+                    assertTrue(it.findViewById<Button>(R.id.web_settings).isEnabled)
+                    it.findViewById<Button>(R.id.web_new_query).performClick()
+                }
+                assertTrue(webMain { c.state().state is Core.State.Draft })
+                assertEquals(0, calls.get())
+            }
+        }
+        val calls = AtomicInteger(); val c = fixture(calls = calls)
+        ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
+            scenario.onActivity { it.bindForTest(c) }; ready(c)
+            for (action in listOf(R.id.web_edit, R.id.web_cancel)) {
+                review(scenario)
+                scenario.onActivity {
+                    val old = it.findViewById<Button>(R.id.web_confirm)
+                    val warning = it.findViewById<TextView>(R.id.web_status).text.toString()
+                    assertTrue(warning.contains("Brave")); assertTrue(warning.contains("отправлен", true)); assertTrue(warning.contains("платной квоты", true))
+                    it.findViewById<Button>(action).performClick(); old.performClick()
+                }
+                assertEquals(0, calls.get())
+            }
+            review(scenario)
+            val held = AtomicReference<Button>()
+            scenario.onActivity { held.set(it.findViewById(R.id.web_confirm)) }
+            scenario.recreate()
+            scenario.onActivity { assertNull(it.findViewById<Button>(R.id.web_confirm)); held.get().performClick() }
+            assertEquals(0, calls.get())
+        }
+    }
+    @Test fun visibleSearchingCancelAndFatalRestartAreActualBlockedUiStates() {
+        val entered = CountDownLatch(1); val release = CountDownLatch(1); val calls = AtomicInteger()
+        val c = webMain { WebSearchCoordinator(WebSearchTestStore(), SearchTransport { _, _, _, _ ->
+            calls.incrementAndGet(); entered.countDown(); check(release.await(5, TimeUnit.SECONDS)); Core.Outcome.Empty
+        }) }
+        try {
+            ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
+                scenario.onActivity { it.bindForTest(c) }; ready(c); review(scenario)
+                scenario.onActivity { it.findViewById<Button>(R.id.web_confirm).performClick() }
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                scenario.onActivity {
+                    val cancel = it.findViewById<Button>(R.id.web_cancel)
+                    assertTrue(cancel.isShown && cancel.isEnabled); cancel.performClick()
+                }
+                assertTrue(webMain { c.state().state is Core.State.Stopping })
+                release.countDown(); ready(c); assertEquals(1, calls.get())
+                scenario.onActivity {
+                    assertEquals(it.getString(R.string.web_cancelled), it.findViewById<TextView>(R.id.web_status).text.toString())
+                    assertTrue(it.findViewById<Button>(R.id.web_new_query).isEnabled)
+                }
+            }
+        } finally { release.countDown() }
+        val fatalCalls = AtomicInteger()
+        val fatal = webMain { WebSearchCoordinator(WebSearchTestStore(), SearchTransport { _, _, _, _ ->
+            fatalCalls.incrementAndGet(); throw AssertionError("Controlled fatal UI boundary")
+        }) }
+        ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
+            scenario.onActivity { it.bindForTest(fatal) }; ready(fatal); review(scenario)
+            scenario.onActivity { it.findViewById<Button>(R.id.web_confirm).performClick() }; ready(fatal)
+            scenario.onActivity {
+                assertEquals(it.getString(R.string.web_restart_required), it.findViewById<TextView>(R.id.web_status).text.toString())
+                assertEquals(View.GONE, it.findViewById<Button>(R.id.web_review).visibility)
+                assertEquals(View.GONE, it.findViewById<EditText>(R.id.web_query).visibility)
+            }
+            assertEquals(1, fatalCalls.get()); assertSame(Core.State.RestartRequired, webMain { fatal.state().state })
+        }
+        // Busy is a coordinator admission condition, not a reachable Core.State.Error(Busy).
+    }
+    @Test fun resultTextIsPlainAndHeldSourceCannotOpenWhilePausedOrAfterNewOwner() {
+        val item = checkNotNull(WebSearchResult.validate("<script>title()</script>", "https://example.com/plain", "<b>description</b>"))
+        val c = fixture(outcome = Core.Outcome.Success(listOf(item), 0))
+        val attempts = AtomicInteger()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_VIEW) return null
+                attempts.incrementAndGet(); return Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
+                scenario.onActivity { it.bindForTest(c) }; ready(c); review(scenario)
+                scenario.onActivity { it.findViewById<Button>(R.id.web_confirm).performClick() }; ready(c)
+                val source = AtomicReference<Button>()
+                scenario.onActivity { activity ->
+                    val box = activity.findViewById<ViewGroup>(R.id.web_results)
+                    val labels = (0 until box.childCount).map { box.getChildAt(it) }.filterIsInstance<TextView>().filter { it !is Button }
+                    assertEquals(listOf(item.title, item.description, item.url), labels.map { it.text.toString() })
+                    labels.forEach {
+                        assertFalse(it.isClickable); assertEquals(0, it.autoLinkMask)
+                        val text = it.text
+                        if (text is android.text.Spanned) assertEquals(0, text.getSpans(0, text.length, android.text.style.URLSpan::class.java).size)
+                    }
+                    source.set((0 until box.childCount).map { box.getChildAt(it) }.filterIsInstance<Button>().first())
+                }
+                assertEquals(0, attempts.get())
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                webMain { source.get().performClick() }; assertEquals(0, attempts.get())
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                scenario.onActivity { source.get().performClick(); assertEquals(0, it.findViewById<ViewGroup>(R.id.web_results).childCount) }
+                assertEquals(0, attempts.get()); assertTrue(webMain { c.state().state is Core.State.Draft })
+            }
+        } finally { instrumentation.removeMonitor(monitor) }
+        // Unsafe typed items cannot be constructed by validate(); parser/core rejection is tested separately.
+        assertNull(WebSearchResult.validate("unsafe", "http://example.com/", null))
+    }
+    private fun assertPrivateFlags(field: EditText) {
+        assertFalse(field.isSaveEnabled); assertFalse(field.isSaveFromParentEnabled)
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, field.importantForAutofill)
+        assertTrue(field.inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        assertTrue(field.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+        assertTrue(field.imeOptions and android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI != 0)
+    }
+    private fun emptySavedState(activity: android.app.Activity) {
+        val state = Bundle().apply { putString("synthetic-sentinel", "removed") }
+        activity.javaClass.getDeclaredMethod("onSaveInstanceState", Bundle::class.java).apply { isAccessible = true }.invoke(activity, state)
+        assertTrue(state.isEmpty)
+        assertTrue(activity.intent.extras == null || activity.intent.extras!!.isEmpty)
+        assertSecure(activity)
+    }
+    @Test fun actualPrivateFieldsSavedBundlesAndUnsavedKeyAreClearedAcrossLifecycle() {
+        val c = fixture()
+        ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
+            scenario.onActivity { it.bindForTest(c) }; ready(c)
+            scenario.onActivity {
+                val field = it.findViewById<EditText>(R.id.web_query); field.setText("synthetic draft")
+                assertPrivateFlags(field); emptySavedState(it)
+            }
+        }
+        ActivityScenario.launch(WebSearchSettingsActivity::class.java).use { scenario ->
+            scenario.onActivity { it.bindForTest(c) }; ready(c)
+            scenario.onActivity {
+                val field = it.findViewById<EditText>(R.id.web_key); field.setText("UnsavedSyntheticOnly")
+                assertPrivateFlags(field); assertNotNull(field.transformationMethod); emptySavedState(it)
+            }
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            scenario.onActivity { assertEquals("", it.findViewById<EditText>(R.id.web_key).text.toString()) }
+            scenario.onActivity { it.findViewById<EditText>(R.id.web_key).setText("UnsavedAgain") }
+            scenario.recreate()
+            scenario.onActivity { assertEquals("", it.findViewById<EditText>(R.id.web_key).text.toString()) }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun activeBackAndActualSettingsReturnNeverRestorePriorPrivateRoute() {
+        val entered = CountDownLatch(1); val release = CountDownLatch(1); val calls = AtomicInteger()
+        val c = webMain { WebSearchCoordinator(WebSearchTestStore(), SearchTransport { _, _, _, _ ->
+            calls.incrementAndGet(); entered.countDown(); check(release.await(5, TimeUnit.SECONDS)); Core.Outcome.Empty
+        }) }
+        try {
+            ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
+                scenario.onActivity { it.bindForTest(c) }; ready(c); review(scenario)
+                scenario.onActivity { it.findViewById<Button>(R.id.web_confirm).performClick() }
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                scenario.onActivity { it.onBackPressed() }
+                assertTrue(webMain { c.state().state is Core.State.Stopping })
+                release.countDown(); ready(c)
+                assertSame(Core.State.Cancelled, webMain { c.state().state })
+            }
+            ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
+                scenario.onActivity { it.bindForTest(c) }; ready(c)
+                assertTrue(webMain { c.state().state is Core.State.Draft })
+                review(scenario)
+                scenario.onActivity { it.findViewById<Button>(R.id.web_settings).performClick() }
+                assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(
+                    androidx.test.uiautomator.By.res(context.packageName, "web_key")), 5000))
+                assertTrue(device.pressBack())
+                webEventually { webMain { c.state().state is Core.State.Draft } }
+                scenario.onActivity {
+                    assertEquals("", it.findViewById<EditText>(R.id.web_query).text.toString())
+                    assertNull(it.findViewById<Button>(R.id.web_confirm))
+                    assertEquals(0, it.findViewById<ViewGroup>(R.id.web_results).childCount)
+                }
+                assertEquals(1, calls.get())
+            }
+        } finally { release.countDown() }
+    }
+
 }
