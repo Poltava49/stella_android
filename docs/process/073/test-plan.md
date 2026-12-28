@@ -1,12 +1,12 @@
-# План независимых проверок #73 — 1.1
+# План независимых проверок #73 — 1.2
 
 ## Версия и независимость
 
 Tester `/root/asr_repeatability_reviewer` не пишет проверяемую реализацию и не принимает собственный план.
-Вход: [S73 1.1](../../specs/073-web-search-android.md), docs HEAD `225aedfc2134c24bdbedddd9613664f15dbf8637`;
-SHA256 `2d59041963e14434c50f7270035dbf53a6e9d3a0f374e76e6569a6d346c3f039`.
-[Notes](spec-notes.md) SHA256 `cd4ad0fd31cf077659c1f731a5df8ae61192ffb8f9eb44694611ed95d6443335`.
-База `b07989bedbf9e0f2eaec0701ac0bacc8baf4c70f`. AGENTS/tester INSTRUCTIONS/TOOLS/template прочитаны.
+Вход: [S73 1.2](../../specs/073-web-search-android.md), docs HEAD `7dd00600128540c25f2cfb3c21c29082bcc707f7`;
+SHA256 `52c2ce924232831e7e8eb00b504dc882ca11fd3acf76e4903edf631c0c6a798b`.
+[Notes](spec-notes.md) SHA256 `55b3340ad47226780e3ae5da750bd999157f10880d7f878e53147f775da1160f`.
+База delta1.2 `3dff9fba673c80d428bea8a6745426474b46b478`; историческая база среза `b07989bedbf9e0f2eaec0701ac0bacc8baf4c70f`. AGENTS/tester INSTRUCTIONS/TOOLS/template прочитаны.
 Нормативные ограничения: [S51](../../specs/051-web-search.md), [P51](../051/test-plan.md), [core68](../../specs/068-web-search-controller.md).
 NOT EXECUTED / NOT ACCEPTED. Отдельный reviewer принимает exact spec/plan до кода; commit/hash плана root фиксирует внешней передачей.
 
@@ -15,12 +15,12 @@ NOT EXECUTED / NOT ACCEPTED. Отдельный reviewer принимает exac
 | AC | Нормальный сценарий | Граница, ошибка, отмена | Метод и доказательство |
 | --- | --- | --- | --- |
 | AC-01 | Home→Search→Review→Confirm→до5results | Без key/consent0requests; doubletap1; typed errors | C01 + actual UI и adapter counters |
-| AC-02 | Actual Keystore replace/read/delete/durable revision | Corrupt/IO/tag/alias/overflow; tombstone после restart | C02/R01–R04, actual death/new PID/Keystore + sync fault fixtures |
+| AC-02 | Actual Keystore replace/read/delete/durable revision | Corrupt/IO/tag/alias/overflow; tombstone после restart | C02/R01–R04/W01–W05, actual death/new PID/Keystore + write/sync/rename/readback faults |
 | AC-03 | Production adapter exact HTTPS POST | Recheck after key read, cancelled/redirect/TLS/timeout/no retry | C03, controlled HttpsURLConnection, thread/call ordering |
 | AC-04 | Actual bounded parser valid bytes→safe results | Byte/depth/token/string/item/Unicode/duplicate limits, no partial | C04, independently counted literal vectors |
 | AC-05 | Process coordinator serial worker, actual exit | Cancel/Detach/key mutation/deadline/close failure/sticky barrier | C05, real worker/latches/clock/thread termination |
 | AC-06 | Actual UI/settings/browser/Back/font2/IME/security | Recreate/background/stale owner/no browser; no private retention | C06, API33 instrumentation, Intent/window/state assertions +4PNG |
-| AC-07 | Exact ports/unchanged regressions/own CI | No fake production/live-key claim, no guard/oracle weakening | C07/R05, source/merged debug+release manifest/DEX/XML/inventory |
+| AC-07 | Exact ports/unchanged regressions/own CI | No fake production/live-key claim, no guard/oracle weakening | C07/R05/W06, source/merged debug+release manifest/DEX/XML/inventory |
 
 ## Fixtures и точные ожидаемые результаты
 
@@ -77,5 +77,30 @@ R05 / AC-07: debug merged manifest — non-exported probe, отдельный :w
 
 ## Статус delta и ограничения
 
-R01–R05 добавляются к прежним C01–C07, остальные deadlines/guards/oracles сохраняются. Требуется новое независимое принятие exact S73/P73 1.1 до dependent delta; tester себя не принимает. Здесь только docs/source checks, без store/probe/runtime/build/CI запуска.
+R01–R05 добавляются к прежним C01–C07, остальные deadlines/guards/oracles сохраняются. Для исторического delta1.1 требовалось независимое принятие exact S73/P73 1.1; для нового delta1.2 требуется новое принятие exact S73/P73 1.2 до dependent delta; tester себя не принимает. Здесь только docs/source checks, без store/probe/runtime/build/CI запуска.
 Actual process death/newPID подтверждает межпроцессное хранение, не power-cut или физическую durability накопителя. Explicit sync fault gates не дают обещания нулевых heap копий/защиты от внешнего вмешательства. Если mandatory probe/sync/release-absence evidence недоступно, соответствующий AC остаётся открыт; старый compile/CI PASS не заменяет новое доказательство.
+
+## Обязательный delta 1.2 — закрытие literal store coverage
+
+Основание — независимый coverage BLOCKED для exact3dff9fba при реальном зелёном CI272/0/0/0. Это недостающее доказательство, не объявленный production failure. Сохранить исходные parser/UI RED и последующий GREEN раздельно; старые 272 не заменяют новые cases. Новые logical test methods допустимы: count выводить из actual source/XML, не удерживать искусственно272.
+Разрешён только internal writeEnvelope(FileOutputStream, encryptedByteArray), default ровно один actual stream.write(encryptedByteArray) до прежнего syncFile/finishWrite/syncParent/readback; ByteArray содержит только encrypted envelope, не plaintext key. Никаких новых read/rename hooks, UI/IPC fault controls, public reset, clocks/guards/CI/deps изменений. Старые C01–C07/R01–R05 сохраняются.
+
+W01 / AC-02 / actual midstream write Failure: независимые replace и delete cases на actual store с owned random alias/file и исходными authenticated configured/revision/bytes. Через approved writeEnvelope один раз реально записать непустой строгий prefix encrypted envelope в данный FOS, реально закрыть этот же FOS и вызвать последующий actual write остатка: IOException возникает из закрытого descriptor, не из искусственного throw до IO. Даже tombstone envelope имеет ненулевой остаток; prefix выбран меньше всей длины.
+Ожидается CredentialResult.Failure; writeEnvelope calls1, syncFile0/syncParent0, default commit путь не достигнут, никакого retry. Запрет относится только к store commit pipeline: existing AtomicFile.failWrite cleanup с попыткой FileUtils.sync/close/delete `.new` разрешён даже после closed FD; это не syncFile callback, commit/readback или Success. Production catch менять не требуется. Old encrypted base bytes и authenticated revision/configured/read-match прежние; `.new` очищен actual failWrite, backup не подменён. Mutable replace input wiped. Не ловить IO failure внутри injected writer ради продолжения; spy callbacks не имитируют successful sync. Separate `.new` nonempty-directory/startWrite IOException case допустим, но НЕ засчитывается W01 actual midstream.
+
+W02 / AC-02 / actual rename Failure: на отдельном owned fixture baseline после actual FD.sync в существующем syncFile seam удалить только этот fixture base и заменить его NONEMPTY directory с одним owned marker. Реальный AtomicFile.finishWrite пытается rename `.new` на недоступную цель; нельзя заменять finishWrite fake-return/искусственным throw. Выполнить replace и delete как отдельные независимые cases без общего повреждённого state.
+Ожидается Failure, syncFile1 и writeEnvelope1; no write/delete retry, read-only status→typed storage error при obstacle. Исходная revision/bytes могут быть уничтожены намеренным внешним вмешательством fixture: НЕ утверждать old state intact/rollback или fictitious committed revision. `.new` может остаться после logged AtomicFile rename failure — это не новый success; зафиксировать state и убрать только owned obstacle/new/backup в bounded finally. Без raw exception/ciphertext dumps.
+
+W03 / AC-02 / actual authenticated readback Failure: существующий syncParent seam реально fsync parent directory с закрытием directory FD, затем на isolated fixture портит tag/bytes уже renamed encrypted envelope. Далее production readback без подмены reader получает actual authentication/format failure. Отдельно replace и delete, обе операции Failure, writer/syncFile/syncParent по1, no retry/overwrite/reset; subsequent read-only status остаётся Failure при tamper и bytes не исправляются автоматически. Не считать injected syncParent throw доказательством readback fault: seam обязан завершиться нормально после реального fsync+tamper, failure происходит в настоящем read().
+
+W04 / AC-02 / callback wipe: actual store сначала сохраняет synthetic key. readForRevision callback вызывается ровно один раз, удерживает полученный nonempty CharArray и бросает заранее созданное исключение; caller проверяет ту же exception identity, retained array полностью нулевой после выхода. Второй независимый callback вызывается ровно один раз, удерживает nonempty array и возвращает existing Outcome.Cancelled; caller получает тот же outcome, array wiped, store revision/key остаются фактическими прежними по отдельному успешному чтению. Никакой сети/query/ключа в артефактах; отсутствие callback для stale revision не заменяет wipe после реального callback. Mutable replace input W01 также wiped при IO fault; no forensic String/Keystore wipe claim.
+
+W05 / AC-02 / exact file bounds: actual owned file поочерёдно4095/4096/4097 bytes с детерминированным неверным format; status/replace/delete возвращают Failure; readForRevision callback0, storage error без выдачи ключа. Операции не меняют исходные bytes/alias, не делают silent reset/autocreate. 4095/4096 проходят size admission, затем invalid format;4097 отклоняется cap до parse. Source audit подтверждает channel.size≤4096 перед bounded readNBytes4097 и отсутствие unbounded read; не вводить новый reader seam ради счётчика. Не требовать искусственный valid padded encrypted record ровно4096 — exact format не допускает произвольный padding. Outcomes/size/unchanged-bytes predicates, без публикации byte dumps.
+
+W06 / AC-07 / ownership и cleanup: каждый destructive case получает собственные random fixture alias/path, не production/probe constants/Memory. В finally закрыть только свои streams/FD; nonempty directory содержит только один известный marker, убрать его и сам obstacle без recursive обхода чужих путей. Удалять только заранее известные owned base/.new/.bak/marker и свой alias; cleanup failures не подавлять и primary сохранять. Bounded число операций, no retry-until-green; corrupted external state не чинить вне fixture cleanup. Синтетический cleanup не меняет ни app users, ни package data/CI/Orchestrator.
+
+## Принятие и evidence delta 1.2
+
+До dependent delta independent reviewer принимает exact S73/P73 1.2, root затем разрешает код. Writer/планировщик не реализуют эти fixtures и не принимают себя. Сейчас никакого нового runtime RED/GREEN или тестового выполнения не заявляется.
+После реализации actual exact candidate source→method inventory должен включать W01–W05 и прежние C/R cases, raw XML без failures/errors/skips; отдельно fresh full local gates/own CI/реальные release isolation/четыреPNG. Callback throw/cancel и fault outcomes проверяются реальным store, не copied adapter. Новые negative cases не ослабляют production error/lifecycle/guard oracle; найденный actual дефект сохраняется с genuine RED до исправления.
+Power-cut, live Brave/key/billing, ASUS/headset и конечный voice MVP остаются NOT_CHECKED/outside этого delta; parent51/72 open. Все существенные противоречия возвращаются архитектору до кода.
