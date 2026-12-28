@@ -1,6 +1,6 @@
 # #86: заметки независимого тестировщика
 
-Tester admission86_tester, P86v1.0. PLAN READY / NOT ACCEPTED / NOT EXECUTED.
+Tester admission86_tester, P86v1.1. PLAN READY / NOT ACCEPTED / NOT EXECUTED.
 Вход c52ac81fd0c455b9a99fa9ba83b26f2b8d25b970; база приложения1496cd46401cfaba02ca0171614cfdade2d5c7c4.
 Прочитаны AGENTS, tester INSTRUCTIONS/TOOLS, agents/README и templates/test-plan/evidence,
 полные S86v1.0/source-notes. Tester не writer и не разработчик этой задачи; делегации не было.
@@ -23,8 +23,20 @@ Tester admission86_tester, P86v1.0. PLAN READY / NOT ACCEPTED / NOT EXECUTED.
 все3 Denied callers,5 production boundaries, cached/reset/lifecycle, privacy/cancel/cleanup и gates.
 Сценарии external-call после pre-latch beginUse не выдают ложную physical atomicity.
 Будущие runtime proof обязательно проверят отдельный process для irreversible global cases.
-EXHAUSTED Android callers требуют конечного допустимого fixture без нового production hook;
-если это невозможно, subcase OPEN и root выбирает явно принимаемый способ до кода.
+Root уточнил предложенный proof до кода: pure finite MAX → typed EXHAUSTED/sticky reason,
+actual process-global QUARANTINED для всех3 Android callers → null/zero effects, затем independent
+source proof единого Denied handler без reason-specific bypass. P86v1.1 включает этот вариант
+как AWAITING INDEPENDENT REVIEW, не как PASS/Android MAX run или code grant. Android MAX
+reflection/production seed/reset/finite-MAX hook запрещены. Если handlers разделены по reason,
+EXHAUSTED caller subcase OPEN до нового принятого контракта. Tester не видит противоречия S86:
+результаты всех caller Denied покрываются только при полной композиции и общем branch;
+независимый reviewer ещё должен принять эту достаточность доказательства.
+
+По отдельному вопросу root F05 отмечает OPEN delivery linearization: begin/fence/CURRENT до
+latch не означают0 физических callbacks после latch. Нулевой oracle определён только для
+latch-before-begin данного queued шага, late REVOKED не выдаёт новую authority. Точный
+stream/terminal oracle уже допущенного шага и возможный S86vnext решает reviewer до кода;
+S86 здесь не ослаблена, callbacks под monitor не разрешены.
 
 Здесь только два новых Markdown. Код/spec/старые tests/CI/deps/models не менялись.
 Gradle/native/ASR/эмулятор/CI/network API и formal process transitions не запускались.

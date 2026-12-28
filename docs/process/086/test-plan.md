@@ -2,7 +2,7 @@
 
 ## Версия и независимость
 
-P86v1.0, tester `admission86_tester`. **PLAN READY / NOT ACCEPTED / NOT EXECUTED**.
+P86v1.1, tester `admission86_tester`. **PLAN READY / NOT ACCEPTED / NOT EXECUTED**.
 Issue [#86](https://github.com/Poltava49/stella_android/issues/86), parent #83/B2.
 База приложения `1496cd46401cfaba02ca0171614cfdade2d5c7c4`.
 Входной коммит спецификации `c52ac81fd0c455b9a99fa9ba83b26f2b8d25b970`.
@@ -25,7 +25,7 @@ Tester не пишет реализацию и не принимает собс�
 | AC-02 | Legacy standalone return/ownership/local quarantine прежние | Нет auto-global от local false, foreign/stale inert | F03, unchanged core tests и старый Android multi-branch test |
 | AC-03 | Current grant получает один opaque attempt и CURRENT | Latch before begin даёт null; late finish REVOKED; replay/foreign IGNORED | F04/F05, JVM/fake driver counters и identity |
 | AC-04 | Пока attempt pending, early true не освобождает grant | Local false сохраняет slot; позднее завершение не снимает quarantine | F06, полная таблица обоих gates, bounded worker joins |
-| AC-05 | Checked namespace выдаёт положительные уникальные owner | MAX один раз, EXHAUSTED затем QUARANTINED; все3 callers отказаны до side effect | F07/F08, private finite JVM fixture и isolated Android fake boundaries |
+| AC-05 | Checked namespace выдаёт положительные уникальные owner | MAX один раз, EXHAUSTED затем QUARANTINED; все3 callers отказаны до side effect | F07/F08, pure MAX fixture + actual Android QUARANTINED + shared Denied branch source proof |
 | AC-06 | Одна process authority у cached и новых gates | Lifecycle и legacy local reset не снимают global latch | F09, source inventory и isolated instrumentation process |
 | AC-07 | Все5 production admission/dispatch/delivery paths проверяют общую authority | Cancel/privacy/session guards и адресный cleanup сохраняются | F10/F11, controlled integration fakes, raw XML и source audit |
 | AC-08 | Exact принятые docs/candidate имеют independent evidence и собственный CI | Skip, чужой SHA, открытый обязательный software AC запрещают PASS | F12, serial local gates, matching CI, reviewer decision; hardware OPEN |
@@ -108,6 +108,14 @@ finish в finally → REVOKED,0 Ready/PCM/proposal/LLM-result delivery; позд
 cleanup, а не невозможного «любой side effect после latch равен0».
 Source audit: monitor не удерживается во время fake/platform/native call, callback/clock/I/O/join.
 
+**Precode OPEN question — delivery linearization.** У S86 остаётся точная граница между
+допуском delivery и физическим callback вне monitor. F05 устанавливает0 новых delivery calls,
+если latch предшествует beginUse данного queued delivery шага; late finish REVOKED также
+не выдаёт новую authority. Но begin/fence/CURRENT, полученные до latch, не доказывают
+универсальный0 физических callbacks после latch. Reviewer должен определить допустимый
+stream/terminal delivery oracle для уже допущенного шага и необходимость S86vnext до кода.
+Этот план не ослабляет S86 и не объявляет вопрос закрытым runtime/source proof.
+
 ### F06 — Полная pending cleanup таблица (AC-04)
 
 Для каждого случая начать с собственного grant+pending attempt и сохранить exact identity.
@@ -145,17 +153,30 @@ quarantineUnknown после exhaustion возвращает false и не ме�
 
 ### F08 — Все три Denied callers (AC-05)
 
-Для QUARANTINED, а для EXHAUSTED через конечный допустимый fixture, проверить:
+Предложенный root способ доказательства до кода, **AWAITING INDEPENDENT REVIEW**:
+pure F07 доказывает typed Denied(EXHAUSTED) и sticky first reason; каждый Android caller
+получает реальный process-global Denied(QUARANTINED) в отдельном instrumentation process.
+Независимый source oracle требует один общий is-Denied handler для обоих OwnerDenial:
+никаких reason-specific bypass, fallback owner или отдельного успешного пути EXHAUSTED.
+Это композиционное доказательство, не фактический Android MAX run и не уже полученный PASS.
+
+При фактическом QUARANTINED проверить:
 SpeechCoordinator.start и FullSpeechCoordinator.start → null,0 session/factory/dispatch/acquire calls.
 AudioDiagnosticService не создаёт CaptureRequestDispatcher/capture/route и не продвигает новый
 запрос в FGS без owner. Pending dictation получает typed CAPTURE_ERROR, не queued/acquired;
 UI snapshot generic, service stopSelf/START_NOT_STICKY. Исключения/owner0 не обходят отказ.
 Never-acquired onDestroy не latch-ит unknown и не очищает чужой owner.
 Существующая service instance с выданным owner сохраняет Stop/cleanup; foreign/stale Stop
-не затрагивает нового owner. Для Android process-global fixtures отдельный instrumentation process;
-нельзя public test-reset allocator или бесконечно инкрементировать до MAX.
-Если app EXHAUSTED нельзя воспроизводимо установить без новой production test-возможности,
-оставить этот subcase OPEN и вернуть root до реализации: source audit не заменяет runtime oracle.
+не затрагивает нового owner. Для Android process-global fixtures отдельный instrumentation process.
+Никаких Android MAX reflection, production seed/reset/finite-MAX hook либо инкрементов до MAX.
+
+Принятие F08 потребует одновременно: runtime F07 на pure MAX, runtime QUARANTINED для всех3
+callers с перечисленными нулевыми side effects и личный source proof общего Denied handler
+на exact candidate. Только их совокупность покрывает EXHAUSTED caller path композиционно;
+source audit отдельно не заменяет эти runtime проверки. Если реализация разделяет обработчики
+по reason или имеет reason-specific bypass, композиционный oracle неприменим: EXHAUSTED
+ветвь остаётся OPEN до отдельно принятого изменения контракта/плана. Reviewer должен явно
+принять этот способ доказательства S86/P86 до кода; root предложение не является code grant.
 
 ### F09 — Shared wiring, cached reference и legacy reset (AC-06)
 
