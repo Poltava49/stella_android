@@ -212,6 +212,7 @@ class VoiceSearchUiIndependentTest {
             cancellation.registerClose { entered.countDown(); check(release.await(5, TimeUnit.SECONDS)) }
             Core.Outcome.Empty
         }) }
+        var primary: Throwable? = null
         try {
             host(c) { s ->
                 s.onActivity { proposal(it) }; ready(c)
@@ -235,7 +236,12 @@ class VoiceSearchUiIndependentTest {
                     assertNotNull(a.findViewById<View>(R.id.voice_question_stop))
                 }
             }
-        } finally { release.countDown(); ready(c) }
+        } catch (failure: Throwable) { primary = failure; throw failure }
+        finally {
+            release.countDown()
+            try { ready(c) }
+            catch (cleanup: Throwable) { if (primary != null) primary.addSuppressed(cleanup) else throw cleanup }
+        }
     }
 
     @Test fun secureVoiceWindowExcludesSubmittedMarkerWithBracketingCompositorControls() {

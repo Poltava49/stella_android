@@ -126,15 +126,24 @@ class WebSearchSourceBoundaryIndependentTest {
         finally {
             releaseRoute.countDown()
             if (worker == null) workerDone.countDown()
-            try {
-                if (worker != null) {
-                    assertTrue("Owned speech worker exits", workerDone.await(5, TimeUnit.SECONDS))
-                    worker.join(5000)
-                    assertFalse(worker.isAlive)
+            val ownedWorker = worker
+            var cleanupFailure: Throwable? = null
+            fun cleanup(action: () -> Unit) {
+                try { action() } catch (failure: Throwable) {
+                    val previous = cleanupFailure
+                    if (previous == null) cleanupFailure = failure else previous.addSuppressed(failure)
                 }
-                if (mutationPosted) assertTrue("Main sweep exits", mutationDone.await(5, TimeUnit.SECONDS))
-                fixture.close()
-            } catch (cleanup: Throwable) { if (primary != null) primary.addSuppressed(cleanup) else throw cleanup }
+            }
+            cleanup {
+                if (ownedWorker != null) {
+                    assertTrue("Owned speech worker exits", workerDone.await(5, TimeUnit.SECONDS))
+                    ownedWorker.join(5000)
+                    assertFalse(ownedWorker.isAlive)
+                }
+            }
+            cleanup { if (mutationPosted) assertTrue("Main sweep exits", mutationDone.await(5, TimeUnit.SECONDS)) }
+            cleanup { fixture.close() }
+            cleanupFailure?.let { failure -> if (primary != null) primary.addSuppressed(failure) else throw failure }
         }
     }
 
