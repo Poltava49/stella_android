@@ -1,20 +1,20 @@
 # P92: независимый план единого B-контракта
 
-Версия P92v1.0, **READY_FOR_REVIEW_WITH_BLOCKERS**, code/eval grant false.
+Версия P92v1.1, **READY_FOR_PRECODE_REVIEW**, code/eval grant false.
 Тестировщик `unified89_tester` не пишет проверяемую реализацию. Прочитаны AGENTS.md,
 agents/tester/INSTRUCTIONS.md и TOOLS.md. Только этот документ, без исполняемых тестов.
 P0.1 commit `388def2fa22163c7bb3ca58dce6ba0b5134d9abf` остаётся в истории.
 
-Вход: [S92 v1.0](../../specs/092-grounded-search-summary.md), writer commit
-`6cc45b38f4e0d5cf64490ffdf6f81ba0cafd647d`, SHA-256
-`df12daab7e943540b38514e5234abf3bd9aa804f5f24fcaf47d79653df928cf9`;
+Вход: [S92 v1.1](../../specs/092-grounded-search-summary.md), writer commit
+`b55f0cf66f9c5d4b9e9106f7790abb61f1343d6e`, SHA-256
+`ed0ca81b8ba8b0b7907756ee3209ce3ad127b62787eadbfb395865428ece4571`;
 [proposal v0.2](runtime-contract-proposal.md), SHA-256
 `377011977f8473954249e8d03c206794e635505af7cfd6f54dadae26755c4809`.
 Root выбрал B, whole-Results anchor, observable final UTF8 boundary и Q7 smoke.
 A — история, не fallback/MVP. Preliminary review принципов R92-01/02/03
 `94854e004b70080296babc4cff33725a040ebcf9e6c505e168a998ea5a41e084`
 не spec_review. #78 BLOCKED14; accepted merge/main proof/new base92 **PENDING**.
-Все кейсы **NOT_RUN**. Числа ниже взяты из S1.0, не новые решения tester.
+Все кейсы **NOT_RUN**. Числа ниже взяты из S1.1, не новые решения tester.
 
 ## Уровни и матрица AC
 
@@ -69,7 +69,50 @@ fences/trailing second object/invalid UTF8. Ordinary outer JSON whitespace allow
 Each text1..160UTF16/total480,4096strictUTF8,depth4,96semantic tokens (openobject/
 array/key/primitive counted once, not punctuation). Independently count literal
 fixtures; impossible cap combination not forged via private constructors. InputError/
-OutputError exact enums and mixed-core-error priority are BLOCKED below.
+OutputError exact enums and mixed-core-error priority заданы в P03a ниже.
+
+**P03a — closed core errors / B01.** `prepare` принимает уже validated query и
+ТОЧНЫЕ shown prefixes: оно не режет/trim/normalize. Whole-original content scan и
+prefix slicing остаются app обязанностью P02. Literal query `Когда открыт зал?`,
+source `(1,"Зал","Открыт в среду.")` → Prepared; supplied shown strings сохраняются.
+InputError ровно INVALID_INPUT/INPUT_LIMIT. Порядок: structure → размеры ВСЕХ
+prefixes → content scan → encoded canonical question budget. Mixed/negative oracles:
+
+| Fixture | Exact core outcome |
+| --- | --- |
+| sourcecount0/4, ordinal0/6/duplicate/descending либо required structure missing | INVALID_INPUT, без content scan |
+| 4sources, title97UTF16 с lone surrogate | INVALID_INPUT по count раньше size/Unicode |
+| 3sources, тот же title97 с lone surrogate | INPUT_LIMIT по size раньше Unicode |
+| source1 valid size, blank title/excerpt либо `\uD800`/Cc/`<|`/`|>` content | INVALID_INPUT |
+| source1 short malformed title, source3 excerpt257 | INPUT_LIMIT: все размеры проверяются раньше любого content scan |
+| source1..3 title96quotation marks/excerpt256backslashes, valid query256ASCII `x` | INPUT_LIMIT по encoded question budget; exact bytes считаются независимо, не truncate/drop |
+| Уже accepted query с reserved marker, если existing validator реально позволяет | INVALID_INPUT; иначе reachable-source marker case, не forged query constructor |
+
+Не строить invalid WebSearchQuery через reflection/private constructor. Prefix
+L−1/L/L+1 и surrogate-boundary app fixtures остаются отдельно от prepare.
+UI maps INVALID_INPUT→INVALID_SOURCE, INPUT_LIMIT→INPUT_LIMIT; no externalstrings.
+
+OutputError ровно OUTPUT_LIMIT/INVALID_OUTPUT. Сначала String UTF16length>4096,
+потом strictUTF8 encoding, потом bytes>4096, потом grammar/schema/depth/tokens/text/
+ordinal правила. Все P03 negatives последней группы → INVALID_OUTPUT.
+Независимые literal mixed/boundary fixtures (описание конкатенации — test data,
+не production oracle):
+
+| Fixture | Exact core outcome |
+| --- | --- |
+| lone high surrogate +4096ASCII `x` (4097UTF16), invalid JSON | OUTPUT_LIMIT до Unicode/grammar |
+| lone high surrogate +4095ASCII `x` (4096UTF16) | INVALID_OUTPUT по strictUTF8 |
+| 2049символов `я` (2049UTF16/4098UTF8), invalid JSON | OUTPUT_LIMIT по bytes до grammar |
+| 4096ASCII `x`, encoding valid/4096bytes, invalid JSON | INVALID_OUTPUT по grammar |
+| Exact insufficient JSON из P03 +outer ASCII spaces до4096bytes | Insufficient: outer JSON whitespace allowed |
+| Тот же JSON +one space до4097UTF16 | OUTPUT_LIMIT по предварительному String bound |
+| READY JSON с valid pair `\uD83D\uDE00` внутри nonblank claim, selected sources valid | Ready с тем же scalar/text, без normalization |
+| Depth5/token97 при остальных bounds valid | INVALID_OUTPUT, не OUTPUT_LIMIT; недостижимый schema-valid variant не фабриковать |
+
+Проверить malformed low surrogate отдельно, valid pair и strict encoding без
+replacement. Reject не выводит raw/partial prefix. Engine-level OutputLimit при
+callback4097bytes остаётся SummaryTerminal.OutputLimit; core OutputError проверяет
+уже предоставленный immutable String, это разные границы/типы без переименования.
 
 **P04.** Native callback cumulative prefix A→AB→ABC means replace, not append;
 borrowed input array not retained/mutated. Validated final is весь last provided
@@ -216,12 +259,11 @@ assertions preserved; no new native experiment. RED preserved, newSHA newproof.
 Rollback no deletion notes/key/model or reset. Software pass does not close
 ASUS/live/billing/TalkBack/fullMVP; native59closure not new prerequisite.
 
-Remaining **B01 blocking normative gap**: `prepare→Rejected(InputError)` and
-`parseFinal→Rejected(OutputError)` reference types without closed enumerations or
-mixed-core-validation error priority. UIpriority and SummaryTerminal do not define
-these types. Architect/writer must enumerate and map them before literal typed-error
-oracles/code; tester will not invent values. Admission/event/phase/terminal contract
-and Qthreshold otherwise pinned, prior generic TBDs removed.
+**B01 CLOSED_BY_S1.1, subject to independent review.** Два закрытых InputError и
+два OutputError/их порядок теперь однозначны; P03a фиксирует independent literals.
+Core InputError не подменяет UIpriority, OutputError не подменяет request Settlement.
+Других нормативных противоречий этой узкой дельты не выявлено. Это проверка
+контракта, не runtime PASS и не собственное precode-принятие.
 
 **B02 prerequisite OPEN**: accepted78main/newbase92/S/P independent review and file
 ownership/available controlledseams in execution handoff; not implicit from document
