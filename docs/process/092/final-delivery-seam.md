@@ -5,9 +5,10 @@
 **DRAFT_FOR_PRECODE_REVIEW; code/build/runtime/eval budget NONE.**
 Writer `unified89_writer` прочитал AGENTS.md и technical-writer INSTRUCTIONS/TOOLS.
 ROOT — архитектор/интегратор; tester/reviewer независимы от implementation.
-Source-read база `64730489eaceee40089e0d75563e736d9524ec73` уже содержит A/B/C
-по прежнему accepted grant. Это append-only дополнение не утверждает, что прежний
-код был написан после этой дельты. S/P исходные bytes не меняются:
+Source-read база `64730489eaceee40089e0d75563e736d9524ec73` содержит A/B+QA,
+но не C. C отдельно committed `610bbd3fb81d5a80b0108f129e7a7f9e2d18805e`
+под прежним grant. Это append-only дополнение не утверждает, что прежний код
+был написан после этой дельты. S/P исходные bytes не меняются:
 
 | Вход | SHA-256 |
 | --- | --- |
@@ -61,6 +62,15 @@ request уже Delivered: wrapper не переписывает результа
 поставил R в свою очередь, затем бросил, withdrawn R при позднем run просто drops.
 Для stale/non-current/уже Delivered/Withdrawn request нового withdrawal нет.
 
+G01: receiver throw-before/queue-then-throw выходят из private posted wrapper
+в Looper, а тест получает только actualRunnable. Их wrapper exception identity,
+matched-current withdrawal, inline Fatal unwind без masking/переписывания Delivered,
+late queued R drop и отсутствие чужих изменений
+проверяются **SOURCE-only proof** точных ветвей/lock/cleanup paths. Не заявлять
+для этих paths runtime PASS и не добавлять port/global handler/process crash.
+Исходный P07 **реальный listener Fatal** внутри captured actualRunnable остаётся
+обязательной runtime-проверкой с catch снаружи R на main; source audit её не заменяет.
+
 Private source/owned bytes не раскрываются receiver/listener и не становятся
 caller-owned. `finally { owned.fill(0) }` остаётся source proof, если безопасного
 реального observer нет; caught Fatal не доказывает runtime wipe. Нет обещания
@@ -73,7 +83,7 @@ caller-owned. `finally { owned.fill(0) }` остаётся source proof, есл�
 | Ссылка | Обязательная независимая проверка после grant |
 | --- | --- |
 | AC-03/P07 | Exact production R на main: RuntimeException listener без retry; настоящий Fatal identity ловится снаружи R, final latch one-shot; repeated R callback0. Wipe paths отдельно source-audit. |
-| AC-03/04/P05–P10 | Held R + stale/unsubscribe/supersede/cancel сохраняют старые outcomes; receiver throw-before/queue-then-throw withdraws только same current settled request; inline Fatal/reentry не меняет Delivered/новый job. |
+| AC-03/04/P05–P10 | Runtime: held R + stale/unsubscribe/supersede/cancel сохраняют старые outcomes; actual listener Fatal/reentry сохраняет Delivered/новый job. SOURCE-only G01: receiver throw-before/queue-then-throw withdraws только same current settled request; wrapper identity/no masking/late R drop без runtime PASS claim. |
 | AC-03/08 | Source audit: receiver only posted-main/outside locks; default/null и остальные stream/progress/deadline paths неизменны. Реальные controlled coordinator/host fixtures через ui-check, не assemble-only. |
 
 Это уточнение тестируемости P07, не новые AC и не ослабление literal P07 oracle.
