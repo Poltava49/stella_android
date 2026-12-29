@@ -262,6 +262,7 @@ class VoiceSearchUiIndependentTest {
                     a.getSystemService(InputMethodManager::class.java).showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
                 }
                 webEventually { var shown = false; s.onActivity { shown = it.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true }; shown }
+                var postImeTouch: Pair<Int, Int>? = null
                 s.onActivity { a ->
                     val field = a.findViewById<EditText>(R.id.web_query)
                     val visible = Rect()
@@ -277,7 +278,61 @@ class VoiceSearchUiIndependentTest {
                         "root=${root.width}x${root.height} padding=${root.paddingLeft},${root.paddingTop},${root.paddingRight},${root.paddingBottom} " +
                         "scroll=${scroll.width}x${scroll.height} scrollY=${scroll.scrollY} " +
                         "imeVisible=${insets?.isVisible(WindowInsets.Type.ime())} imeBottom=${insets?.getInsets(WindowInsets.Type.ime())?.bottom}")
+                    val container = scroll as android.widget.ScrollView
+                    assertEquals(1, container.childCount)
+                    val child = container.getChildAt(0) as ViewGroup
+                    assertTrue(child.isAttachedToWindow && child.isLaidOut && child.width > 0 && child.height > 0)
+                    assertFalse(child.isClickable || child.isLongClickable)
+                    assertTrue(child.paddingLeft >= UiStyle.dp(a, 8))
+                    val scrollRect = Rect()
+                    assertTrue(container.getGlobalVisibleRect(scrollRect) && !scrollRect.isEmpty)
+                    val childLocation = IntArray(2); child.getLocationOnScreen(childLocation)
+                    val childRect = Rect(childLocation[0], childLocation[1], childLocation[0] + child.width, childLocation[1] + child.height)
+                    val x = childLocation[0] + child.paddingLeft / 2
+                    val y = scrollRect.centerY()
+                    fun strictlyInside(rect: Rect) = x > rect.left && x < rect.right && y > rect.top && y < rect.bottom
+                    assertTrue(x > childLocation[0] && x < childLocation[0] + child.paddingLeft)
+                    assertTrue(strictlyInside(scrollRect) && strictlyInside(childRect))
+                    val decor = a.window.decorView
+                    val decorLocation = IntArray(2); decor.getLocationOnScreen(decorLocation)
+                    val currentInsets = checkNotNull(insets)
+                    val bars = currentInsets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                    val ime = currentInsets.getInsets(WindowInsets.Type.ime())
+                    val safeRect = Rect(decorLocation[0] + bars.left, decorLocation[1] + bars.top,
+                        decorLocation[0] + decor.width - bars.right,
+                        decorLocation[1] + decor.height - maxOf(bars.bottom, ime.bottom))
+                    assertTrue(strictlyInside(safeRect))
+                    assertFalse(container.isHorizontalScrollBarEnabled)
+                    assertFalse(a.resources.configuration.isScreenRound)
+                    var minimumScrollbarTouch = 0
+                    if (container.isVerticalScrollBarEnabled) {
+                        val position = container.verticalScrollbarPosition
+                        assertTrue(position == View.SCROLLBAR_POSITION_RIGHT ||
+                            (position == View.SCROLLBAR_POSITION_DEFAULT && container.layoutDirection == View.LAYOUT_DIRECTION_LTR))
+                        // Read the actual platform dimension through public Resources, never a hidden Java API.
+                        val dimension = a.resources.getIdentifier("config_minScrollbarTouchTarget", "dimen", "android")
+                        assertTrue(dimension != 0)
+                        minimumScrollbarTouch = a.resources.getDimensionPixelSize(dimension)
+                        assertTrue(minimumScrollbarTouch > 0)
+                        val location = IntArray(2); container.getLocationOnScreen(location)
+                        assertTrue(x < location[0] + container.width - container.paddingRight -
+                            maxOf(minimumScrollbarTouch, container.verticalScrollbarWidth))
+                    }
+                    fun outsideDescendants(parent: ViewGroup) {
+                        for (index in 0 until parent.childCount) {
+                            val descendant = parent.getChildAt(index)
+                            val rect = Rect()
+                            if (descendant.isShown && descendant.getGlobalVisibleRect(rect)) assertFalse(rect.contains(x, y))
+                            if (descendant is ViewGroup) outsideDescendants(descendant)
+                        }
+                    }
+                    outsideDescendants(child)
+                    android.util.Log.i("SyntheticViewport78", "postImeTouch x=$x y=$y paddingLeft=${child.paddingLeft} " +
+                        "scroll=${scrollRect.toShortString()} child=${childRect.toShortString()} safe=${safeRect.toShortString()} scrollbarMin=$minimumScrollbarTouch")
+                    postImeTouch = x to y
                 }
+                val touch = checkNotNull(postImeTouch)
+                assertTrue("The single ordinary padding touch must be injected", device.click(touch.first, touch.second))
                 // IME padding changes the scroll viewport after the earlier pre-focus reveal.
                 UiTestViewport.reveal(R.id.web_query)
                 instrumentation.waitForIdleSync()
