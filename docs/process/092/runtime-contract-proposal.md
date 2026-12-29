@@ -1,4 +1,4 @@
-# #92: контракт выполнения локальной сводки — предложение 0.1
+# #92: контракт выполнения локальной сводки — предложение 0.2
 
 **PROPOSED_NOT_ACCEPTED. Разрешения на код нет.** Архитектор
 `/root/summary92_architect`; база чтения `4d472a8183b8db75af4a984981982c8b9076ecb5`.
@@ -41,11 +41,11 @@ coordinator/Job/worker/engineFactory/InferenceRuntime. Допустима узк
 ```text
 WebSearchSummaryPolicy.prepare(query, list<SummarySourceData>)
     -> Prepared(WebSummaryPrompt) | Rejected(InputError)
-WebSearchSummaryPolicy.parseFinal(WebSummaryPrompt, finalUtf8)
+WebSearchSummaryPolicy.parseFinal(WebSummaryPrompt, finalText: String)
     -> Ready(list<AttributedClaim>) | Insufficient | Rejected(OutputError)
 
 LocalLlmCoordinator.summarize(owner, prompt: WebSummaryPrompt,
-    authority: SummaryAccess, completion: (SummaryTicket, SummaryTerminal) -> Unit,
+    authority: SummaryAccess, listener: (SummaryTicket, SummaryEvent) -> Unit,
     observation = capture(), traceHost = null) -> SummaryAdmission
 LocalLlmCoordinator.cancelSummary(owner, ticket: SummaryTicket) -> Boolean
 ```
@@ -62,73 +62,136 @@ access flag. Единственная worker-visible операция `allowed()
 RuntimeException только этого нового predicate трактуется как false; обработку
 остальных ошибок и Fatal старого coordinator не расширять молчаливо.
 
-`SummaryTerminal` — закрытый sum type: Generated(finalUtf8), Cancelled, OutputLimit,
-GenerationLimit, ResourceLimit, EngineFailure, CleanupUnknown, Withdrawn. Только
-Generated содержит данные; остальные варианты redacted, без текста exception.
-Buffer — owned ByteArray/защитная копия, latest cumulative prefix заменяет старый,
-старый storage заполняется нулями; все exit/drop/cancel/delivery paths очищают storage.
-Не обещать физическое стирание уже созданных immutable JVM strings. Ticket имеет
-одноразовый delivery latch, отмечаемый до listener call, чтобы reentry не доставляла
-terminal повторно. Redacted cancellation notification ниже использует тот же latch.
+`SummaryTerminal` — закрытый sum type: Generated(finalText: String), Cancelled,
+OutputLimit, GenerationLimit, ResourceLimit, EngineFailure, CleanupUnknown, Withdrawn.
+Только Generated содержит immutable String; toString всех terminal redacted.
+`SummaryEvent` ровно WithdrawalRequested и Finished(SummaryTerminal). Первый —
+redacted **progress**, не final и не свидетельство release; второй — settled final.
+ByteArray/borrowed buffer наружу не выдаётся; caller не обязан стирать массивы.
 
 `SummaryTicket` — opaque identity, private constructor, redacted toString; не Long
-owner и не равенство query/URL. `Accepted(ticket)` либо `Rejected(NO_OWNER |
-INVALID_PROMPT | ADMISSION_DENIED | ACCESS_LOST)`; false из существующего start
-означает ADMISSION_DENIED, а не придуманную точную причину. Rejected не вызывает
-completion. Busy/quarantine/missing-model UI сообщает только после проверенного
-snapshot; он не доказывает причину последующей гонки admission. Native/model verify
-failure после admission остаётся ENGINE_FAILURE, не обязательно MODEL_MISSING.
+owner/равенство query/URL. `Accepted(ticket)` либо `Rejected(NO_OWNER |
+INVALID_PROMPT | ADMISSION_DENIED | ACCESS_LOST)`. False existing start означает
+ADMISSION_DENIED, не выдуманную точную причину гонки. Rejected listener не вызывает.
+UI busy/quarantine/missing-model — только результаты явного snapshot check;
+последующий native/model verify failure — EngineFailure, не всегда ModelMissing.
 
-## Job, final-only delivery и отмена
+## Per-owner identity — R92-01
 
-Новый entry вызывается на main. Внутри coordinator admission по прежнему атомарно
-проверяет owner/subscriber/epochs/job/audio/inference и получает тот же lease.
-В новом Job сохраняются ticket, owner, captured Epoch, SummaryAccess, private buffer,
-completion и режим SUMMARY_FINAL. Обычный answer имеет прежний STREAM mode.
-Никакие новые callbacks не выполняются под coordinator lock или inference monitor.
+Новый summary binding получает отдельный subscription owner token; обычный вопрос
+и model settings его не делят. Старые callers не получают новых requires.
+В `start` при **каждом принятом Job**, включая answer/install/delete/summary,
+под существующим lock добавочная metadata обновляет
+`lastAcceptedJobByOwner[owner] = jobIdentity`. Это не новый admission guard.
+Непринятая попытка start записи не меняет. Предыдущий pending summary этого owner
+становится Withdrawn, owned storage стирается, queued content не доставляется.
+Job другого owner запись A не меняет. Unsubscribe удаляет metadata/storage owner.
 
-1. До factory и перед generate повторить pure allowed check вместе с существующей
-   cancellation. Access false не запускает дальнейший engine stage и не даёт текста.
-2. Каждый cumulative callback проверяет cancelled+allowed и заменяет private buffer
-   полным prefix. Не append: это задвоило бы текст. Никогда не вызывать `publish`
-   с summary text. До копирования cap4096bytes; overflow прекращает summary через
-   существующий cancel path и фиксирует request-local OUTPUT_LIMIT. Нельзя считать
-   prefix финальным или выпускать partial Ready. Старый answer cap65536 не меняется.
-3. После generate/engine.close/workerDone/pendingCloses0 сохранить immutable
-   **request-local terminal**. Его status берётся из этого Job и cleanupSucceeded,
-   не из `snapshot().status`. Buffer допускается только при nativeEOS0 и успешном
-   cleanup. LIMIT1 — GENERATION_LIMIT без текста; CANCEL2 — CANCELLED; OVERFLOW3 —
-   RESOURCE_LIMIT; ERROR/exception/load failure — ENGINE_FAILURE. Cleanup failure —
-   CLEANUP_UNKNOWN выше всех прежних content результатов, admission остаётся
-   quarantined по существующему механизму. Нет typed CONTEXT_LIMIT/TIMEOUT.
-4. Один main post для terminal. Проверить owner всё ещё subscribed, ticket —
-   последний summary ticket этого owner, latestJob identity и captured epoch.
-   Для содержимого дополнительно cancelledfalse и allowedtrue прямо перед callback.
-   Callback получает только immutable terminal, не State глобального status.
-   Parse/render после callback также требуют current binding identity/leases.
-5. Для explicit cancel/unsubscribe/source/lifecycle loss binding сначала снимает
-   local access и очищает Ready/TTS offer, затем отменяет свой ticket. Stale cancel
-   не меняет epoch и не отменяет новый job того же owner. Новый cancelSummary должен
-   сравнить ticket под тем же lookup lock **до** increment epoch/capture handle;
-   engine.cancel и callbacks выполняются вне lock. Обычный cancel(owner) сохраняет
-   прежнее поведение; shared helper с optional expected ticket допустим только после
-   доказательства сохранности старого пути и его literal tests.
+SUMMARY delivery проверяет subscription/per-owner last accepted identity/ticket,
+**не global latestJob**. Старый STREAM publish/latestJob guard не меняется.
+A settled/released → unrelated B accepted → queued A terminal остаётся deliverable
+при прежних ownerA/epoch/access. A использует свой Settlement, не State.statusB;
+это не начинает новую generation/TTS. Новый accepted Job ТОГО ЖЕ ownerA любого
+типа подавляет A pending, rejected start не подавляет. Same-owner supersession
+заменяет этот контекст; прежнему ticket completion не обещан. Product summary
+binding использует свой выделенный owner и синхронно меняет UI по своей новой action.
 
-Completion at-most-once. Если owner unsubscribe, epoch changed или newer ticket
-заменил старый, terminal тихо отбрасывается и private buffer очищается. После такого
-withdrawal callback не гарантирован: UI сам синхронно выходит из Generating при
-своём Stop/lifecycle/source cancel. Для coordinator deadline, который меняет epoch,
-нужен отдельный request-local **redacted cancellation notification**: его можно
-доставить последнему всё ещё subscribed ticket без text, даже при changed epoch;
-при новом ticket/owner он отбрасывается. Это не разрешает stale text. Такой notification
-используется для всех coordinator-initiated cancel, без заявления, что это TIMEOUT.
-Если такой terminal protocol будет признан чрезмерным, надо согласовать другой
-точный liveness contract; нельзя просто ждать общего DONE/CANCELLED snapshot.
+## Private buffer и final-only delivery — R92-03
 
-Listener RuntimeException нового entry локально завершает delivery, сбрасывает
-buffer и запрещает повтор; он не меняет admission/cleanup и не маскирует worker
-failure. Fatal не переименовывать в успех. Новая reentry из callback разрешена только
-после реального release и нового explicit action; автоматического повторного job нет.
+`summarize` main-only, с прежними атомарными owner/epochs/job/audio/inference guards
+и тем же worker/lease. Job хранит ticket, captured Epoch, SummaryAccess, приватный
+buffer и request-local outcome. Вне lock исполняются listener/engine callbacks.
+
+1. До factory и generate повторить pure allowed вместе с прежним cancellation.
+2. Каждый cumulative callback проверяет cancelled+allowed и cap4096bytes до копии.
+   Borrowed engine input array не удерживать/не изменять. Новая owned byte copy
+   **заменяет**, не append старый cumulative prefix; старую copy wipe под lock.
+   Summary text не идёт в subscriber publish. Старый answer cap65536 прежний.
+3. Oversize сначала фиксирует request OutputLimit/закрывает text authority, затем
+   matched ticket cancel. Cancel/drop/replacement сериализованы тем же lock.
+4. Generate/engine.close/workerDone/pendingCloses0 дают immutable **Settlement Job**
+   с native outcome и cleanupSucceeded, не global State.status. Нормальное settlement
+   передаёт ownership буфера из Job в pending ticket, обнуляя ссылку Job; сами bytes
+   сохраняются до delivery/drop/cancel. EOS0 + successful cleanup — кандидат Generated.
+   LIMIT1 → GenerationLimit, OVERFLOW3 → ResourceLimit, ERROR4/exception/load failure
+   → EngineFailure; CANCEL2 → Cancelled. Нет ContextLimit/Timeout.
+5. Main final runnable проверяет subscription/per-owner identity/SettledUndelivered.
+   Для content нужны admission epoch match, cancelledfalse, allowedtrue. Под lock
+   забирает pending bytes в исключительную локальную ownership, вне lock строго
+   декодирует **весь предоставленный final prefix** в immutable String.
+6. Перед listener повторить pure allowed/current ticket/epoch guards. При loss/cancel
+   String не выдавать; выбрать redacted terminal. При content создать Generated(String).
+   Binding синхронно parseFinal всего String без raw UI, затем main snapshot check
+   до Ready/offer. Копии bytes ни API, ни listener не получают.
+7. Final latch отмечается до listener. Runnable в finally wipe detached owned bytes
+   при return, RuntimeException, fatal unwind или silent drop. Остальной owned buffer
+   wipe при replace/cancel/drop. Cancel не стирает конкурентно detached bytes, пока
+   runnable их читает: закрывает flag, а этот runnable стирает свою copy в finally.
+
+Нельзя обещать немедленное обнуление активной локальной copy или физическое стирание
+JVM String. Listener может удержать immutable String без изменения содержимого;
+product binding raw JSON после синхронного parse не сохраняет/log/Bundle/async queue.
+RuntimeException final listener локально заканчивает delivery без retry и не меняет
+cleanup. Fatal проходит после finally, не объявляется успехом. RuntimeException
+progress listener поглощает только этот progress, не final latch: settled Finished
+по-прежнему должен доставляться. Callbacks под coordinator/inference lock запрещены.
+Reentry не запускает ничего автоматически; fresh action требует реального release.
+
+## Ticket phases, cancellation и финальный приоритет — R92-02
+
+| Phase | Значение | cancelSummary(owner,ticket) |
+| --- | --- | --- |
+| Active | Accepted, worker/generate работают. | Первый matched cancel true: output flagfalse, owned buffer wipe, request cancel latch, capture своего active Job/handle. |
+| CleanupPending | logical cancel/end, physical owners ещё работают. | Первый matched cancel true с теми же effects; повтор false. Lease всё ещё busy. |
+| SettledUndelivered | Job released/quarantined, final runnable ещё pending. | Первый matched cancel true: flagfalse/bufferwipe/cancel latch, Generated запрещён; current global Job не отменяется. |
+| Delivered | Finished выдан, final latch отмечен. | false; никаких Job/epoch effects. Binding всё равно сам чистит Ready/TTS на Stop. |
+| Withdrawn | unsubscribed/superseded контекст, storage очищен. | false; callbacks больше не обещаны. |
+
+Unknown/foreign owner-ticket → false. Уже cancel-requested ticket в первых трёх
+phases → false; нет второго native cancel/progress. True означает первую регистрацию
+отмены этого ticket, не успешный physical cleanup.
+
+`cancelSummary` thread-safe для binding/deadline/worker output cap. Его lookup
+проверяет owner/ticket/per-owner identity под lock; он **не меняет epochs вообще**:
+ticket cancel flag/job identity достаточно. При active match захватывает handle
+только если `job.identity === ticket.jobIdentity`; advisory engine.cancel/closer
+вне lock. Settled A при active B отменяет pending A, не JobB/statusB/epochsB.
+Нельзя после unlocked ticket check вызывать общий cancel(owner): это новая гонка.
+Можно выделить private captured-job cancel helper, сохранив old-path guards.
+
+Existing cancel(owner) сохраняет прежние epoch increments/guards; добавочный summary
+bookkeeping помечает pending summary этого owner, включая SettledUndelivered.
+Global cancel помечает pending summary всех owners. Новых admission guards старому
+STREAM не добавляется. Новый SUMMARY deadline120s использует matched cancelSummary;
+старый STREAM deadline по-прежнему вызывает cancel(owner).
+
+Первый cancel/output-limit/deadline сразу запрещает text и queues один main progress
+WithdrawalRequested, отдельно от final latch. Progress проверяет subscription и
+per-owner identity; он без payload и **не означает settlement/release**. Binding
+синхронно выходит из Generating на собственном Stop/lifecycle/source loss. При
+coordinator deadline request-local progress переводит Generating → Stopping;
+общий status другого Job для этого не используется. Повторный progress идемпотентен.
+
+Finished допускается только после actual Settlement, с одним final latch. Если
+settlement наступил раньше queued progress, Finished может прийти первым, а progress
+видит final latch и отбрасывается. На main callbacks не пересекаются. Если cleanup
+не возвращается вообще, settled Finished честно не гарантируется: UI Stopping,
+ресурс занят, не вечный spinner Generating и не ложное разрешение reuse. Bounded
+logical final до наблюдаемого cleanup потребовал бы отдельного нового контракта.
+Здесь нет нового cleanup timeout/quarantine reset и claim исправления hang.
+
+Terminal выбирается после settlement прямо перед delivery из Settlement и flags:
+CleanupUnknown → OutputLimit → Withdrawn(access/epoch loss) → Cancelled →
+GenerationLimit/ResourceLimit/EngineFailure → Generated. При unsubscribed/superseded
+phase Withdrawn suppress **весь** callback; это не Finished(Withdrawn). Coordinator
+cancel, изменивший epoch, допускает только redacted final, пока ticket этого owner
+текущий. Поэтому ранний Cancelled не съедает поздний OutputLimit/CleanupUnknown.
+Cleanup failure сохраняет старую quarantine, даже если callback discarded.
+
+Обязательные held tests: A settle→B different owner→A final; same-owner accepted vs
+rejected ordinary start; pending EOS cancel при Bactive; deadline progress до release;
+output-limit→failing cleanup; held worker/close; immutable String retain; listener
+throw/fatal/reentry. Все tests только будущий план, runtime здесь NOT_RUN.
 
 ## Snapshot набора, актуальность и ошибки UI
 
@@ -189,8 +252,8 @@ UI rejection priority на main: STALE_SOURCE → ACCESS_LOST → CLEANUP_UNKNOW
 MODEL_MISSING → INVALID_SOURCE → INPUT_LIMIT. Это результаты явных snapshot checks;
 последующий raced start refusal отображается ADMISSION_DENIED. Typed authority fault
 ведёт CLEANUP_UNKNOWN/terminal no-retry, не catch-all reset. После accepted generation
-request-local final errors выше: CLEANUP_UNKNOWN → ACCESS_LOST/withdrawal → CANCELLED
-→ OUTPUT_LIMIT → GENERATION_LIMIT/RESOURCE_LIMIT/ENGINE_FAILURE → parse outcome.
+приоритет request-local Finished определён выше; UI не переименовывает его по
+общему snapshot.status. После Generated core parser даёт parse outcome.
 Ошибки не включают внешние строки, ключ/URL/query или stacktrace с данными.
 
 ## Точный proposed prompt и численные пределы
@@ -255,18 +318,22 @@ CachedSourceAccess = local summary access && captured whole-Results lease valid;
 selection checks separate. FullSpeech sourceKind `web-search-summary`, opaque fresh
 generation. Old source-read consent78 never transfers. No content logs/files/Bundle.
 
-## Граница final UTF8: ограничение existing API
+## Final UTF8 boundary: ROOT proposal, не native integrity claim
 
-Generated.finalUtf8 означает последний cumulative valid UTF8 prefix, предоставленный
-callback при завершении nativeEOS0; если callback не было, пустой prefix не проходит
-parser. Existing native держит incomplete UTF8 tail и не сообщает его длину на EOS.
-Поэтому closed-schema/strictUTF8 гарантия выше относится ко **всему предоставленному
-final prefix**, не к недоступным полным native output bytes. Valid JSON prefix с
-неэкспонированным незавершённым suffix этим API неотличим от точного valid JSON.
-Это не даёт suffix capabilities, но нельзя утверждать, что malformed tail точно
-отклонён. Root/reviewer должны принять эту наблюдаемую boundary либо отдельно
-согласовать минимальное native completion-integrity изменение до кода; нынешняя
-задача такого изменения/эксперимента не разрешает. Подмена oracle запрещена.
+Логический model output нового bounded контракта — **последний переданный engine
+callback cumulative complete-UTF8 prefix при nativeEOS0**, целиком. Его все bytes
+строго декодируются в Generated.finalText и весь String проходит closed JSON parser.
+Пустой output при отсутствии callback parser отклоняет. Это ЯВНО предложенная
+observable boundary, не допущение о полном token stream и пока не принятие S/P.
+Native EOS0 не сообщает, был ли incomplete tail. Valid JSON prefix с неэкспонированным
+незавершённым suffix этим API неотличим от точного valid JSON. Нельзя утверждать,
+что hidden malformed tail отклонён или EOS доказал whole-native-output integrity.
+Это не принятие/исправление native bug, не новый native/ASR experiment grant.
+
+Reviewer принял принцип observable boundary на preliminary review. Если итоговый
+B потребует strict whole-token-stream integrity, останется отдельный blocker/новый
+принятый native completion контракт до кода. Молчаливое ослабление старого требования
+и подмена oracle запрещены.
 
 ## Качество B: предложенный ограниченный gate
 
@@ -306,3 +373,19 @@ API ticket/withdrawal liveness, conflict/quality7-of7 policy и UI/spoken litera
 Writer затем заменяет A-only части spec единым B-контрактом, tester снимает B01–B05
 по точным pin, reviewer принимает весь новый комплект. B06 accepted78main/newbase
 остаётся до фактического proof. Ни одного runtime PASS или code grant здесь нет.
+
+## Ответ на предварительное ревью
+
+Исходный отказ `92-runtime-contract-preliminary-review.json` по proposal
+`1c037526e82189377ea2b3a07dcd21d547193176` сохраняется, не переписывается.
+
+- R92-01: SUMMARY проверяет per-owner last accepted **любого** Job, не global latestJob.
+  Different-owner B не suppress A; old STREAM path untouched.
+- R92-02: phases/Boolean/no-epoch effects, settled-pending cancel и final-after-cleanup
+  определены явно. WithdrawalRequested nonfinal progress не потребляет final latch;
+  поздние OutputLimit/CleanupUnknown выбираются после фактического settlement.
+- R92-03: API Generated(finalText:String), owned byte copies с единственным owner
+  и finally wipe, без exposed mutable ByteArray; JVM strings не «стираются».
+
+Это авторский ответ/новое предложение, не повторное независимое принятие.
+Runtime NOT_RUN и code grant false.
