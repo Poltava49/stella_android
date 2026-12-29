@@ -15,6 +15,8 @@ import com.samantha.core.WebSearchSummaryPreparation
 import com.samantha.core.WebSummaryPrompt
 import java.io.File
 import java.security.MessageDigest
+import java.nio.file.Files
+import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -29,25 +31,64 @@ class SummaryRuntimeAuthorTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app get() = instrumentation.targetContext.applicationContext as Application
     private val model = byteArrayOf(1, 2, 3)
-    private val directories = AtomicInteger()
+    private class OwnedDirectory(val file: File) { var shutdown = false }
+    private val directories = IdentityHashMap<LocalLlmCoordinator, OwnedDirectory>()
+    private fun <T> withCleanup(vararg actions: () -> Unit, body: () -> T): T {
+        var primary: Throwable? = null
+        try { return body() } catch (failure: Throwable) { primary = failure; throw failure }
+        finally {
+            var cleanupFailure: Throwable? = null
+            actions.forEach { action ->
+                try { action() } catch (failure: Throwable) {
+                    val previous = primary ?: cleanupFailure
+                    if (previous == null) cleanupFailure = failure
+                    else if (previous !== failure) previous.addSuppressed(failure)
+                }
+            }
+            if (primary == null) cleanupFailure?.let { throw it }
+        }
+    }
+    private fun shutdown(c: LocalLlmCoordinator) {
+        c.shutdownForTests()
+        checkNotNull(directories[c]).shutdown = true
+    }
+    private fun deleteOwnedDirectory(c: LocalLlmCoordinator) {
+        val owned = checkNotNull(directories[c])
+        // If shutdown failed, retain the directory: physical owners might still use it.
+        check(owned.shutdown) { "Owned fixture directory retained because shutdown did not complete" }
+        check(owned.file.parentFile.canonicalFile == app.noBackupFilesDir.canonicalFile)
+        check(owned.file.name.startsWith("summary-runtime-author-"))
+        check(owned.file.deleteRecursively()) { "Owned fixture directory removal failed" }
+        directories.remove(c)
+    }
     private fun prompt(): WebSummaryPrompt = (WebSearchSummaryPolicy.prepare(
         checkNotNull(WebSearchQuery.validate("Когда открыт зал?")),
         listOf(SummarySourceData(1, "Зал", "Открыт в среду.")),
     ) as WebSearchSummaryPreparation.Prepared).prompt
-    private class Source : AutoCloseable {
+    private inner class Source : AutoCloseable {
         private val item = checkNotNull(WebSearchResult.validate("Зал", "https://example.com/", "Открыт в среду."))
         val coordinator = webMain { WebSearchCoordinator(WebSearchTestStore(), SearchTransport { _, _, _, _ -> Core.Outcome.Success(listOf(item), 0) }) }
         val session = webMain { coordinator.attach {} }
         val access: SummaryAccess
         init {
-            webEventually { webMain { !coordinator.state().busy } }
-            webMain { coordinator.edit(session, "Синтетический запрос"); coordinator.review(session); coordinator.confirm(session) }
-            webEventually { webMain { !coordinator.state().busy && coordinator.state().state is Core.State.Results } }
-            access = webMain { SummaryAccess.issueForBinding(checkNotNull(coordinator.registerSourceAuthority(session, item) {})) }
+            try {
+                webEventually { webMain { !coordinator.state().busy } }
+                webMain { coordinator.edit(session, "Синтетический запрос"); coordinator.review(session); coordinator.confirm(session) }
+                webEventually { webMain { !coordinator.state().busy && coordinator.state().state is Core.State.Results } }
+                access = webMain { SummaryAccess.issueForBinding(checkNotNull(coordinator.registerSourceAuthority(session, item) {})) }
+            } catch (primary: Throwable) {
+                withCleanup<Nothing>(
+                    { webMain { coordinator.detach(session) } },
+                    { webEventually { webMain { !coordinator.state().busy } } },
+                ) { throw primary }
+            }
         }
         override fun close() {
-            webMain { access.revoke(); coordinator.detach(session) }
-            webEventually { webMain { !coordinator.state().busy } }
+            withCleanup(
+                { webMain { access.revoke() } },
+                { webMain { coordinator.detach(session) } },
+                { webEventually { webMain { !coordinator.state().busy } } },
+            ) {}
         }
     }
     private class Engine(
@@ -82,11 +123,20 @@ class SummaryRuntimeAuthorTest {
     }
     private fun coordinator(factory: () -> LocalLlmCoordinator.Engine, deadline: Long = 120000,
         inference: InferenceOwnership = InferenceOwnership(), builder: (String) -> ByteArray = LocalAnswerPolicy::prompt): LocalLlmCoordinator {
-        val dir = File(app.noBackupFilesDir, "summary-runtime-author-${directories.incrementAndGet()}").apply { deleteRecursively(); mkdirs() }
-        val sha = MessageDigest.getInstance("SHA-256").digest(model).joinToString("") { "%02x".format(it) }
-        val store = LocalModelStore(dir, LocalModelStore.Spec(3, sha))
-        store.install(model.inputStream(), 3L) { false }
-        return LocalLlmCoordinator(app, store, factory, deadline, { model.inputStream() to 3L }, inference, builder)
+        val dir = Files.createTempDirectory(app.noBackupFilesDir.toPath(), "summary-runtime-author-").toFile()
+        try {
+            val sha = MessageDigest.getInstance("SHA-256").digest(model).joinToString("") { "%02x".format(it) }
+            val store = LocalModelStore(dir, LocalModelStore.Spec(3, sha))
+            store.install(model.inputStream(), 3L) { false }
+            return LocalLlmCoordinator(app, store, factory, deadline, { model.inputStream() to 3L }, inference, builder)
+                .also { directories[it] = OwnedDirectory(dir) }
+        } catch (primary: Throwable) {
+            try {
+                check(dir.parentFile.canonicalFile == app.noBackupFilesDir.canonicalFile)
+                check(dir.deleteRecursively())
+            } catch (cleanup: Throwable) { if (cleanup !== primary) primary.addSuppressed(cleanup) }
+            throw primary
+        }
     }
     private fun accepted(value: SummaryAdmission) = (value as SummaryAdmission.Accepted).ticket
     private fun finished(events: Collection<SummaryEvent>) = events.filterIsInstance<SummaryEvent.Finished>()
@@ -98,7 +148,7 @@ class SummaryRuntimeAuthorTest {
             val c = coordinator({ engine }); val stream = ConcurrentLinkedQueue<String>()
             val owner = c.subscribe { _, text -> if (text != null) stream.add(text) }
             val events = ConcurrentLinkedQueue<SummaryEvent>()
-            try {
+            withCleanup({ engine.release() }, { c.unsubscribe(owner) }, { shutdown(c) }, { deleteOwnedDirectory(c) }) {
                 webMain { accepted(c.summarize(owner, prompt(), source.access, { _, event -> events.add(event) })) }
                 awaitFinished(events)
                 val generated = finished(events).single().terminal as SummaryTerminal.Generated
@@ -106,7 +156,7 @@ class SummaryRuntimeAuthorTest {
                 assertFalse(generated.toString().contains("AB"))
                 assertEquals(1, engine.closes.get())
                 assertEquals("AB", generated.finalText)
-            } finally { engine.release(); c.unsubscribe(owner); c.shutdownForTests() }
+            }
         }
     }
 
@@ -116,7 +166,7 @@ class SummaryRuntimeAuthorTest {
             val factories = AtomicInteger(); val c = coordinator({ if (factories.incrementAndGet() == 1) a else b })
             val ownerA = c.subscribe { _, _ -> }; val ownerB = c.subscribe { _, _ -> }
             val events = ConcurrentLinkedQueue<SummaryEvent>()
-            try {
+            withCleanup({ a.release() }, { b.release() }, { c.unsubscribe(ownerA) }, { c.unsubscribe(ownerB) }, { shutdown(c) }, { deleteOwnedDirectory(c) }) {
                 webMain {
                     accepted(c.summarize(ownerA, prompt(), source.access, { _, event -> events.add(event) }))
                     c.workerBarrierForTests()
@@ -130,7 +180,7 @@ class SummaryRuntimeAuthorTest {
                 assertEquals("A-final", retained); assertTrue(c.snapshot().busy); assertEquals(0, b.cancellations.get())
                 c.cancel(ownerB); b.release(); c.workerBarrierForTests()
                 assertEquals("A-final", retained)
-            } finally { a.release(); b.release(); c.unsubscribe(ownerA); c.unsubscribe(ownerB); c.shutdownForTests() }
+            }
         }
     }
 
@@ -140,7 +190,7 @@ class SummaryRuntimeAuthorTest {
             val c = coordinator({ if (count.incrementAndGet() == 1) a else b })
             val ownerA = c.subscribe { _, _ -> }; val ownerB = c.subscribe { _, _ -> }
             val events = ConcurrentLinkedQueue<SummaryEvent>()
-            try {
+            withCleanup({ a.release() }, { b.release() }, { c.unsubscribe(ownerA) }, { c.unsubscribe(ownerB) }, { shutdown(c) }, { deleteOwnedDirectory(c) }) {
                 webMain {
                     val ticket = accepted(c.summarize(ownerA, prompt(), source.access, { _, event -> events.add(event) }))
                     c.workerBarrierForTests()
@@ -153,7 +203,7 @@ class SummaryRuntimeAuthorTest {
                 awaitFinished(events)
                 assertSame(SummaryTerminal.Cancelled, finished(events).single().terminal)
                 assertTrue(c.snapshot().busy); assertEquals(0, b.cancellations.get())
-            } finally { a.release(); b.release(); c.unsubscribe(ownerA); c.unsubscribe(ownerB); c.shutdownForTests() }
+            }
         }
     }
 
@@ -163,7 +213,7 @@ class SummaryRuntimeAuthorTest {
             val c = coordinator({ if (count.incrementAndGet() == 1) a else b })
             val ownerA = c.subscribe { _, _ -> }; val ownerB = c.subscribe { _, _ -> }
             val events = ConcurrentLinkedQueue<SummaryEvent>()
-            try {
+            withCleanup({ a.release() }, { b.release() }, { c.unsubscribe(ownerA) }, { c.unsubscribe(ownerB) }, { shutdown(c) }, { deleteOwnedDirectory(c) }) {
                 webMain {
                     accepted(c.summarize(ownerA, prompt(), source.access, { _, event -> events.add(event) }))
                     c.workerBarrierForTests()
@@ -177,7 +227,7 @@ class SummaryRuntimeAuthorTest {
                 instrumentation.waitForIdleSync()
                 if (supersede) assertTrue(events.isEmpty())
                 else { awaitFinished(events); assertEquals("A", (finished(events).single().terminal as SummaryTerminal.Generated).finalText) }
-            } finally { a.release(); b.release(); c.unsubscribe(ownerA); c.unsubscribe(ownerB); c.shutdownForTests() }
+            }
         }
     }
 
@@ -186,7 +236,7 @@ class SummaryRuntimeAuthorTest {
             val engine = Engine(listOf(ByteArray(4097) { 65 }), holdClose = true, failClose = true)
             val inference = InferenceOwnership(); val c = coordinator({ engine }, inference = inference)
             val owner = c.subscribe { _, _ -> }; val events = ConcurrentLinkedQueue<SummaryEvent>()
-            try {
+            withCleanup({ engine.release() }, { c.unsubscribe(owner) }, { shutdown(c) }, { deleteOwnedDirectory(c) }) {
                 webMain { accepted(c.summarize(owner, prompt(), source.access, { _, event -> events.add(event) })) }
                 assertTrue(engine.closing.await(5, TimeUnit.SECONDS))
                 webEventually { events.any { it === SummaryEvent.WithdrawalRequested } }
@@ -195,7 +245,7 @@ class SummaryRuntimeAuthorTest {
                 assertSame(SummaryTerminal.CleanupUnknown, finished(events).single().terminal)
                 assertTrue(inference.snapshot.quarantined); assertFalse(c.snapshot().busy)
                 assertEquals(1, events.count { it === SummaryEvent.WithdrawalRequested })
-            } finally { engine.release(); c.unsubscribe(owner); c.shutdownForTests() }
+            }
         }
     }
 
@@ -204,7 +254,7 @@ class SummaryRuntimeAuthorTest {
             val engine = Engine(holdGenerate = true); val c = coordinator({ engine }, deadline = 100)
             val owner = c.subscribe { _, _ -> }; val events = ConcurrentLinkedQueue<SummaryEvent>()
             val progress = CountDownLatch(1)
-            try {
+            withCleanup({ engine.release() }, { c.unsubscribe(owner) }, { shutdown(c) }, { deleteOwnedDirectory(c) }) {
                 webMain { accepted(c.summarize(owner, prompt(), source.access, { _, event ->
                     events.add(event)
                     if (event === SummaryEvent.WithdrawalRequested) { progress.countDown(); throw IllegalStateException("Synthetic progress failure") }
@@ -213,7 +263,7 @@ class SummaryRuntimeAuthorTest {
                 assertTrue(c.snapshot().busy); assertTrue(finished(events).isEmpty())
                 engine.releaseGenerate.countDown(); awaitFinished(events)
                 assertSame(SummaryTerminal.Cancelled, finished(events).single().terminal)
-            } finally { engine.release(); c.unsubscribe(owner); c.shutdownForTests() }
+            }
         }
     }
 
@@ -221,7 +271,7 @@ class SummaryRuntimeAuthorTest {
         Source().use { source ->
             val factories = AtomicInteger(); val c = coordinator({ factories.incrementAndGet(); Engine() })
             val events = AtomicInteger(); val owner = c.subscribe { _, _ -> }
-            try {
+            withCleanup({ c.unsubscribe(owner) }, { shutdown(c) }, { deleteOwnedDirectory(c) }) {
                 webMain {
                     val noOwner = c.summarize(Long.MAX_VALUE, prompt(), source.access, { _, _ -> events.incrementAndGet() }) as SummaryAdmission.Rejected
                     assertSame(SummaryRejection.NO_OWNER, noOwner.reason)
@@ -230,7 +280,7 @@ class SummaryRuntimeAuthorTest {
                     assertSame(SummaryRejection.ACCESS_LOST, denied.reason)
                 }
                 assertEquals(0, events.get()); assertEquals(0, factories.get())
-            } finally { c.unsubscribe(owner); c.shutdownForTests() }
+            }
         }
     }
 }
