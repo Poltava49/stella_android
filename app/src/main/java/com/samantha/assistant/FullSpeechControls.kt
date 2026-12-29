@@ -40,7 +40,7 @@ internal object FullSpeechEnvironment {
 }
 
 /** Main-thread source cache; audio authorization never reads Views or mutable result buffers. */
-internal class FullSpeechControls(private val activity: Activity, layout: LinearLayout, private val sourceKind: String, private val additionalAccess: () -> Boolean = { true }) {
+internal class FullSpeechControls(private val activity: Activity, layout: LinearLayout, private val sourceKind: String, private val cachedSourceAccess: () -> Boolean = { true }, private val additionalAccess: () -> Boolean = { true }) {
     private class Offer(val generation: Any, val text: String)
     @Volatile private var source: Offer? = null
     @Volatile private var selected: FullSpeechHeadset? = null
