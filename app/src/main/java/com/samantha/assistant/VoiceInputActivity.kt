@@ -55,6 +55,7 @@ class VoiceInputActivity : Activity() {
     private lateinit var cancel: Button
     // Instance dependency permits deterministic denial tests without killing the instrumentation UID.
     @Volatile internal var permissionReader: (String) -> Int = { checkSelfPermission(it) }
+    internal var searchCoordinatorFactory: () -> WebSearchCoordinator = { WebSearchCoordinator.get(applicationContext) }
     @Volatile internal var speechFactory: () -> SpeechDriver = { AndroidSpeechDriver(applicationContext, AudioRuntime.handler) }
     @Volatile internal var speechHeadsetReader: () -> Int? = {
         available.getOrNull(devices.selectedItemPosition)?.id
@@ -207,7 +208,7 @@ class VoiceInputActivity : Activity() {
     })
 
     private fun searchSettled(): Boolean = try {
-        val view = WebSearchCoordinator.get(applicationContext).state()
+        val view = searchCoordinatorFactory().state()
         !view.busy && view.state !== com.samantha.core.WebSearchController.State.RestartRequired
     } catch (_: SourceAuthorityException) { false }
 
@@ -253,7 +254,7 @@ class VoiceInputActivity : Activity() {
                 { owner -> actionsGeneration === generation && authorized(owner) },
                 { speechHeadsetReader() }, { speechFactory() },
                 { owner -> actionsGeneration === generation && session === owner && owner.canPresent(owner.token) },
-                { actionsGeneration === generation && active && resumed && hasWindowFocus() && unlocked() && hasPermissions() })
+                { actionsGeneration === generation && active && resumed && hasWindowFocus() && unlocked() && hasPermissions() }, searchCoordinatorFactory())
         }
         renderRouteAvailability()
     }

@@ -28,6 +28,7 @@ internal class VoiceMemoryActions(
     speechFactory: () -> SpeechDriver,
     searchIdentity: (DictationSession) -> Boolean = authorized,
     searchAccess: () -> Boolean = { activity.hasWindowFocus() },
+    searchCoordinator: WebSearchCoordinator = WebSearchCoordinator.get(activity.applicationContext),
 ) {
     private val repository by lazy { AndroidMemoryStorage(activity.applicationContext).repository() }
     private val argument = TextView(activity).apply {
@@ -65,7 +66,7 @@ internal class VoiceMemoryActions(
     private var owner: DictationSession? = null
     private var presentedOwner: DictationSession? = null
     private var command: MemoryCommandSession? = null
-    private val search = VoiceSearchActions(activity, layout, searchIdentity, searchAccess)
+    private val search = VoiceSearchActions(activity, layout, searchIdentity, searchAccess, searchCoordinator)
     private val speech: SpeechControls
 
     init {
