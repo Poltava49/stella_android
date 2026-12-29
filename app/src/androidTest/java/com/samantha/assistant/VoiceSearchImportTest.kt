@@ -61,7 +61,7 @@ class VoiceSearchImportTest {
     }
     @Test fun identityFailurePrecedesAccessAndAccessPrecedesBusyWithoutCopy() {
         val current = AtomicBoolean(true)
-        val access = AtomicBoolean(false)
+        val access = AtomicBoolean(true)
         val coordinator = webMain { WebSearchCoordinator(WebSearchTestStore(), SearchTransport { _, _, _, _ -> error("No request") }) }
         var actions: VoiceSearchActions? = null
         try {
@@ -73,6 +73,7 @@ class VoiceSearchImportTest {
                     actions = VoiceSearchActions(activity, body, { current.get() && it === owner }, access::get, coordinator)
                     actions!!.onResume(); actions!!.onFocusChanged(true)
                     actions!!.present(owner, "найди в интернете погода")
+                    access.set(false)
                     assertEquals(VoiceSearchImportError.ACCESS_LOST,
                         (actions!!.importCurrent() as VoiceSearchImportResult.Rejected).error)
                     current.set(false)
@@ -83,4 +84,72 @@ class VoiceSearchImportTest {
             }
         } finally { webMain { actions?.onPause() }; webEventually { webMain { !coordinator.state().busy } } }
     }
+    @Test fun busyPrecedesInvalidQueryAndDoesNotConsumeAnUnacceptedProposal() {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val store = WebSearchTestStore().apply { statusEntered = entered; statusRelease = release }
+        val coordinator = webMain { WebSearchCoordinator(store, SearchTransport { _, _, _, _ -> error("No request") }) }
+        val oldSession = webMain { coordinator.attach {} }
+        assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val text = "найди в интернете " + List(76) { "x" }.joinToString(" ")
+        var actions: VoiceSearchActions? = null
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                    activity.setContentView(body)
+                    val owner = source(text)
+                    actions = VoiceSearchActions(activity, body, { it === owner }, { true }, coordinator)
+                    actions!!.onResume(); actions!!.onFocusChanged(true); actions!!.present(owner, text)
+                    assertEquals(VoiceSearchImportError.BUSY,
+                        (actions!!.importCurrent() as VoiceSearchImportResult.Rejected).error)
+                    assertEquals("", activity.findViewById<EditText>(R.id.web_query).text.toString())
+                }
+                release.countDown()
+                webEventually { webMain { !coordinator.state().busy } }
+                scenario.onActivity { activity ->
+                    assertEquals(VoiceSearchImportError.INVALID_QUERY,
+                        (actions!!.importCurrent() as VoiceSearchImportResult.Rejected).error)
+                    assertEquals("", activity.findViewById<EditText>(R.id.web_query).text.toString())
+                }
+            }
+        } finally {
+            release.countDown()
+            webMain { actions?.onPause(); coordinator.detach(oldSession) }
+            webEventually { webMain { !coordinator.state().busy } }
+        }
+    }
+    @Test fun sourceFaultCleanupUnknownPrecedesInvalidQueryWithoutCopy() {
+        val item = checkNotNull(com.samantha.core.WebSearchResult.validate("Источник", "https://example.com/", "Фрагмент"))
+        val coordinator = webMain { WebSearchCoordinator(WebSearchTestStore(), SearchTransport { _, _, _, _ -> Core.Outcome.Success(listOf(item), 0) }) }
+        val oldSession = webMain { coordinator.attach {} }
+        webEventually { webMain { !coordinator.state().busy } }
+        webMain { coordinator.edit(oldSession, "Запрос"); coordinator.review(oldSession); coordinator.confirm(oldSession) }
+        webEventually { webMain { !coordinator.state().busy && coordinator.state().state is Core.State.Results } }
+        webMain {
+            checkNotNull(coordinator.registerSourceAuthority(oldSession, item) { throw IllegalStateException("synthetic callback failure") })
+            try { coordinator.edit(oldSession, "Новый"); fail("Expected failed sweep") }
+            catch (failure: SourceAuthorityException) { assertEquals(SourceAuthorityFailure.REVOCATION_FAILED, failure.reason) }
+        }
+        var actions: VoiceSearchActions? = null
+        val text = "найди в интернете " + List(76) { "x" }.joinToString(" ")
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                    activity.setContentView(body)
+                    val owner = source(text)
+                    actions = VoiceSearchActions(activity, body, { it === owner }, { true }, coordinator)
+                    actions!!.onResume(); actions!!.onFocusChanged(true); actions!!.present(owner, text)
+                    assertEquals(VoiceSearchImportError.CLEANUP_UNKNOWN,
+                        (actions!!.importCurrent() as VoiceSearchImportResult.Rejected).error)
+                    assertEquals("", activity.findViewById<EditText>(R.id.web_query).text.toString())
+                }
+            }
+        } finally {
+            webMain { actions?.onPause(); coordinator.detach(oldSession) }
+            webEventually { webMain { !coordinator.state().busy } }
+        }
+    }
+
 }

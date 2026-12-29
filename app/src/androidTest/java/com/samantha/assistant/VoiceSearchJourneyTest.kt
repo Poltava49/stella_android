@@ -101,6 +101,7 @@ class VoiceSearchJourneyTest {
         FullSpeechEnvironment.headsetReader = { listOf(FullSpeechHeadset(7803, "Synthetic USB", false)) }
         FullSpeechEnvironment.unlockedReader = { true }
         application.registerActivityLifecycleCallbacks(injection)
+        var primaryFailure: Throwable? = null
         try {
             ActivityScenario.launch(VoiceInputActivity::class.java).use { scenario ->
                 webEventually { var focused = false; scenario.onActivity { focused = it.hasWindowFocus() }; focused }
@@ -156,12 +157,21 @@ class VoiceSearchJourneyTest {
                 webEventually { !AudioRuntime.isBusy() && webMain { !coordinator.state().busy } }
                 assertTrue(device.pressBack())
             }
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            application.unregisterActivityLifecycleCallbacks(injection)
-            webEventually { !AudioRuntime.isBusy() && webMain { !coordinator.state().busy } }
-            FullSpeechEnvironment.factory = oldFactory
-            FullSpeechEnvironment.headsetReader = oldHeadsets
-            FullSpeechEnvironment.unlockedReader = oldUnlocked
+            try {
+                application.unregisterActivityLifecycleCallbacks(injection)
+                webEventually { !AudioRuntime.isBusy() && webMain { !coordinator.state().busy } }
+            } catch (cleanupFailure: Throwable) {
+                val primary = primaryFailure
+                if (primary != null) primary.addSuppressed(cleanupFailure) else throw cleanupFailure
+            } finally {
+                FullSpeechEnvironment.factory = oldFactory
+                FullSpeechEnvironment.headsetReader = oldHeadsets
+                FullSpeechEnvironment.unlockedReader = oldUnlocked
+            }
         }
     }
 }
