@@ -1,4 +1,4 @@
-# S92: локальная сводка Qwen с источниками — версия 1.0
+# S92: локальная сводка Qwen с источниками — версия 1.1
 
 ## Назначение, входы и статус
 
@@ -80,6 +80,69 @@ LocalLlmCoordinator.summarize(owner, prompt: WebSummaryPrompt,
     observation = capture(), traceHost = null) -> SummaryAdmission
 LocalLlmCoordinator.cancelSummary(owner, ticket: SummaryTicket) -> Boolean
 ```
+
+## Core errors и точный порядок валидации — дельта 1.1
+
+Это решение ROOT для закрытия B01, ещё требующее независимого review S/P.
+Остальные принципы pinned proposal0.2 не меняются. Дельта задаёт closed enums:
+
+```text
+InputError = INVALID_INPUT | INPUT_LIMIT
+OutputError = OUTPUT_LIMIT | INVALID_OUTPUT
+```
+
+prepare получает existing validated WebSearchQuery и **точные показанные**
+SummarySourceData prefixes. Оно само не truncate/trim/normalize. Проверка полного
+original title/description, eligibility и bounded prefix slicing до review
+сохраняются в app-path как описано далее. Query имеет private validated constructor;
+не создавать недостижимый invalid query через reflection/новый constructor.
+
+prepare выполняет проверки строго по порядку, возвращая первый результат:
+
+1. Source count вне1..3, ordinals не уникальны/не ascending/вне1..5 либо required
+   структура неполна → INVALID_INPUT. Не приступать к сканированию содержимого.
+2. Любой shown title>96UTF16 или excerpt>256UTF16 → INPUT_LIMIT **до сканирования**
+   этих строк. Проверяются размеры всех выбранных строк до следующего этапа.
+3. Blank title/excerpt, malformedUTF16, Cc или reserved markers `<|`/`|>` в
+   показанных title/excerpt либо эти markers в validated query → INVALID_INPUT.
+   Остальная query grammar уже обеспечена existing WebSearchQuery; не вводить
+   недостижимые query fixtures. Никаких исправлений/обрезки malformed input.
+4. Exact canonical serialized question вместе с инструкциями >2048codepoints
+   либо >8192strictUTF8bytes → INPUT_LIMIT. Не удалять источники автоматически.
+5. Иначе Prepared(WebSummaryPrompt).
+
+Смешанный пример: четыре источника, у одного title97UTF16 с непарным surrogate.
+Ответ INVALID_INPUT по count (этап1), не INPUT_LIMIT/ошибка Unicode. Если source
+count исправлен до3, тот же title97 даёт INPUT_LIMIT по этапу2 до Unicode scanning.
+
+parseFinal(prompt,finalText) выполняет проверки строго по порядку:
+
+1. finalText.length>4096UTF16 → OUTPUT_LIMIT, без полного сканирования/кодирования.
+   Этот предварительный bound ограничивает работу core на уже созданном String.
+2. StrictUTF8 encoding failure → INVALID_OUTPUT.
+3. Encoded bytes>4096 → OUTPUT_LIMIT.
+4. Все остальные нарушения JSON grammar/closed schema, depth>4, semantic tokens>96,
+   claim/text bounds, selected ordinal policy/типов/порядка и прочих output правил
+   ниже → INVALID_OUTPUT. Новых syntax reason, repair или partial результата нет.
+5. Иначе Ready(list<AttributedClaim>) либо Insufficient по closed status/schema.
+
+Смешанный пример: finalText4097UTF16 содержит непарный surrogate и invalid JSON.
+Ответ OUTPUT_LIMIT по этапу1, не INVALID_OUTPUT. При длине4096 malformedUTF16 даёт
+INVALID_OUTPUT по этапу2 раньше подсчёта bytes/grammar. Byte bound после strict
+encoding и parser-work limits — разные проверки; parser depth/token overflow
+относится к INVALID_OUTPUT, а не OUTPUT_LIMIT.
+
+App adapter отображает InputError.INVALID_INPUT как existing UI INVALID_SOURCE —
+общую непригодность query/selection/excerpts для сводки; INPUT_LIMIT остаётся
+INPUT_LIMIT. Message не включает внешние строки. OutputError.INVALID_OUTPUT даёт
+redacted «Некорректный ответ модели»; OUTPUT_LIMIT даёт redacted сообщение о лимите.
+Ни raw JSON, ни частичный текст модели не показываются. Эти core outcomes не
+переименовывают request-local GenerationLimit/ResourceLimit/OutputLimit/CleanupUnknown
+или прежние native statuses: phase/terminal priority остаются как далее.
+
+Дельта1.1 не обновляет авторский план. Tester должен проверить exact enums/order/
+mixed failures по новому pin; reviewer принимает комплект до кода. #78BLOCKED14,
+accepted78 merge/own-main proof/new base92 остаются обязательными; code/eval grant false.
 
 `WebSummaryPrompt` — immutable core value с закрытым constructor, validated user
 question и original selected ordinals; не raw ChatML и не caller-supplied ByteArray.
