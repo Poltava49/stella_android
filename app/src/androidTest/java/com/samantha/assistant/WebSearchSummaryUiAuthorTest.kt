@@ -107,16 +107,23 @@ class WebSearchSummaryUiAuthorTest {
         override fun close() {
             engine.releaseClose.countDown()
             var failure: Throwable? = null
+            var shutdownSucceeded = !::llm.isInitialized
             fun cleanup(action: () -> Unit) { try { action() } catch (caught: Throwable) {
                 if (failure == null) failure = caught else if (failure !== caught) failure!!.addSuppressed(caught)
             } }
             try {
                 cleanup { if (::binding.isInitialized) webMain { binding.onPause() } }
                 cleanup { if (::panel.isInitialized) webMain { panel.onPause() } }
-                cleanup { if (::llm.isInitialized) llm.shutdownForTests() }
+                cleanup {
+                    if (::llm.isInitialized) llm.shutdownForTests()
+                    shutdownSucceeded = true
+                }
                 cleanup { if (::scenario.isInitialized) scenario.close() }
                 cleanup { if (::search.isInitialized) webEventually { webMain { !search.state().busy } } }
-                cleanup { check(!directory.exists() || directory.deleteRecursively()) }
+                cleanup {
+                    check(shutdownSucceeded) { "Model directory retained because worker shutdown was not confirmed" }
+                    check(!directory.exists() || directory.deleteRecursively())
+                }
             } finally {
                 FullSpeechEnvironment.factory = oldFactory; FullSpeechEnvironment.headsetReader = oldHeadsets
                 FullSpeechEnvironment.permissionReader = oldPermission; FullSpeechEnvironment.unlockedReader = oldUnlocked
