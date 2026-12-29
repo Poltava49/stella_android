@@ -146,10 +146,15 @@ class VoiceSearchUiIndependentTest {
             app.registerActivityLifecycleCallbacks(trace)
             traceRegistered = true
             trace.record(FocusObservation78.Event.LAUNCH_BEFORE)
-            val scenario = trace.withAfter(FocusObservation78.Event.LAUNCH_AFTER) {
-                ActivityScenario.launch(VoiceInputActivity::class.java)
+            val scenario = try { ActivityScenario.launch(VoiceInputActivity::class.java) }
+            catch (failure: Throwable) {
+                try { trace.record(FocusObservation78.Event.LAUNCH_AFTER, outcome = "ERROR") }
+                catch (observerFailure: Throwable) { if (observerFailure !== failure) failure.addSuppressed(observerFailure) }
+                throw failure
             }
             return scenario.use {
+                // Own the launched scenario before any diagnostic recording can throw.
+                trace.record(FocusObservation78.Event.LAUNCH_AFTER)
                 webEventually {
                     var focused = false
                     val call = trace.record(FocusObservation78.Event.FOCUS_CALL_BEFORE)
