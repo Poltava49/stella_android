@@ -124,11 +124,27 @@ class WebSearchCachedSendTest {
                     driver.releaseRouteCheck.countDown()
                     assertTrue("Worker settles via existing cleanup", driver.cleaned.await(5, TimeUnit.SECONDS))
                     assertEquals("Revoked lease must deny the final cached send", 0, driver.sends.get())
+                } catch (failure: Throwable) {
+                    primaryFailure = failure
+                    throw failure
                 } finally {
                     driver.releaseRouteCheck.countDown()
                     releaseCallback.countDown()
-                    assertTrue(callbackDone.await(5, TimeUnit.SECONDS))
-                    scenario.onActivity { controls?.onPause() }
+                    var completionFailure: Throwable? = null
+                    fun complete(action: () -> Unit) {
+                        try { action() } catch (failure: Throwable) {
+                            val original = primaryFailure
+                            val earlierCompletion = completionFailure
+                            when {
+                                original != null -> if (original !== failure) original.addSuppressed(failure)
+                                earlierCompletion != null -> if (earlierCompletion !== failure) earlierCompletion.addSuppressed(failure)
+                                else -> completionFailure = failure
+                            }
+                        }
+                    }
+                    complete { assertTrue(callbackDone.await(5, TimeUnit.SECONDS)) }
+                    complete { scenario.onActivity { controls?.onPause() } }
+                    if (primaryFailure == null) completionFailure?.let { throw it }
                 }
             }
         } catch (failure: Throwable) {
