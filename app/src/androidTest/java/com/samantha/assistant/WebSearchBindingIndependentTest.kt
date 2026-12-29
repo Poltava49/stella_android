@@ -12,6 +12,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.samantha.core.WebSearchController as Core
 import com.samantha.core.WebSearchNarrationError
 import com.samantha.core.WebSearchResult
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
@@ -86,14 +88,21 @@ class WebSearchBindingIndependentTest {
                             heldPositive.performClick()
                             assertEquals("Retained positive cannot authorize new source/output", 0, factories.get())
                         }
-                        webEventually { webMain { !c.state().busy } }
+                        val workerObserved = CountDownLatch(1)
+                        AudioRuntime.handler.post { workerObserved.countDown() }
+                        assertTrue(workerObserved.await(5, TimeUnit.SECONDS))
+                        webEventually { !AudioRuntime.isBusy() && webMain { !c.state().busy } }
                         assertEquals(0, factories.get())
-                    } finally { s.onActivity { binding?.onPause(); panel?.onPause() } }
+                    } catch (failure: Throwable) { primary = failure; throw failure }
+                    finally {
+                        try { s.onActivity { binding?.onPause(); panel?.onPause() } }
+                        catch (cleanup: Throwable) { if (primary != null) primary.addSuppressed(cleanup) else throw cleanup }
+                    }
                 }
             } catch (failure: Throwable) { primary = failure; throw failure }
             finally {
                 // Restore every environment even if the bounded cleanup observation fails.
-                try { webEventually { webMain { !c.state().busy } } }
+                try { webEventually { !AudioRuntime.isBusy() && webMain { !c.state().busy } } }
                 catch (cleanup: Throwable) { if (primary != null) primary.addSuppressed(cleanup) else throw cleanup }
                 finally {
                     FullSpeechEnvironment.factory = oldFactory
