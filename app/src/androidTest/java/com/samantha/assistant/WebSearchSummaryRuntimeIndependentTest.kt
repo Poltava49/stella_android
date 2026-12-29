@@ -121,8 +121,12 @@ class WebSearchSummaryRuntimeIndependentTest {
                 assertTrue(coordinator.answer(ownerB, "Другой вопрос"))
                 var rejectedCallbacks = 0
                 val rejected = coordinator.summarize(ownerA, prompt, access, { _, _ -> rejectedCallbacks++ })
-                if (access.allowed()) assertEquals(SummaryRejection.ADMISSION_DENIED, (rejected as SummaryAdmission.Rejected).reason)
-                else assertEquals(SummaryRejection.ACCESS_LOST, (rejected as SummaryAdmission.Rejected).reason)
+                val expectedRejection = when {
+                    epochMode == "unsubscribe" -> SummaryRejection.NO_OWNER
+                    !access.allowed() -> SummaryRejection.ACCESS_LOST
+                    else -> SummaryRejection.ADMISSION_DENIED
+                }
+                assertEquals(expectedRejection, (rejected as SummaryAdmission.Rejected).reason)
                 assertEquals(0, rejectedCallbacks)
                 assertTrue(coordinator.snapshot().busy)
                 if (cancelPending) {
@@ -140,6 +144,7 @@ class WebSearchSummaryRuntimeIndependentTest {
             }
             if (supersede != null || epochMode == "unsubscribe") {
                 if (supersede != "install") assertTrue(b.entered.await(5, TimeUnit.SECONDS))
+                if (epochMode == "unsubscribe") assertEquals("Rejected summary must not create another engine", 2, factories.get())
                 b.release.countDown(); coordinator.workerBarrierForTests()
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
                 webMain { assertTrue("Accepted same-owner job must suppress A", terminals.isEmpty()) }
