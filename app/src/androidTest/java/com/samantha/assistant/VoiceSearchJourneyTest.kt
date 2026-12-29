@@ -68,9 +68,18 @@ class VoiceSearchJourneyTest {
         assertTrue(root.width > 0 && root.height > 0)
         val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bitmap))
-        val directory = File("/sdcard/Download/samantha-ui").apply { mkdirs() }
-        try { File(directory, name).outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
-        finally { bitmap.recycle() }
+        val temporary = File(checkNotNull(activity.getExternalFilesDir(null)), name)
+        try {
+            temporary.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            assertTrue(temporary.length() > 8)
+            // Same test-side export as WebSearchProductUiTest; the app never writes public Download directly.
+            device.executeShellCommand("mkdir -p /sdcard/Download/samantha-ui")
+            device.executeShellCommand("cp ${temporary.absolutePath} /sdcard/Download/samantha-ui/$name")
+            assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        } finally {
+            bitmap.recycle()
+            temporary.delete()
+        }
     }
     private fun descendants(view: View): List<View> = listOf(view) +
         if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
