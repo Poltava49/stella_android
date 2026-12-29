@@ -63,7 +63,7 @@ internal class VoiceSearchActions(
     fun hasPresented(source: DictationSession) = presented === source
     private fun accessible(): Boolean = resumed && focused && hasAccess() && owner?.let(isCurrent) == true
     fun present(source: DictationSession, finalText: String) {
-        if (presented === source || !isCurrent(source)) return
+        if (presented === source || !isCurrent(source) || !resumed || !focused || !hasAccess()) return
         clear()
         presented = source
         val parsed = CommandParser.parse(finalText) as? CommandIntent.SearchWeb ?: return
@@ -77,7 +77,8 @@ internal class VoiceSearchActions(
     }
     fun importCurrent(): VoiceSearchImportResult {
         fun reject(error: VoiceSearchImportError): VoiceSearchImportResult {
-            status.text = activity.getString(R.string.voice_search_import_rejected, error.name)
+            if (!FullSpeechConfirmation.blocksUserActions(activity))
+                status.text = activity.getString(R.string.voice_search_import_rejected, error.name)
             return VoiceSearchImportResult.Rejected(error)
         }
         val source = owner
@@ -92,11 +93,22 @@ internal class VoiceSearchActions(
             AudioRuntime.isBusy() || InferenceRuntime.isBusy() || VoiceMemoryActions.isWorkerBusy()) return reject(VoiceSearchImportError.BUSY)
         val value = query ?: return reject(VoiceSearchImportError.INVALID_QUERY)
         val validated = WebSearchQuery.validate(value) ?: return reject(VoiceSearchImportError.INVALID_QUERY)
+        // Consume before copying; a refused openDraft has not copied the argument at all.
         consumed = true
+        if (!panel.openDraft(validated.value)) {
+            if (owner !== source || !isCurrent(source)) return reject(VoiceSearchImportError.STALE_SOURCE)
+            consumed = false
+            if (!accessible()) return reject(VoiceSearchImportError.ACCESS_LOST)
+            val failedState = try { coordinator.state() } catch (_: SourceAuthorityException) {
+                return reject(VoiceSearchImportError.CLEANUP_UNKNOWN)
+            }
+            if (failedState.state === Core.State.RestartRequired || AudioRuntime.ownership.snapshot.quarantined ||
+                InferenceRuntime.isQuarantined()) return reject(VoiceSearchImportError.CLEANUP_UNKNOWN)
+            return reject(VoiceSearchImportError.BUSY)
+        }
         query = null
         argument.text = ""
         import.visibility = View.GONE
-        if (!panel.openDraft(validated.value)) return reject(VoiceSearchImportError.BUSY)
         status.text = ""
         return VoiceSearchImportResult.Imported()
     }

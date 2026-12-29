@@ -10,6 +10,8 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -26,12 +28,14 @@ import com.samantha.core.StopCause
 
 class VoiceInputActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
+    private val webBack = OnBackInvokedCallback { onBackPressed() }
     @Volatile private var active = false
     @Volatile private var session: DictationSession? = null
     private var memoryActions: VoiceMemoryActions? = null
     private var questionActions: VoiceQuestionActions? = null
     private var questionMode = false
     private var resumed = false
+    private var webPresented = false
     private var actionsGeneration = Any()
     private lateinit var heading: TextView
     private lateinit var introduction: TextView
@@ -112,6 +116,7 @@ class VoiceInputActivity : Activity() {
         questionMode = intent.getBooleanExtra(EXTRA_LOCAL_QUESTION, false)
         // This host can enter either private route without recreation.
         super.onCreate(null)
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, webBack)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -325,6 +330,9 @@ class VoiceInputActivity : Activity() {
             questionActions?.present(owner, proposal.text)
             return
         }
+        // New web presentation additionally requires actual foreground authority.
+        if (parsed is CommandIntent.SearchWeb && (!resumed || !hasWindowFocus())) return
+        webPresented = parsed is CommandIntent.SearchWeb
         transcript.text = proposal.text
         intentLabel.setText(when (parsed) {
             is CommandIntent.SaveNote -> R.string.voice_intent_note
@@ -352,6 +360,7 @@ class VoiceInputActivity : Activity() {
         questionActions?.clear(reason)
         transcript.text = ""
         intentLabel.text = ""
+        webPresented = false
     }
 
     private fun hasPermissions() = permissions.all { permissionReader(it) == PackageManager.PERMISSION_GRANTED }
@@ -378,7 +387,11 @@ class VoiceInputActivity : Activity() {
     }
 
     override fun onResume() { super.onResume(); resumed = true; questionActions?.onResume(); memoryActions?.onResume() }
-    override fun onPause() { resumed = false; memoryActions?.onPause(); questionActions?.onPause(); super.onPause() }
+    override fun onPause() {
+        resumed = false
+        if (webPresented) { transcript.text = ""; intentLabel.text = ""; webPresented = false }
+        memoryActions?.onPause(); questionActions?.onPause(); super.onPause()
+    }
     override fun onStop() {
         active = false
         handler.removeCallbacks(update)
@@ -391,6 +404,7 @@ class VoiceInputActivity : Activity() {
         super.onWindowFocusChanged(hasFocus)
         questionActions?.onFocusChanged(hasFocus)
         memoryActions?.onFocusChanged(hasFocus)
+        if (!hasFocus && webPresented) { transcript.text = ""; intentLabel.text = ""; webPresented = false }
         if (!hasFocus && !unlocked() && ::transcript.isInitialized) cancelAndClear(VoiceAdmissionReason.LOCKED_FOCUS)
     }
 
@@ -399,6 +413,11 @@ class VoiceInputActivity : Activity() {
         if (FullSpeechConfirmation.blocksUserActions(this)) return
         if (memoryActions?.searchBack() == true) return
         super.onBackPressed()
+    }
+
+    override fun onDestroy() {
+        onBackInvokedDispatcher.unregisterOnBackInvokedCallback(webBack)
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
