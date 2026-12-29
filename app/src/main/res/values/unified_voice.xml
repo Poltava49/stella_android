@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="voice_route_memory" type="id" />
+    <item name="voice_route_question" type="id" />
+    <item name="voice_route_status" type="id" />
+    <string name="voice_route_memory_label">Команды памяти</string>
+    <string name="voice_route_question_label">Вопрос Саманте</string>
+    <string name="voice_route_selected">%1$s — выбрано</string>
+    <string name="voice_route_description">%1$s. %2$s</string>
+    <string name="voice_route_ready">Выберите назначение, затем начните запись.</string>
+    <string name="voice_route_busy">Для смены назначения нажмите «Стоп» и дождитесь завершения работы.</string>
+    <string name="voice_route_inactive">Экран не активен.</string>
+    <string name="voice_route_confirmation">Завершите или отмените подтверждение озвучивания.</string>
+    <string name="voice_route_stop">Стоп</string>
+</resources>
