@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from typing import Any
+from typing import Any, cast
 
 MODEL_SHA = "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5"
 MODEL_REV = "daeb8e2d528a760970442092f6bf1e55c3b659eb"
@@ -275,7 +275,7 @@ def validate_run(data: bytes) -> dict[str, Any]:
         require(all(p == "SETTLED" for p in phases), "Completed processing")
     if state == "STOPPED":
         require("RUNNING" not in phases, "Stopped unresolved attempt must be UNKNOWN")
-    return value
+    return cast(dict[str, Any], value)
 
 
 def validate_checkpoints(checkpoints: list[bytes]) -> dict[str, Any]:
