@@ -340,6 +340,8 @@ class VoiceInputActivity : Activity() {
     private fun cancelAndClear(reason: VoiceAdmissionReason = VoiceAdmissionReason.EXTERNAL_CANCEL,
         permissions: Boolean? = null, unlocked: Boolean? = null) {
         val wasCurrent = session != null
+        // Web-derived authority closes synchronously before cancellation can queue owner cleanup.
+        memoryActions?.clear()
         session?.let { DictationCoordinator.cancel(it, traceReason = reason) }
         session = null
         if (wasCurrent) {
@@ -347,7 +349,6 @@ class VoiceInputActivity : Activity() {
                 stage = VoiceAdmissionStage.EXIT, reason = reason, host = traceHost,
                 current = true, permissions = permissions, unlocked = unlocked)
         }
-        memoryActions?.clear()
         questionActions?.clear(reason)
         transcript.text = ""
         intentLabel.text = ""
