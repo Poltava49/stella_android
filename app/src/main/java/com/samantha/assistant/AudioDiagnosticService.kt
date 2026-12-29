@@ -26,6 +26,7 @@ import com.samantha.core.CaptureRequestDispatcher
 import com.samantha.core.CaptureDispatch
 import com.samantha.core.AudioSession
 import com.samantha.core.AudioKind
+import com.samantha.core.OwnerAllocation
 import com.samantha.core.DictationError
 import com.samantha.core.DictationPhase
 import com.samantha.core.DictationSession
@@ -66,7 +67,10 @@ class AudioDiagnosticService : Service() {
 
     private val handler = audioHandler
     private val notificationId = notificationIds.getAndIncrement()
-    private val ownerToken = AudioRuntime.nextOwner()
+    private class CaptureOwner(val owner: Long) {
+        val dispatcher = CaptureRequestDispatcher(owner)
+    }
+    private val captureOwner = (AudioRuntime.nextOwner() as? OwnerAllocation.Granted)?.let { CaptureOwner(it.owner) }
     @Volatile private var destroyed = false
     private lateinit var audio: AudioManager
     private val session = AudioSession(SystemClock::elapsedRealtime)
@@ -77,7 +81,6 @@ class AudioDiagnosticService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var callbackRegistered = false
     private var communicationListenerRegistered = false
-    private val dispatcher = CaptureRequestDispatcher(ownerToken)
     @Volatile private var handedOff = false
     @Volatile private var voice: DictationSession? = null
     @Volatile private var captureQueued = false
@@ -181,6 +184,15 @@ class AudioDiagnosticService : Service() {
             return START_NOT_STICKY
         }
         val token = intent.getLongExtra(DICTATION_TOKEN, -1).takeIf { it >= 0 }
+        val granted = captureOwner
+        if (granted == null) {
+            if (intent.action != STOP && token != null) DictationCoordinator.reject(token, DictationError.CAPTURE_ERROR)
+            snapshot = Snapshot("Саманте нужен перезапуск после ошибки ресурсов")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val ownerToken = granted.owner
+        val dispatcher = granted.dispatcher
         if (intent.action == STOP) {
             val owner = intent.getLongExtra(OWNER_TOKEN, -1)
             if (token != null) DictationCoordinator.cancelOwner(owner, token)
@@ -333,6 +345,7 @@ class AudioDiagnosticService : Service() {
 
     /** Attempt every release independently; ASR requires all steps to succeed. */
     private fun cleanup(): Boolean {
+        val ownerToken = captureOwner?.owner ?: return false
         handler.removeCallbacks(poll)
         var released = true
         val active = recorder
@@ -382,6 +395,7 @@ class AudioDiagnosticService : Service() {
 
     /** Idempotent and scoped: repeated onDestroy cleanup never changes a prior result. */
     private fun acknowledgeCaptureCleanup(success: Boolean) {
+        val ownerToken = captureOwner?.owner ?: return
         val dictation = voice ?: return
         if (!captureQueued || captureAcknowledged) return
         captureAcknowledged = true
@@ -432,6 +446,11 @@ class AudioDiagnosticService : Service() {
     override fun onDestroy() {
         destroyed = true
         if (activeInstance === this) activeInstance = null
+        if (captureOwner == null) {
+            samples.fill(0)
+            super.onDestroy()
+            return
+        }
         if (!handedOff) voice?.let { DictationCoordinator.cancel(it) }
         val posted = handler.post {
             cleanupAndAcknowledge()

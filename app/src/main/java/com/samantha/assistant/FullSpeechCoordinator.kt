@@ -30,7 +30,8 @@ internal class FullSpeechCoordinator(
     @Synchronized fun start(text: String, deviceId: Int, authorized: () -> Boolean): FullSpeechSession? {
         val plan = (FullSpeechPolicy.prepare(text) as? FullSpeechPreparation.Ready)?.plan ?: return null
         if (!allowed(authorized) || unavailable()) return null
-        val session = FullSpeechSession(AudioRuntime.nextOwner(), plan, nowMillis)
+        val allocation = AudioRuntime.nextOwner() as? OwnerAllocation.Granted ?: return null
+        val session = FullSpeechSession(allocation.owner, plan, nowMillis)
         val work = Work(session, plan.chunks.maxOf { it.length }, authorized)
         if (!AudioRuntime.ownership.acquire(session.token, AudioKind.SPEECH)) return null
         current = work

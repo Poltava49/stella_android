@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import com.samantha.core.AudioKind
+import com.samantha.core.OwnerAllocation
 import com.samantha.core.SpeechError
 import com.samantha.core.SpeechMessage
 import com.samantha.core.SpeechPhase
@@ -33,7 +34,8 @@ internal class SpeechCoordinator(
     @Synchronized
     fun start(message: SpeechMessage, deviceId: Int, authorized: () -> Boolean): SpeechSession? {
         if (!allowed(authorized) || AudioRuntime.isBusy()) return null
-        val next = SpeechSession(AudioRuntime.nextOwner(), message, nowMillis)
+        val allocation = AudioRuntime.nextOwner() as? OwnerAllocation.Granted ?: return null
+        val next = SpeechSession(allocation.owner, message, nowMillis)
         val work = Work(next, authorized)
         if (next.snapshot.phase == SpeechPhase.FAILED) {
             work.cleaned = true
