@@ -1,31 +1,66 @@
 package com.samantha.core
 
 enum class InferenceKind { DICTATION, LLM }
-class InferenceLease internal constructor(val kind: InferenceKind)
+class InferenceLease private constructor(val kind: InferenceKind) {
+    internal companion object { fun issue(kind: InferenceKind) = InferenceLease(kind) }
+}
 data class InferenceSnapshot(val kind: InferenceKind?, val quarantined: Boolean) {
     val busy: Boolean get() = kind != null || quarantined
 }
 
-/** Leaf monitor: no callbacks, platform calls, or acquisition of another lock. */
-class InferenceOwnership {
+/** All gate and process transitions share one leaf monitor, with no external calls. */
+class InferenceOwnership(val authority: RuntimeAdmissionAuthority = RuntimeAdmissionAuthority()) {
     private var active: InferenceLease? = null
     private var quarantined = false
+    private var attempt: UseAttempt? = null
+    private var receipt: PublicationReceipt? = null
 
     val snapshot: InferenceSnapshot
-        @Synchronized get() = InferenceSnapshot(active?.kind, quarantined)
+        get() = synchronized(authority.monitor) { InferenceSnapshot(active?.kind, quarantined || !authority.isClear()) }
 
-    @Synchronized
-    fun acquire(kind: InferenceKind): InferenceLease? {
-        if (active != null || quarantined) return null
-        return InferenceLease(kind).also { active = it }
+    fun acquire(kind: InferenceKind): InferenceLease? = synchronized(authority.monitor) {
+        if (active != null || quarantined || !authority.isClear()) null
+        else InferenceLease.issue(kind).also { active = it; receipt = null }
     }
 
-    /** Identity is a capability: another gate's lease and duplicate completions are inert. */
-    @Synchronized
-    fun complete(lease: InferenceLease, cleanupSucceeded: Boolean): Boolean {
-        if (active !== lease) return false
-        active = null
-        if (!cleanupSucceeded) quarantined = true
-        return cleanupSucceeded
+    private fun executable(lease: InferenceLease) = active === lease && !quarantined && authority.isClear()
+
+    fun canExecute(lease: InferenceLease): Boolean = synchronized(authority.monitor) { executable(lease) }
+
+    fun beginUse(lease: InferenceLease): UseAttempt? = synchronized(authority.monitor) {
+        if (!executable(lease) || attempt != null) null
+        else UseAttempt.issue().also { attempt = it }
+    }
+
+    fun finishUse(value: UseAttempt): UseCompletion = synchronized(authority.monitor) {
+        if (attempt !== value) UseCompletion.IGNORED
+        else {
+            attempt = null
+            if (quarantined) active = null
+            if (active != null && !quarantined && authority.isClear()) UseCompletion.CURRENT else UseCompletion.REVOKED
+        }
+    }
+
+    fun publication(lease: InferenceLease): PublicationReceipt? = synchronized(authority.monitor) {
+        if (!executable(lease)) null
+        else {
+            val existing = receipt
+            if (existing == null) PublicationReceipt.issue(authority).also { receipt = it }
+            else existing.takeIf { it.phase == PublicationReceipt.Phase.OPEN }
+        }
+    }
+
+    /** Without an outstanding attempt, preserve the original completion return/state table. */
+    fun complete(lease: InferenceLease, cleanupSucceeded: Boolean): Boolean = synchronized(authority.monitor) {
+        if (active !== lease || quarantined) false
+        else if (attempt != null) {
+            if (!cleanupSucceeded) quarantined = true
+            false
+        } else {
+            active = null
+            receipt = null
+            if (!cleanupSucceeded) quarantined = true
+            cleanupSucceeded
+        }
     }
 }
