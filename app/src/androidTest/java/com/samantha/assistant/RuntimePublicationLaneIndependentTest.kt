@@ -50,11 +50,29 @@ class RuntimePublicationLaneIndependentTest {
         fun close() { authority.closePublication(receipt) }
     }
 
-    @Test fun reentrantDeliveryKeepsEveryRecordInFifoOrder() {
+    private fun <T> withSource(action: (Source) -> T): T {
         val source = Source()
+        var primary: Throwable? = null
+        try {
+            return action(source)
+        } catch (error: Throwable) {
+            primary = error
+            throw error
+        } finally {
+            try {
+                onMain { source.close() }
+            } catch (cleanup: Throwable) {
+                val failure = primary
+                if (failure == null) throw cleanup
+                if (failure !== cleanup) failure.addSuppressed(cleanup)
+            }
+        }
+    }
+
+    @Test fun reentrantDeliveryKeepsEveryRecordInFifoOrder() {
         val events = mutableListOf<String>()
         val finished = CountDownLatch(1)
-        try {
+        withSource { source ->
             onMain {
                 RuntimePublicationLane.deliver(source.authority, source.receipt, {
                     events.add("outer-enter")
@@ -71,17 +89,16 @@ class RuntimePublicationLaneIndependentTest {
                 assertEquals(listOf("outer-enter", "outer-exit", "outer-ack", "first", "first-ack", "second", "second-ack"), events)
                 assertEquals(ProcessQuarantinePhase.CLEAR, source.authority.snapshot.phase)
             }
-        } finally { onMain { source.close() } }
+        }
     }
 
     @Test fun requestInsideCallbackStaysPendingUntilExitAndDiscardsQueuedPrivateDelivery() {
-        val source = Source()
         val finished = CountDownLatch(1)
         var calls = 0
         var acknowledgements = 0
         var outerAcknowledged = false
         var outerAcknowledgedAtDeniedAck = false
-        try {
+        withSource { source ->
             onMain {
                 RuntimePublicationLane.deliver(source.authority, source.receipt, {
                     val request = source.authority.requestQuarantineUnknown()
@@ -106,17 +123,16 @@ class RuntimePublicationLaneIndependentTest {
                 assertEquals(1, acknowledgements)
                 assertNull(source.authority.beginPublication(source.receipt))
             }
-        } finally { onMain { source.close() } }
+        }
     }
 
     private class SyntheticFatal : Error("Synthetic listener fatal")
 
     private fun verifyThrowable(primary: Throwable) {
-        val source = Source()
         val secondary = IllegalStateException("Synthetic ack failure")
         var acknowledgements = 0
         var nextCalls = 0
-        try {
+        withSource { source ->
             onMain {
                 var caught: Throwable? = null
                 try {
@@ -132,7 +148,7 @@ class RuntimePublicationLaneIndependentTest {
                 RuntimePublicationLane.deliver(source.authority, source.receipt, { nextCalls++ })
                 assertEquals("finally must also clear actual lane depth", 1, nextCalls)
             }
-        } finally { onMain { source.close() } }
+        }
     }
 
     @Test fun runtimeExceptionPreservesPrimaryAndClearsAttemptAndLaneDepth() {
@@ -144,10 +160,9 @@ class RuntimePublicationLaneIndependentTest {
     }
 
     @Test fun revokedReceiptNeverCallsActionAndAcknowledgesExactlyOnce() {
-        val source = Source()
         var calls = 0
         var acknowledgements = 0
-        try {
+        withSource { source ->
             onMain {
                 assertTrue(source.authority.revokePublication(source.receipt))
                 RuntimePublicationLane.deliver(source.authority, source.receipt,
@@ -160,6 +175,6 @@ class RuntimePublicationLaneIndependentTest {
                 assertEquals(0, calls)
                 assertEquals(1, acknowledgements)
             }
-        } finally { onMain { source.close() } }
+        }
     }
 }
