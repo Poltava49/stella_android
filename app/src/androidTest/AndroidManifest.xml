@@ -6,5 +6,5 @@
     <instrumentation
         android:name="com.samantha.assistant.Q7Instrumentation"
         android:targetPackage="com.samantha.assistant"
-        android:functionalTest="true" />
+        android:functionalTest="false" />
 </manifest>
