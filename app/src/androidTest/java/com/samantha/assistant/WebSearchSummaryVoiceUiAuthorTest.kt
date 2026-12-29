@@ -13,11 +13,13 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -260,7 +262,11 @@ class WebSearchSummaryVoiceUiAuthorTest {
             webEventually { webMain { !coordinator.state().busy && coordinator.state().state is Core.State.Results } }
             assertEquals(1, requests.get())
             tap(hostScenario, R.id.web_summary_open)
-            hostScenario.onActivity { assertEquals(query, it.findViewById<TextView>(R.id.web_summary_query).text.toString()) }
+            lateinit var oldReviewQuery: TextView
+            hostScenario.onActivity {
+                oldReviewQuery = it.findViewById(R.id.web_summary_query)
+                assertEquals(query, oldReviewQuery.text.toString())
+            }
             assertEquals(0, factories.get())
             capture(hostScenario, R.id.web_summary_query, "summary92-voice-summary-query-font2.png", button = false)
             capture(hostScenario, R.id.web_summary_generate, "summary92-voice-summary-review-font2.png")
@@ -270,6 +276,9 @@ class WebSearchSummaryVoiceUiAuthorTest {
             capture(hostScenario, R.id.web_summary_status, "summary92-voice-summary-heading-font2.png", button = false)
             capture(hostScenario, R.id.web_summary_claim, "summary92-voice-summary-ready-font2.png", button = false)
             capture(hostScenario, R.id.web_summary_clear, "summary92-voice-summary-sources-font2.png")
+            lateinit var oldClaim: TextView
+            lateinit var oldStatus: TextView
+            lateinit var oldClose: Button
             hostScenario.onActivity { activity ->
                 secure(activity)
                 assertNull(activity.intent.extras)
@@ -282,7 +291,65 @@ class WebSearchSummaryVoiceUiAuthorTest {
                 val texts = descendants(summary).filterIsInstance<TextView>().map { it.text.toString() }
                 assertTrue(texts.contains("Сводка может содержать ошибки. Проверьте источники."))
                 assertTrue(texts.contains("Источники: 1")); assertFalse(texts.any { it.contains("\"status\"") })
+                oldClaim = activity.findViewById(R.id.web_summary_claim)
+                oldStatus = activity.findViewById(R.id.web_summary_status)
+                oldClose = activity.findViewById(R.id.web_summary_clear)
+                assertEquals("Сводка по найденным фрагментам", oldStatus.text.toString())
+                assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, oldStatus.accessibilityLiveRegion)
+                assertEquals(0, oldClaim.autoLinkMask); assertTrue(oldClaim.urls.isEmpty())
+                assertFalse(oldClaim.isClickable); assertFalse(oldClaim.hasOnClickListeners())
+                val content = activity.findViewById<ViewGroup>(R.id.web_summary_content)
+                assertEquals(5, content.childCount)
+                val notice = content.getChildAt(0) as TextView
+                assertEquals("Сводка может содержать ошибки. Проверьте источники.", notice.text.toString())
+                assertSame(oldClaim, content.getChildAt(1))
+                assertEquals("Источники: 1", (content.getChildAt(2) as TextView).text.toString())
+                val source = content.getChildAt(3) as Button
+                assertEquals("Открыть источник", source.text.toString())
+                assertEquals("Источник 1", source.contentDescription.toString())
+                assertSame(oldClose, content.getChildAt(4))
+                for (button in listOf(source, oldClose)) {
+                    assertTrue(button.isEnabled && button.hasOnClickListeners())
+                    val node = button.createAccessibilityNodeInfo()
+                    try {
+                        assertEquals(button.text.toString(), node.text.toString())
+                        assertEquals(button.contentDescription?.toString(), node.contentDescription?.toString())
+                        assertTrue(node.isEnabled && node.isClickable)
+                        assertTrue(node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK })
+                    } finally { node.recycle() }
+                }
             }
+            hostScenario.recreate()
+            webEventually { var focused = false; hostScenario.onActivity { focused = it.hasWindowFocus() }; focused }
+            fun assertNoRestoration() {
+                hostScenario.onActivity { activity ->
+                    secure(activity)
+                    assertEquals("", oldReviewQuery.text.toString())
+                    assertEquals("", oldClaim.text.toString())
+                    assertEquals("", oldStatus.text.toString())
+                    assertEquals("", oldClose.text.toString())
+                    assertFalse(oldClose.hasOnClickListeners())
+                    assertFalse(oldClose.performClick())
+                    assertNull(activity.findViewById<View>(R.id.web_summary_query))
+                    assertNull(activity.findViewById<View>(R.id.web_summary_claim))
+                    assertEquals(View.GONE, activity.findViewById<View>(R.id.web_summary_body).visibility)
+                    assertEquals("", activity.findViewById<EditText>(R.id.web_query).text.toString())
+                    assertNull(activity.intent.extras)
+                    val saved = Bundle()
+                    instrumentation.callActivityOnSaveInstanceState(activity, saved)
+                    assertTrue(saved.isEmpty)
+                    // Existing Detach ends in Cancelled. The new host has an empty editor;
+                    // only a new explicit import may attach/open a Draft, never recreation.
+                    assertSame(Core.State.Cancelled, coordinator.state().state)
+                    assertFalse(coordinator.state().busy)
+                }
+                assertEquals(1, requests.get()); assertEquals(1, factories.get()); assertEquals(0, speechFactories.get())
+            }
+            assertNoRestoration()
+            hostScenario.moveToState(Lifecycle.State.CREATED)
+            hostScenario.moveToState(Lifecycle.State.RESUMED)
+            webEventually { var focused = false; hostScenario.onActivity { focused = it.hasWindowFocus() }; focused }
+            assertNoRestoration()
         } catch (failure: Throwable) { primary = failure; throw failure }
         finally {
             var cleanupFailure: Throwable? = null
