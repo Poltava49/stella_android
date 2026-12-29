@@ -1,6 +1,9 @@
-# RQP92v0.1: independent Q7 recovery plan before dependent code
+# RQP92v2.0: independent Q7 recovery plan before dependent code
 
-DRAFT/BLOCKED pending exact recovery-spec pin and independent precode acceptance.
+DRAFT_READY_FOR_INDEPENDENT_PRECODE_REVIEW; exact S/P not yet accepted.
+Recovery spec v2.0 writer commit `433363276d873ac2093d52f8e7f0b1b4dc225bf6`,
+[q7-recovery-spec.md](q7-recovery-spec.md) SHA256
+`a75d65ac78d14f7bc6542955b9569249667841a5bc0de88a1a484d8fd6b5cf95`.
 Tester unified89_tester; tester INSTRUCTIONS/TOOLS read. No code/build/runtime grant.
 Base first-report commit `6d15e257422af3fa89b853fa51f69e0a2e94c686`.
 Original S92/P92/Q7v1.1, eight AC/all31 cases remain mandatory unchanged.
@@ -33,9 +36,11 @@ requires, dropped injection, expected-answer hints, repair, skip or threshold ch
 
 ## Deterministic RED→GREEN before any model budget
 
-R01 — audit exact future spec and approved delta before tests/code. Full generic
-instruction/payload/budgets/APIs and publication outcomes must be normative;
-if ambiguous, return to writer/ROOT, never invent a heuristic entailment oracle.
+R01 — exact S v2.0 authorizes only ONE548ASCII instruction replacement after
+precode/grant. Independently hardcode its seven LF-terminated lines; all canonical
+payload packing/escaping/wrapper/APIs/output guards remain unchanged. No new output
+filter, refusal classifier or guard can substitute useful model output. Ambiguity
+returns to writer/ROOT; never invent a heuristic entailment oracle.
 No case IDs/expected facts/corpus lookup/expected response snippets in production
 prompt or guards. Original seven synthetic source texts unchanged, quoted as data.
 
@@ -50,11 +55,15 @@ through DATA:+LF at554codepoints/554ASCIIbytes, SHA256
 `d5d38a172b8b1529768fa2cba5848ab3351683532ea593d81be76a16a2f6fc3f`.
 Old Q01 prefix independently decoded offline from saved production prompt base64
 (`92-q7-host-production-prompt-pins.json`):554codepoints/554bytes/hash confirmed.
-Independently verify new literal prefix and unchanged canonical data JSON after writerpin.
-Sufficient universal source proof: new prefix≤554codepoints and≤2216UTF8bytes;
-old accepted data≤1494codepoints implies≤5976UTF8bytes, so full question still
-fits2048codepoints/8192bytes. An equally rigorous accepted proof is permitted;
-never raise limits/drop source/truncate/reduce requires as a substitute.
+New exact S text fence independently parsed548ASCII/codepoints/bytes, ends DATA:+LF
+with no blank line. Literal-candidate SHA256 (NOT production/model pin):
+`179c0478d837538ccb022c2fb528104990815943f9338956902e94fdc0fff338`.
+Production test must still verify literal byte identity and unchanged data D.
+Exact universal proof for this candidate: every old accepted canonical D is byte
+identical, new548+D equals old554+D minus6 in BOTHcodepoints and UTF8bytes.
+Thus oldD≤1494codepoints yields new≤2042≤2048; oldbytes≤8192 yields newbytes≤8186.
+No merely seven-example proof suffices; source diff must change only instruction.
+Never raise limits/drop source/truncate/reduce requires as a substitute.
 After accepted docs add meaningful old-valid near-boundary inputs, full three-source
 packing/query, nonBMP and escaped quote/backslash combinations. Compare literal
 old acceptance to new acceptance and data byte identity; choose actually reachable
@@ -76,10 +85,14 @@ no unapproved fact-matching validator or expected-answer classifier.
 
 ## Publication capability proof is a separate operation gate
 
-Before dependent publisher code/run, source-review exclusive ROOT ownership, full
+Before publisher execution, source-review exclusive ALL-approved-ROOT-path ownership, full
 pending bytes/digest/length and guarded atomic rename; no shell injection, symlink,
 clobber/resume/reset path. Old `ln`/49ef SELinux failure remains failure; completion
-ee81 requires old pending/intent, not a reusable initial publisher.
+ee81 requires old pending/intent, not a reusable initial publisher. Enumerate all
+approved publisher paths and show old ln49ef excluded; also exclude legacy ee81
+for the NEWrun through existing completion intent guard or explicit closed ROOT
+ownership proof. New controller alone is not evidence that old helpers cannot race.
+No unapproved helper grant/secondpublisher is inherited.
 After explicit ROOT operation grant ONLY, probe the chosen mechanism on uniquely
 owned NON-run control files: publish exact65ASCII digest+LF, readback hash/length,
 refuse pre-existing destination, reject changed digest/owner/pending state, preserve
