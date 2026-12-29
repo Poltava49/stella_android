@@ -1,6 +1,10 @@
-# #86: independent retained publication plan v0.1
+# #86: independent retained publication plan P86v2.0
 
-DRAFT / PROPOSAL REVIEW ONLY / NOT EXECUTED / NO AUTHORIZATION.
+DRAFT_FOR_INDEPENDENT_PRECODE_REVIEW / NOT EXECUTED / NO AUTHORIZATION.
+Normative [S86v2.0](../../specs/086-shared-runtime-admission.md), writer commit
+`adba75b84ce8f77eca46f371226442bcd8870679`, SHA256
+`7846e2c1e8dbec6691b21d9323bd31c44b26982da6b01e0ac66f89e5838a01d7`.
+Full S supersedes proposal scheduling: NO new coalescing/drop/queue limit.
 Tester `unified89_tester`; AGENTS and tester INSTRUCTIONS/TOOLS read.
 Proposal [retained-attempt-proposal.md](retained-attempt-proposal.md) v2.0,
 writer commit `4fd2c89a66b41c7ea90f36dbbe2d2bc8e85a5c1b`, SHA256
@@ -27,7 +31,7 @@ controlled runtime scheduling. Immutable String erasure is never claimed.
 | RP01 / AC01,03,07 | Admit A then preempt before physical callback entry; other thread requests quarantine. Request returns pending receipt, acquire/beginUse/publication denied immediately. Resume previously admitted A: it may enter/finish BEFORE commit. After depth0 commit acknowledgement, no new callback starts. Also request-before-admission gives callback0. Repeated request returns same receipt/first reason. | Both literal traces plus main-lane source proof. Never assert callback0 after mere request return. |
 | RP02 / AC03,07 | A callback requests quarantine reentrantly: pending receipt, no synchronous wait/commit. Nested event-loop attempt cannot enter B callback or commit until A exits; finally depth0 then commit. Repeat with RuntimeException and Fatal: original identity propagates, depth released. | Actual controlled main delivery after accepted ports; source no external callback/clock/I/O under leaf or coordinator monitor, no reverse lock edge. |
 | RP03 / AC03,04 | Hold A callback/lane at barrier after entry; request returns without joining it. Snapshot REQUESTED, execution denied, COMMITTED absent while held. Release barrier then own finally permits commit. Separate held worker/close remains physically busy/unknown until real settlement. | Independent request/commit/resource counters, bounded barrier, no claim of permanently hung cleanup success. |
-| RP04 / AC03,04,07 | Hold generation operation slot; queue cumulative A, AB, ABC while main held. Operation remains owned; stream admission uses receipt, not second operation beginUse. At most one queued latest cumulative snapshot and one running callback. Once callback running, later snapshot replaces only queued one. Terminal is immutable/once and absent before workerDone+pendingCloses0. | Controlled queue traces plus original-stream compatibility inventory below. No append, queue growth or silent data truncation. |
+| RP04 / AC03,04,07 | Hold generation operation slot; queue cumulative A, AB, ABC while main held. Operation remains owned; stream admission uses receipt, not second operation beginUse. Every previously queued delivery retains its original snapshot/order: A then AB then ABC when old guards allow, no replacement of queued records. Nested dispatch defers, never discards/coalesces. Terminal is immutable/once and absent before workerDone+pendingCloses0. | Controlled queue traces plus original-stream compatibility inventory below. No append, queue growth or silent data truncation. |
 | RP05 / AC04,07 | A summary settles and releases inference while final held; accept different-owner B, deliver A once Generated with same A String while B active. Same-owner accepted answer/install/delete/summary suppress A; each rejected attempt leaves A deliverable. Model delete after physical release does not itself revoke A. Cancel pending A leaves B identity/status/epochs/cancel count unchanged. | Existing P92/P05/P06 fixtures mandatory; add new receipt/latch assertions without changing their oracles. Summary stream callback0. |
 | RP06 / AC03,04,07 | Dispatch refused, queued cancellation/unsubscribe/source loss/same-owner supersession independently discard own slot/bytes once. Duplicate/foreign ack cannot release another receipt/resource. RuntimeException/Fatal listener normal/final paths ack in finally exactly once with primary identity retained. Listener reentry B then A failure cannot discard B. Quarantine drops queued slots, waits running callback finally before COMMITTED. | Existing #92 exact production Runnable/main/Fatal independent tests retained; private wipe/failed private dispatch paths source-only where original contract permits. No fake Fatal runtime PASS. |
 | RP07 / AC01,02,05,06 | Preserve all original raw/cached acquire, owner0/negative/foreign/replay, pending cleanup and local complete(false) tables. Local false does NOT become global request. Pure MAX−1→MAX once, then EXHAUSTED once, REQUESTED, subsequent QUARANTINED/first reason; no wrap. Old/new cached gates both deny after global request across allowed local reset/recreation. | Old unchanged core/runtime tests; F08 composition requires pure finite MAX + all3 actual common Denied callers + exact no-reason-branch source proof. No Android MAX/reflection/reset bypass. |
@@ -36,18 +40,18 @@ controlled runtime scheduling. Immutable String erasure is never claimed.
 ## Old streaming and #92 compatibility before code
 
 Current `LocalLlmCoordinator.publish` lines650–658 posts each update and checks
-latestJob/cancel under lock before external subscriber calls. Coalescing is NEW
-scheduling, not presumed equivalent to this old implementation. Before dependent
-code, freeze exact source/test inventory including LocalLlmCoordinatorTest,
+latestJob/cancel under lock before external subscriber calls. S86v2.0 preserves
+this dispatch and every cumulative record; proposal coalescing is superseded.
+Freeze exact source/test inventory including LocalLlmCoordinatorTest,
 LocalAnswerUiTest, LlmTerminalObserverTest, VoiceQuestionRuntimeTest, original
 LocalAnswerPolicy/core Unicode tests and any other actual stream consumers.
 Classify each actual oracle: replacement cumulative prefix/final exactness;
 owner-specific visibility; cancelled/stale callback suppression; status/error;
-explicit requirement for every intermediate callback/count/order. Every original
-assertion remains unchanged. If any requires A then AB then ABC individually while
-main held, one queued latest snapshot cannot satisfy it: mark BLOCKED and return
-to architect/writer, do not edit the test or claim equivalence. Source inventory is
-not a claim that every stream oracle already examined or passed.
+every intermediate callback/count/order. Every assertion remains unchanged.
+A→AB→ABC means cumulative replacement of display content, never concatenation or
+coalescing of queued dispatch. Incompatible implementation blocks the candidate,
+not the old test. Source inventory is not runtime PASS or a claim that all old
+stream consumers are already exhaustively audited.
 
 SummaryRuntimeAuthorTest.cumulativeCallbacksAreReplacedAndBorrowedBytesNeverBecomePublicStorage
 checks summary native cumulative replacement, not answer-stream delivery count.
@@ -64,13 +68,25 @@ B does not revoke A, accepted B does; latestJob is not summary authority.
 R86-01 proposal explicitly permits pre-request-admitted callback before COMMITTED;
 R86-02 separates operation/resource lifetime from retained publication identity.
 These are reviewable resolutions, NOT reviewer acceptance or implemented fixes.
-Before executable tests require full S86vNext exact API/typed snapshot/receipt and
-ack/discard transitions, bounded slot scheduling/terminal-vs-stream ordering, final
-caller inventory and controlled-observation ports. Do not invent those in this plan.
-Current proposal is sufficient for bounded architecture review, not final authorize.
-ROOT separately resolves actual journal/artifact root via #31; absence in inspected
-storage is not permission to fabricate history. Separate writer/tester/reviewer,
-closed projection and exact precode review precede start. No prepare_checks grant.
+The full typed S86v2.0 is the oracle; no extra return semantics or test hooks
+are invented. Each pure fixture creates an independent authority; Android global
+quarantine fixtures run in a separate instrumentation process, never resetting the
+production latch or poisoning later old tests. Existing controlled barriers/main
+ports are preferred; unavailable observability is OPEN, not fabricated runtime.
+ROOT canonical read_journal revision0/spec_draft/headNone/noentries is writer-reported,
+not independently executed here. ROOT alone owns formal storage operations. Separate
+writer/tester/reviewer, closed projection and exact precode review precede start.
+This plan grants no prepare_checks/authorize/code/runtime stage.
+
+## Literal typed API matrix supplement
+
+| Scope | Required independent positive/negative outcomes |
+| --- | --- |
+| Process | New snapshot CLEAR/null/quarantined=false; requestUnknown gives same receipt on repeats REQUESTED/COMMITTED with sticky first reason, quarantined=true. Own pending commit at depth0 true→COMMITTED; wrong authority/active/replay false unchanged. Exhaustion first reason survives later unknown request and converse. |
+| Publication | Gate publication current clear grant issues one OPEN receipt; repeated OPEN same identity. After own release receipt still usable; after revoke/close no replacement from grant. beginPublication OPEN+clear+noactive issues one attempt; foreign/revoked/closed/REQUESTED/COMMITTED/active null. finish own once true, replay/foreign false; no resource release. |
+| Receipt end | revoke OPEN true→REVOKED, repeat/foreign false; running attempt stays active. close OPEN or REVOKED with no own active true→CLOSED; active/replay/foreign false unchanged. After active finishes deferred close succeeds once. Neither API invokes listener or acknowledges someone else's callback. |
+| Operation | beginUse current clear/localclear/empty slot succeeds once; occupied/foreign/global/local quarantine null. finish own once CURRENT only stillcurrent clear, otherwise REVOKED; foreign/replay IGNORED. Run both Audio and Inference exact cleanup table rows, slot retained during pending; finish does not falsely confirm physical settlement. |
+| Adapter | Actual main-only publication/commit checks precede callback; wrong-lane gives no callback/commit, generic failure+own cleanup. Pure deterministic lane proof does not stand for actual Looper proof. No callback/clock/I/O/join under monitor, no reverse edge, no busy-loop commit. |
 
 After authorized implementation: preserve first RED, new exact candidate controlled
 runtime, all original tests/full make check + make android-check + own exact CI/raw
