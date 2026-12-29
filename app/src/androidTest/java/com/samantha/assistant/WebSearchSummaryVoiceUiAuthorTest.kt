@@ -104,6 +104,56 @@ class WebSearchSummaryVoiceUiAuthorTest {
             "bars=${bars?.left},${bars?.top},${bars?.right},${bars?.bottom} " +
             "flags=${anchor.isAttachedToWindow},${anchor.isLaidOut},${anchor.isLayoutRequested},${root.isLayoutRequested},${scroll.isLayoutRequested},${anchor.isFocused},${activity.hasWindowFocus()},$served")
     }
+    /** T78 preparation: one ordinary touch in verified inert padding; no focus/IME mutation. */
+    private fun postImePaddingPoint(activity: VoiceInputActivity): Pair<Int, Int> {
+        val container = activity.findViewById<android.widget.ScrollView>(R.id.os1_scroll)
+        assertEquals(1, container.childCount)
+        val child = container.getChildAt(0) as ViewGroup
+        assertTrue(child.isAttachedToWindow && child.isLaidOut && child.width > 0 && child.height > 0)
+        assertFalse(child.isClickable || child.isLongClickable)
+        assertTrue(child.paddingLeft >= UiStyle.dp(activity, 8))
+        val viewport = Rect()
+        assertTrue(container.getGlobalVisibleRect(viewport) && !viewport.isEmpty)
+        val childLocation = IntArray(2); child.getLocationOnScreen(childLocation)
+        val childRect = Rect(childLocation[0], childLocation[1], childLocation[0] + child.width, childLocation[1] + child.height)
+        val x = childLocation[0] + child.paddingLeft / 2
+        val y = viewport.centerY()
+        fun strictlyInside(rect: Rect) = x > rect.left && x < rect.right && y > rect.top && y < rect.bottom
+        assertTrue(x > childLocation[0] && x < childLocation[0] + child.paddingLeft)
+        assertTrue(strictlyInside(viewport) && strictlyInside(childRect))
+        val decor = activity.window.decorView
+        val origin = IntArray(2); decor.getLocationOnScreen(origin)
+        val insets = checkNotNull(decor.rootWindowInsets)
+        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        val ime = insets.getInsets(WindowInsets.Type.ime())
+        val safeRect = Rect(origin[0] + bars.left, origin[1] + bars.top,
+            origin[0] + decor.width - bars.right, origin[1] + decor.height - maxOf(bars.bottom, ime.bottom))
+        assertTrue(strictlyInside(safeRect))
+        assertFalse(container.isHorizontalScrollBarEnabled)
+        assertFalse(activity.resources.configuration.isScreenRound)
+        if (container.isVerticalScrollBarEnabled) {
+            val position = container.verticalScrollbarPosition
+            assertTrue(position == View.SCROLLBAR_POSITION_RIGHT ||
+                (position == View.SCROLLBAR_POSITION_DEFAULT && container.layoutDirection == View.LAYOUT_DIRECTION_LTR))
+            val dimension = activity.resources.getIdentifier("config_minScrollbarTouchTarget", "dimen", "android")
+            assertTrue(dimension != 0)
+            val minimumTouch = activity.resources.getDimensionPixelSize(dimension)
+            assertTrue(minimumTouch > 0)
+            val location = IntArray(2); container.getLocationOnScreen(location)
+            assertTrue(x < location[0] + container.width - container.paddingRight -
+                maxOf(minimumTouch, container.verticalScrollbarWidth))
+        }
+        fun outsideDescendants(parent: ViewGroup) {
+            for (index in 0 until parent.childCount) {
+                val descendant = parent.getChildAt(index)
+                val rect = Rect()
+                if (descendant.isShown && descendant.getGlobalVisibleRect(rect)) assertFalse(rect.contains(x, y))
+                if (descendant is ViewGroup) outsideDescendants(descendant)
+            }
+        }
+        outsideDescendants(child)
+        return x to y
+    }
     private fun capture(scenario: ActivityScenario<VoiceInputActivity>, id: Int, name: String, button: Boolean = true) {
         UiTestViewport.reveal(id)
         instrumentation.waitForIdleSync()
@@ -288,7 +338,17 @@ class WebSearchSummaryVoiceUiAuthorTest {
                 val editor = activity.findViewById<EditText>(R.id.web_query)
                 assertTrue(activity.getSystemService(InputMethodManager::class.java).showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT))
             }
-            webEventually { var visible = false; hostScenario.onActivity { visible = it.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true }; visible }
+            var paddingPoint: Pair<Int, Int>? = null
+            webEventually {
+                var visible = false
+                hostScenario.onActivity {
+                    visible = it.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+                    if (visible) paddingPoint = postImePaddingPoint(it)
+                }
+                visible
+            }
+            val touch = checkNotNull(paddingPoint)
+            assertTrue("The single ordinary padding touch must be injected", device.click(touch.first, touch.second))
             capture(hostScenario, R.id.web_query, "summary92-voice-editor-ime-font2.png", button = false)
             assertTrue(device.pressBack())
             webEventually { var hidden = false; hostScenario.onActivity { hidden = it.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == false }; hidden }
