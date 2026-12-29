@@ -175,11 +175,15 @@ class WebSearchSummaryRuntimeIndependentTest {
         } catch (failure: Throwable) { primary = failure; throw failure }
         finally {
             var cleanupFailure: Throwable? = null
+            var shutdownSucceeded = false
             for (cleanup in listOf<() -> Unit>(
                 { a.release.countDown(); a.releaseClose.countDown(); b.release.countDown(); b.releaseClose.countDown() },
-                { llm?.shutdownForTests() },
+                { llm?.shutdownForTests(); shutdownSucceeded = true },
                 { webMain { search.detach(session) } },
-                { check(!directory.exists() || directory.deleteRecursively()) },
+                {
+                    check(shutdownSucceeded) { "Owned synthetic model directory retained because coordinator shutdown did not complete" }
+                    check(!directory.exists() || directory.deleteRecursively())
+                },
             )) try { cleanup() } catch (failure: Throwable) {
                 if (primary != null) { if (primary !== failure) primary.addSuppressed(failure) }
                 else if (cleanupFailure == null) cleanupFailure = failure
