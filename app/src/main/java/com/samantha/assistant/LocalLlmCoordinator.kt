@@ -616,7 +616,14 @@ internal class LocalLlmCoordinator internal constructor(
                 return false
             }
             try {
-                Job(owner, lease, checkNotNull(inference.publication(lease)), observation, traceHost).also { job = it; latestJob = it; status = Status.BUSY
+                val publication = inference.publication(lease) ?: run {
+                    // REQUESTED may linearize between acquire and receipt issuance.
+                    inference.complete(lease, true)
+                    observe(observation, traceHost, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.REJECT,
+                        VoiceAdmissionReason.INFERENCE_BUSY, VoiceAdmissionResult.REJECTED)
+                    return false
+                }
+                Job(owner, lease, publication, observation, traceHost).also { job = it; latestJob = it; status = Status.BUSY
                     it.summary = summary
                     summary?.current = it
                     observe(it, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.ACCEPT, result = VoiceAdmissionResult.ACCEPTED)

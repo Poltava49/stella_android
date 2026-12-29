@@ -73,7 +73,16 @@ internal object DictationCoordinator {
         if (current != null || nativeBusy || capturePending != null || admission != null) return null
         val gate = InferenceRuntime.ownership
         val lease = gate.acquire(InferenceKind.DICTATION) ?: return null
-        admission = Admission(gate, lease, checkNotNull(gate.publication(lease)))
+        val publication = try { gate.publication(lease) } catch (_: OutOfMemoryError) {
+            gate.complete(lease, true)
+            return null
+        }
+        if (publication == null) {
+            // A global request can win after acquire; no external resource was created.
+            gate.complete(lease, true)
+            return null
+        }
+        admission = Admission(gate, lease, publication)
         cleanupSucceeded = true
         candidate?.let {
             if (it.cancel(it.token)) observeCancellation(it, VoiceAdmissionReason.BEGIN_CAPTURE)
