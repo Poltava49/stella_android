@@ -200,7 +200,9 @@ class Q7Instrumentation : Instrumentation() {
                 if (record.isNull("error_code")) record.put("error_code", "INFRASTRUCTURE_FAILURE")
             }
         }
+        val safe = primary == null && cleanupFailure == null && shutdown
+        if (!safe) run.put("state", "STOPPED")
         artifacts.checkpoint(run)
-        return primary == null && cleanupFailure == null && shutdown
+        return safe
     }
 }
