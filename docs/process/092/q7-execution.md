@@ -1,4 +1,4 @@
-# #92 Q7: закрепление входов и предлагаемого исполнения — v1.0
+# #92 Q7: закрепление входов и предлагаемого исполнения — v1.1
 
 ## Статус и нормативные входы
 
@@ -47,8 +47,16 @@ Main/native public APIs, модели, provider/dependencies, guards/limits не
 
 Максимум **один invocation**, семь cases в фиксированном Q01..Q07 порядке,
 один output/attempt на case, без retry/repair/best-of. Это предлагаемый предел
-будущего finite grant, а не выданный budget. Infrastructure failure сохраняется
-и останавливает run; остаток/новый grant решает ROOT, автоматического rerun нет.
+будущего finite grant, а не выданный budget. GQ01: physically settled model,
+structural или semantic FAIL сохраняется, но оставшиеся fixed cases продолжаются
+без адаптации prompt/inputs/limits. Semantic assessment может выполняться позже.
+Только infrastructure failure, quarantine, hang или unconfirmed cleanup останавливают
+оставшиеся cases как NOT_RUN; unknown outcome не превращать в settled failure.
+Остаток/новый grant решает ROOT, автоматического rerun/resume нет.
+Предлагаемый outer wallclock budget — максимум20минут на весь invocation, включая
+setup/collection (7×120с плюс ограниченный overhead); отдельные120с не увеличивать.
+При exhaustion безопасно остановить новые cases, сохранить UNKNOWN/NOT_RUN и
+cleanup barriers; outer limit не обещает физическое завершение hung worker.
 Existing native max256tokens, coordinator120s, summary cap4096bytes;
 sampling top-k20/top-p0.8/temperature0.7/seed42, context2048/batch128 неизменны.
 Seed не обещает cross-device bit identity. OutputLimit/GenerationLimit/error
@@ -64,6 +72,80 @@ revision `daeb8e2d528a760970442092f6bf1e55c3b659eb`;
 llama.cpp revision `6db905fd7330a1684474c418282effaf8f418a6a`.
 Это expected pins, не утверждение наличия/проверки actual model или binary.
 
+## Закрытый synthetic artifact protocol до harness code
+
+Файл `run.json`: UTF8 JSON, duplicate/unknown/missing keys запрещены на КАЖДОМ
+уровне. Только явно synthetic fixtures/outputs, без private exception messages,
+borrowed buffers, PCM, credentials или иных данных приложения. Root ровно:
+`schema_version`, `run_id`, `state`, `pins`, `results`.
+`schema_version` ровно1; `run_id` ровно32 lowercase hex;
+`state` ровно PREPARING|RUNNING|COMPLETED|STOPPED, это не verdict PASS.
+
+`pins` имеет ровно следующие поля (ниже группы — только описание, не новые keys):
+
+| Exact keys | Тип/значение |
+| --- | --- |
+| model_bytes, model_sha256, model_revision | 1282439264; exact model SHA/revision из раздела выше |
+| fixture_manifest_sha256 | `57a9ad332a8931bfa1b1130a26310c3a686a9106b2b6b3a02433d4eee5f69b39` |
+| source_revision, source_manifest_sha256 | actual40hex source commit; SHA256 frozen source/build manifest |
+| app_apk_sha256, test_apk_sha256, native_library_sha256 | SHA256 фактических исполняемых binaries |
+| native_source_revision | exact llama.cpp revision из раздела выше |
+| device_fingerprint, device_api, device_abi, device_ram_bytes | непустая fingerprint; positive integer API; непустая ABI; positive integer actual RAM bytes |
+| top_k, top_p, temperature, seed | ровно20,0.8,0.7,42 |
+| context, batch, max_tokens, deadline_ms, output_cap_bytes | ровно2048,128,256,120000,4096 |
+| prompts | ровно7 объектов в порядке Q01..Q07, каждый ровно id, canonical_question_sha256, wrapped_prompt_sha256 |
+
+Hash означает64 lowercase hex; revision40 lowercase hex; id ровно соответствующий
+Q01..Q07. Только actual ещё не собранные pin values могут быть null в PREPARING;
+все keys и7 prompt records присутствуют. При RUNNING/COMPLETED все pins полностью
+actual/non-null, без PENDING/фиктивных hashes. STOPPED до generation может сохранять
+nulls с явным отсутствием запусков. ROOT проверяет exact pins **до первой generation**,
+включая соответствие actual model фиксированным model bytes/hash/revision; expected
+constants сами по себе не доказательство actual verification. Изменение frozen pins
+после RUNNING запрещено, ошибка pins останавливает run до нового case.
+
+`results` — ровно7 records Q01..Q07 в fixed order. Каждый ровно:
+
+| Exact key | Closed type/value |
+| --- | --- |
+| id | Q01..Q07 соответствующий позиции |
+| phase | NOT_RUN|RUNNING|SETTLED|UNKNOWN |
+| attempt | integer0|1 |
+| elapsed_ms | null либо nonnegative integer monotonic elapsed case time |
+| terminal | null либо Generated|Cancelled|OutputLimit|GenerationLimit|ResourceLimit|EngineFailure|CleanupUnknown|Withdrawn|REJECTED |
+| raw_final | null либо immutable Generated final String, strictUTF8 bytes≤4096 |
+| raw_final_sha256 | null либо SHA256 exact UTF8 raw_final bytes |
+| parse | null либо READY|INSUFFICIENT_SOURCE_CONTENT|INVALID_OUTPUT|OUTPUT_LIMIT |
+| cleanup | NOT_STARTED|CONFIRMED|UNKNOWN |
+| error_code | null либо ADMISSION_REJECTED|CANCELLED|OUTPUT_LIMIT|GENERATION_LIMIT|RESOURCE_LIMIT|ENGINE_FAILURE|CLEANUP_UNKNOWN|WITHDRAWN|INVALID_OUTPUT|INFRASTRUCTURE_FAILURE |
+
+NOT_RUN: attempt0, elapsed/terminal/raw/hash/parse/error null, cleanup NOT_STARTED.
+RUNNING: attempt1 и до завершения terminal/raw/hash/parse null; metadata checkpoint
+не выдаёт промежуточный текст. SETTLED: attempt1, elapsed non-null, terminal non-null,
+cleanup CONFIRMED; terminal REJECTED означает реальный admission rejection без Job.
+UNKNOWN: attempt1, cleanup UNKNOWN, только фактически наблюдённый terminal либо null;
+не выдавать uncertainty за success. CleanupUnknown ведёт к UNKNOWN/STOPPED.
+`raw_final` и его hash публикуются только вместе и только после settled Generated;
+обычный Generated parser reject сохраняет raw и exact parse/error, не делает retry.
+Для остальных terminal raw/hash/parse null: partial prefix из limit/error не parse
+как EOS. Generated — observable provided completeUTF8 prefix, не hidden full stream.
+error_code — generic synthetic class, не exception text; first non-null error
+сохраняется, cleanup secondary failures идут в collection report без masking.
+Semantic findings отдельно в independent tester/reviewer per-claim reports, не
+в этих закрытых records, не в model payload и не как automatic harness PASS.
+
+До dispatch — эксклюзивный owned run_dir по run_id и exclusive start marker:
+existing marker отказывает запуску; нельзя удалить/reset/resume для нового budget.
+Checkpoint перед каждым case: attempt1/RUNNING до generation; после фактического
+settlement сохраняются first final/error и cleanup state. First artifacts не
+перезаписываются новой попыткой; значение COMPLETED означает все7 обработаны, даже при quality/structural FAIL.
+STOPPED оставляет оставшиеся NOT_RUN; UNKNOWN при незавершённом cleanup сохраняется.
+Collection report ссылается на run_id, exact artifact bytes/hash и frozen binaries;
+сохраняет checkpoints/first errors и actual outer elapsed, не подменяет run.json.
+Attempt-all owned cancel/unsubscribe/shutdown/source detach до удаления owned files;
+только confirmed cleanup разрешает deletion. Failure сохраняет files/primary error.
+Никакой частный buffer не раскрывается; физическое стирание String не обещается.
+
 ## Неизменный oracle и передача
 
 Все первые outputs/terminal/errors сохраняются, включая отказ. Actual settled
@@ -78,11 +160,12 @@ Structural PASS не entailment PASS; совпадение строки/нали
 Новый prompt требует новой принятой версии и нового полного набора; старые
 outputs/errors остаются. Только явно synthetic quality artifacts, не private logs.
 Cleanup attempt-all unsubscribe/cancel/confirmed shutdown/source detach, затем
-owned-file deletion; primary failure сохраняется, cleanup не маскирует его.
+owned-file deletion только после confirmed cleanup; при failure files сохраняются,
+primary failure сохраняется, cleanup не маскирует его.
 
 Открыто: production model отсутствует в inspected cache по proposal, device copy
-UNKNOWN; actual build/device/resource/prompt pins **PENDING**, artifact format и
-точный independent execution plan подлежат review. Tiny stories — не замена Qwen.
+UNKNOWN; actual build/device/resource/prompt pins **PENDING**. Закрытый artifact
+protocol выше и точный independent execution plan подлежат review. Tiny stories — не замена Qwen.
 ROOT сначала получает exact independent input/architecture/test-plan review, затем
 отдельно разрешает code, download (если нужен), build и finite Android run с
 операционным wallclock/collection budget. Здесь нет вызова этих операций.
