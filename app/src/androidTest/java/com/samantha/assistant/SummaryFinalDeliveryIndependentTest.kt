@@ -52,6 +52,8 @@ class SummaryFinalDeliveryIndependentTest {
         val directory = File(context.noBackupFilesDir, "summary-final-independent-${UUID.randomUUID()}")
         val queue = ConcurrentLinkedQueue<Runnable>()
         val captured = Semaphore(0)
+        // Read/written only on MAIN: close before cleanup so late posted wrappers drop locally.
+        private var acceptingFinals = true
         val engines = ConcurrentLinkedQueue<Engine>()
         private val factories = AtomicInteger()
         var search: WebSearchCoordinator? = null
@@ -83,8 +85,10 @@ class SummaryFinalDeliveryIndependentTest {
                 engineFactory = { Engine(holdSecond && factories.getAndIncrement() == 1, literal).also { engines.add(it) } },
                 inference = InferenceOwnership(), summaryFinalDeliveryReceiver = { actual ->
                     assertSame(Looper.getMainLooper(), Looper.myLooper())
-                    queue.add(actual)
-                    captured.release()
+                    if (acceptingFinals) {
+                        queue.add(actual)
+                        captured.release()
+                    }
                 })
             webMain { ownerA = llm.subscribe { _, _ -> }; ownerB = llm.subscribe { _, _ -> } }
         }
@@ -102,11 +106,12 @@ class SummaryFinalDeliveryIndependentTest {
             var failure: Throwable? = primary
             var shutdown = false
             val actions = listOf<() -> Unit>(
+                { webMain { acceptingFinals = false } },
                 { engines.forEach { it.release.countDown() } },
                 { local?.let { value -> webMain { if (ownerA != 0L) value.unsubscribe(ownerA) } } },
                 { local?.let { value -> webMain { if (ownerB != 0L) value.unsubscribe(ownerB) } } },
                 { local?.shutdownForTests(); shutdown = true },
-                { queue.clear() },
+                { webMain { queue.clear() } },
                 { search?.let { value -> session?.let { attached -> webMain { value.detach(attached) } } } },
                 { check(shutdown) { "Owned directory retained: shutdown not confirmed" }; check(!directory.exists() || directory.deleteRecursively()) },
             )
