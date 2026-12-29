@@ -80,6 +80,7 @@ class WebSearchCachedSendTest {
         FullSpeechEnvironment.permissionReader = { _, _ -> android.content.pm.PackageManager.PERMISSION_GRANTED }
         FullSpeechEnvironment.unlockedReader = { true }
         var controls: FullSpeechControls? = null
+        var primaryFailure: Throwable? = null
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
@@ -130,15 +131,35 @@ class WebSearchCachedSendTest {
                     scenario.onActivity { controls?.onPause() }
                 }
             }
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            driver.releaseRouteCheck.countDown()
-            releaseCallback.countDown()
-            webMain { controls?.onPause(); coordinator.detach(session) }
-            webEventually { !AudioRuntime.isBusy() && webMain { !coordinator.state().busy } }
-            FullSpeechEnvironment.factory = previousFactory
-            FullSpeechEnvironment.headsetReader = previousHeadsets
-            FullSpeechEnvironment.permissionReader = previousPermission
-            FullSpeechEnvironment.unlockedReader = previousUnlocked
+            var cleanupFailure: Throwable? = null
+            fun attempt(action: () -> Unit) {
+                try { action() } catch (failure: Throwable) {
+                    val original = primaryFailure
+                    val earlierCleanup = cleanupFailure
+                    when {
+                        original != null -> if (original !== failure) original.addSuppressed(failure)
+                        earlierCleanup != null -> if (earlierCleanup !== failure) earlierCleanup.addSuppressed(failure)
+                        else -> cleanupFailure = failure
+                    }
+                }
+            }
+            try {
+                attempt { driver.releaseRouteCheck.countDown() }
+                attempt { releaseCallback.countDown() }
+                attempt { webMain { controls?.onPause() } }
+                attempt { webMain { coordinator.detach(session) } }
+                attempt { webEventually { !AudioRuntime.isBusy() && webMain { !coordinator.state().busy } } }
+            } finally {
+                FullSpeechEnvironment.factory = previousFactory
+                FullSpeechEnvironment.headsetReader = previousHeadsets
+                FullSpeechEnvironment.permissionReader = previousPermission
+                FullSpeechEnvironment.unlockedReader = previousUnlocked
+            }
+            if (primaryFailure == null) cleanupFailure?.let { throw it }
         }
     }
 }
