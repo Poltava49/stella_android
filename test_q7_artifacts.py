@@ -282,6 +282,35 @@ class Q7ArtifactIndependentTest(unittest.TestCase):
         value["results"][0]["elapsed_ms"] = 0
         self.reject(value)
 
+    def test_complete_checkpoint_history_cannot_begin_after_generation_started(
+        self,
+    ) -> None:
+        running = preparing()
+        begin(running, 0)
+        settled = copy.deepcopy(running)
+        settle(settled, 0)
+        completed = preparing()
+        for index in range(7):
+            begin(completed, index)
+            settle(completed, index)
+        completed["state"] = "COMPLETED"
+        for value in (running, settled, completed):
+            with self.subTest(state=value["state"], phase=value["results"][0]["phase"]):
+                q.validate_run(encoded(value))
+                with self.assertRaises(ValueError):
+                    q.validate_checkpoints([encoded(value)])
+
+    def test_preparing_then_stop_before_generation_keeps_all_seven_not_run(
+        self,
+    ) -> None:
+        initial = preparing()
+        initial["pins"]["app_apk_sha256"] = None
+        stopped = copy.deepcopy(initial)
+        stopped["state"] = "STOPPED"
+        actual = q.validate_checkpoints([encoded(initial), encoded(stopped)])
+        self.assertTrue(all(row["phase"] == "NOT_RUN" for row in actual["results"]))
+        self.assertIsNone(actual["pins"]["app_apk_sha256"])
+
     def test_checkpoint_freeze_before_generation_first_errors_and_no_resume(
         self,
     ) -> None:
