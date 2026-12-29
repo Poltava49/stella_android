@@ -11,6 +11,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.samantha.core.WebSearchController as Core
 import com.samantha.core.WebSearchResult
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -180,6 +182,76 @@ class WebSearchPanelTest {
                     assertEquals(1, calls.get())
                 }
             } finally { scenario.onActivity { panel.onPause() } }
+        }
+    }
+
+    @Test fun manualResumeDuringHeldCleanupOffersFreshDraftWithoutAutomaticRequest() {
+        val closing = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val c = webMain {
+            WebSearchCoordinator(WebSearchTestStore(), SearchTransport { request, _, cancellation, gate ->
+                if (gate.allowed(request)) calls.incrementAndGet()
+                cancellation.registerClose {
+                    closing.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                }
+                Core.Outcome.Empty
+            })
+        }
+        var primaryFailure: Throwable? = null
+        val retainedEntry = AtomicReference<Button>()
+        try {
+            ActivityScenario.launch(WebSearchActivity::class.java).use { scenario ->
+                scenario.onActivity { it.bindForTest(c) }
+                ready(c)
+                scenario.onActivity { activity ->
+                    activity.findViewById<EditText>(R.id.web_query).setText("Синтетический запрос")
+                    activity.findViewById<Button>(R.id.web_review).performClick()
+                    activity.findViewById<Button>(R.id.web_confirm).performClick()
+                }
+                assertTrue(closing.await(5, TimeUnit.SECONDS))
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                scenario.onActivity { activity ->
+                    assertTrue(c.state().busy)
+                    assertEquals(View.GONE, activity.findViewById<View>(R.id.web_panel).visibility)
+                    assertEquals("", activity.findViewById<EditText>(R.id.web_query).text.toString())
+                    val entry = activity.findViewById<Button>(R.id.web_resume_query)
+                    retainedEntry.set(entry)
+                    assertTrue(entry.isShown)
+                    // A busy click is consumed locally; it does not queue a fresh session or request.
+                    entry.performClick()
+                    assertTrue(activity.findViewById<Button>(R.id.web_resume_query).isShown)
+                    assertEquals(1, calls.get())
+                }
+                release.countDown()
+                ready(c)
+                scenario.onActivity { activity ->
+                    assertEquals(View.GONE, activity.findViewById<View>(R.id.web_panel).visibility)
+                    assertTrue(activity.findViewById<Button>(R.id.web_resume_query).isShown)
+                    assertEquals(1, calls.get())
+                    activity.findViewById<Button>(R.id.web_resume_query).performClick()
+                    assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.web_panel).visibility)
+                    assertEquals("", activity.findViewById<EditText>(R.id.web_query).text.toString())
+                    val fresh = c.state().state
+                    assertTrue(fresh is Core.State.Draft)
+                    retainedEntry.get().performClick()
+                    assertSame(fresh, c.state().state)
+                    assertNull(activity.findViewById<Button>(R.id.web_confirm))
+                    assertNull(activity.findViewById<Button>(R.id.web_resume_query))
+                    assertEquals(1, calls.get())
+                }
+            }
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
+        } finally {
+            release.countDown()
+            try { ready(c) } catch (cleanupFailure: Throwable) {
+                val primary = primaryFailure
+                if (primary != null) primary.addSuppressed(cleanupFailure) else throw cleanupFailure
+            }
         }
     }
 

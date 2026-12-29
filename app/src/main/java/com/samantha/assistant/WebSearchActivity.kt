@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -17,6 +18,7 @@ class WebSearchActivity : Activity() {
     private lateinit var panel: WebSearchPanel
     private lateinit var body: LinearLayout
     private var resumed = false
+    private var resumeEntry: LinearLayout? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(null)
@@ -36,10 +38,11 @@ class WebSearchActivity : Activity() {
         super.onResume()
         resumed = true
         panel.onResume()
-        panel.openDraft("")
+        openManualDraft()
     }
     override fun onPause() {
         resumed = false
+        clearResumeEntry()
         panel.onPause()
         super.onPause()
     }
@@ -48,7 +51,7 @@ class WebSearchActivity : Activity() {
     override fun onBackPressed() {
         if (FullSpeechConfirmation.blocksUserActions(this)) return
         try {
-            if (coordinator.state().state is Core.State.Review) panel.openDraft("") else super.onBackPressed()
+            if (coordinator.state().state is Core.State.Review) openManualDraft() else super.onBackPressed()
         } catch (_: SourceAuthorityException) {
             panel.cancelAndClear()
         }
@@ -57,12 +60,48 @@ class WebSearchActivity : Activity() {
     internal fun bindForTest(value: WebSearchCoordinator) {
         check(android.os.Looper.myLooper() === android.os.Looper.getMainLooper())
         panel.onPause()
+        clearResumeEntry()
         body.removeViews(1, body.childCount - 1)
         injected = value
         panel = createPanel()
         if (resumed) {
             panel.onResume()
-            panel.openDraft("")
+            openManualDraft()
+        }
+    }
+    private fun openManualDraft() {
+        clearResumeEntry()
+        if (panel.openDraft("")) return
+        // Busy cleanup cannot queue a session/import. Keep a fresh, explicit way back to Draft.
+        if (!resumed || findViewById<View>(R.id.web_panel).visibility == View.VISIBLE) return
+        val entry = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isSaveEnabled = false
+        }
+        entry.addView(UiStyle.text(TextView(this).apply {
+            id = R.id.web_resume_status
+            setText(R.string.web_resume_wait)
+            isSaveEnabled = false
+        }))
+        entry.addView(Button(this).apply {
+            id = R.id.web_resume_query
+            setText(R.string.web_new_query)
+            isSaveEnabled = false
+            UiStyle.button(this)
+            setOnClickListener {
+                if (resumed && resumeEntry === entry && isShown &&
+                    !FullSpeechConfirmation.blocksUserActions(this@WebSearchActivity)) openManualDraft()
+            }
+        })
+        resumeEntry = entry
+        body.addView(entry)
+    }
+    private fun clearResumeEntry() {
+        val entry = resumeEntry
+        resumeEntry = null
+        if (entry != null) {
+            for (index in 0 until entry.childCount) entry.getChildAt(index).setOnClickListener(null)
+            body.removeView(entry)
         }
     }
     companion object {
