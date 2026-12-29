@@ -1,0 +1,241 @@
+package com.samantha.assistant
+
+import android.Manifest
+import android.app.Activity
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Rect
+import android.os.Bundle
+import android.os.Parcel
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.Spinner
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import com.samantha.core.DictationSession
+import com.samantha.core.WebSearchController as Core
+import com.samantha.core.WebSearchResult
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+internal class IndependentVoiceSearchInjection(private val c: WebSearchCoordinator) : Application.ActivityLifecycleCallbacks {
+    override fun onActivityPreCreated(a: Activity, b: Bundle?) { if (a is VoiceInputActivity) a.searchCoordinatorFactory = { c } }
+    override fun onActivityCreated(a: Activity, b: Bundle?) {}
+    override fun onActivityStarted(a: Activity) {}
+    override fun onActivityResumed(a: Activity) {}
+    override fun onActivityPaused(a: Activity) {}
+    override fun onActivityStopped(a: Activity) {}
+    override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+    override fun onActivityDestroyed(a: Activity) {}
+}
+
+@RunWith(AndroidJUnit4::class)
+class VoiceSearchUiIndependentTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val device = UiDevice.getInstance(instrumentation)
+    private val query = "PRIVATE_QUERY_INDEPENDENT_78"
+    private val answer = "PRIVATE_ANSWER_INDEPENDENT_78"
+    private fun proposal(host: VoiceInputActivity) {
+        val owner = DictationSession(78141) { 0L }
+        host.bindSession(owner)
+        check(owner.confirmRoute(owner.token)); check(owner.append(owner.token, shortArrayOf(1, 2), 2))
+        check(owner.finishCapture(owner.token))
+        val pcm = checkNotNull(owner.captureReleased(owner.token, true))
+        try { host.showProposal(owner, checkNotNull(owner.complete(owner.token, "найди в интернете $query"))) }
+        finally { pcm.bytes.fill(0) }
+        host.findViewById<Button>(R.id.voice_search_import).performClick()
+    }
+    private fun secure(a: Activity) = assertTrue(a.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+    private fun ready(c: WebSearchCoordinator) = webEventually { webMain { !c.state().busy } }
+    private fun <T> host(c: WebSearchCoordinator, action: (ActivityScenario<VoiceInputActivity>) -> T): T {
+        val app = context.applicationContext as Application
+        val injection = IndependentVoiceSearchInjection(c)
+        val oldUnlocked = FullSpeechEnvironment.unlockedReader
+        val oldHeadsets = FullSpeechEnvironment.headsetReader
+        val oldFactory = FullSpeechEnvironment.factory
+        listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
+            .forEach { instrumentation.uiAutomation.grantRuntimePermission(context.packageName, it) }
+        FullSpeechEnvironment.unlockedReader = { true }
+        FullSpeechEnvironment.headsetReader = { listOf(FullSpeechHeadset(78144, "Synthetic USB", false)) }
+        FullSpeechEnvironment.factory = { error("No positive TTS consent in independent UI test") }
+        app.registerActivityLifecycleCallbacks(injection)
+        try {
+            return ActivityScenario.launch(VoiceInputActivity::class.java).use { scenario ->
+                webEventually { var focused = false; scenario.onActivity { focused = it.hasWindowFocus() }; focused }
+                action(scenario)
+            }
+        } finally {
+            app.unregisterActivityLifecycleCallbacks(injection)
+            FullSpeechEnvironment.unlockedReader = oldUnlocked
+            FullSpeechEnvironment.headsetReader = oldHeadsets
+            FullSpeechEnvironment.factory = oldFactory
+        }
+    }
+    private fun assertPrivateState(a: Activity) {
+        secure(a)
+        val state = Bundle()
+        instrumentation.callActivityOnSaveInstanceState(a, state)
+        for (bundle in listOf(state, a.intent.extras ?: Bundle())) {
+            val parcel = Parcel.obtain()
+            try {
+                parcel.writeBundle(bundle)
+                val bytes = parcel.marshall()
+                for (sentinel in listOf(query, answer)) {
+                    assertFalse(String(bytes, Charsets.UTF_16LE).contains(sentinel))
+                    assertFalse(String(bytes, Charsets.UTF_8).contains(sentinel))
+                }
+            } finally { parcel.recycle() }
+        }
+    }
+    private fun bounds(s: ActivityScenario<VoiceInputActivity>, id: Int) {
+        s.onActivity { a -> val v = a.findViewById<View>(id); v.requestRectangleOnScreen(Rect(0, 0, v.width, v.height), true) }
+        instrumentation.waitForIdleSync()
+        s.onActivity { a ->
+            val v = a.findViewById<View>(id); val rect = Rect()
+            assertTrue(v.getGlobalVisibleRect(rect)); assertTrue(rect.width() >= v.width - 1); assertTrue(rect.height() >= v.height - 1)
+            assertTrue(v.width >= UiStyle.dp(a, 48)); assertTrue(v.height >= UiStyle.dp(a, 48))
+        }
+    }
+    private fun restore(key: String, value: String, table: String) {
+        if (value == "null") device.executeShellCommand("settings delete $table $key")
+        else { check(value.matches(Regex("[0-9.]+"))); device.executeShellCommand("settings put $table $key $value") }
+    }
+    @Test fun fontTwoServedImeAndReviewButtonsKeepPrivateVoiceStateOutOfSavedPayloads() {
+        val oldFont = device.executeShellCommand("settings get system font_scale").trim()
+        val oldIme = device.executeShellCommand("settings get secure show_ime_with_hard_keyboard").trim()
+        val item = checkNotNull(WebSearchResult.validate("Источник", "https://example.com/", answer))
+        val c = webMain { WebSearchCoordinator(WebSearchTestStore(), SearchTransport { _, _, _, _ -> Core.Outcome.Success(listOf(item), 0) }) }
+        var primary: Throwable? = null
+        try {
+            device.executeShellCommand("settings put system font_scale 2.0")
+            device.executeShellCommand("settings put secure show_ime_with_hard_keyboard 1")
+            webEventually { kotlin.math.abs(context.resources.configuration.fontScale - 2f) < 0.01f }
+            host(c) { s ->
+                s.onActivity { proposal(it) }; ready(c)
+                s.onActivity { assertTrue(it.findViewById<EditText>(R.id.web_query).requestFocus()) }
+                webEventually {
+                    var served = false
+                    s.onActivity { a -> val v = a.findViewById<EditText>(R.id.web_query); served = a.hasWindowFocus() && v.isFocused && a.getSystemService(InputMethodManager::class.java).isActive(v) }
+                    served
+                }
+                s.onActivity { a -> a.getSystemService(InputMethodManager::class.java).showSoftInput(a.findViewById(R.id.web_query), InputMethodManager.SHOW_IMPLICIT) }
+                webEventually { var shown = false; s.onActivity { shown = it.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true }; shown }
+                s.onActivity { a ->
+                    assertEquals(2f, a.resources.configuration.fontScale, 0.01f); assertPrivateState(a)
+                    val root = a.window.decorView
+                    val png = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+                    try { root.draw(Canvas(png)); val dir = File("/sdcard/Download/samantha-ui").apply { mkdirs() }; File(dir, "voice-search-independent-font-ime.png").outputStream().use { assertTrue(png.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
+                    finally { png.recycle() }
+                }
+                device.pressBack(); instrumentation.waitForIdleSync()
+                s.onActivity { it.findViewById<Button>(R.id.web_review).performClick() }
+                bounds(s, R.id.web_confirm); bounds(s, R.id.web_cancel); bounds(s, R.id.voice_cancel_button)
+                s.onActivity { assertPrivateState(it); it.findViewById<Button>(R.id.web_confirm).performClick() }
+                ready(c)
+                s.onActivity { a ->
+                    assertTrue(c.state().state is Core.State.Results); assertPrivateState(a)
+                    fun descendants(v: View): List<View> = listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { descendants(v.getChildAt(it)) } else emptyList()
+                    descendants(a.window.decorView).filterIsInstance<Button>().single { it.text.toString() == a.getString(R.string.web_read_source) }.performClick()
+                    a.findViewById<Spinner>(R.id.full_speech_headsets).setSelection(1)
+                }
+                bounds(s, R.id.full_speech_read); bounds(s, R.id.full_speech_stop)
+                s.onActivity { it.findViewById<Button>(R.id.full_speech_read).performClick() }
+                bounds(s, R.id.full_speech_consent_confirm); bounds(s, R.id.full_speech_consent_cancel)
+                s.onActivity { a -> assertPrivateState(a); a.findViewById<Button>(R.id.full_speech_consent_cancel).performClick() }
+                s.recreate()
+                s.onActivity { a -> assertEquals("", a.findViewById<EditText>(R.id.web_query).text.toString()); assertPrivateState(a) }
+            }
+        } catch (failure: Throwable) { primary = failure; throw failure }
+        finally {
+            var cleanupFailure: Throwable? = null
+            for (cleanup in listOf<() -> Unit>({ restore("font_scale", oldFont, "system") }, { restore("show_ime_with_hard_keyboard", oldIme, "secure") }, { ready(c) })) {
+                try { cleanup() } catch (failure: Throwable) { if (primary != null) primary.addSuppressed(failure) else if (cleanupFailure == null) cleanupFailure = failure else cleanupFailure!!.addSuppressed(failure) }
+            }
+            if (primary == null && cleanupFailure != null) throw cleanupFailure!!
+        }
+    }
+
+    @Test fun heldSearchCloserRejectsRouteAndCaptureWithoutDeferredRetry() {
+        val entered = CountDownLatch(1); val release = CountDownLatch(1); val calls = AtomicInteger()
+        val c = webMain { WebSearchCoordinator(WebSearchTestStore(), SearchTransport { request, _, cancellation, gate ->
+            check(gate.allowed(request)); calls.incrementAndGet()
+            cancellation.registerClose { entered.countDown(); check(release.await(5, TimeUnit.SECONDS)) }
+            Core.Outcome.Empty
+        }) }
+        try {
+            host(c) { s ->
+                s.onActivity { proposal(it) }; ready(c)
+                s.onActivity { a -> a.findViewById<Button>(R.id.web_review).performClick(); a.findViewById<Button>(R.id.web_confirm).performClick() }
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                var memoryText = ""
+                s.onActivity { a ->
+                    assertTrue(c.state().busy); memoryText = a.findViewById<Button>(R.id.voice_route_memory).text.toString()
+                    a.findViewById<Button>(R.id.voice_route_question).performClick()
+                    a.findViewById<Button>(R.id.voice_start_button).performClick()
+                    assertEquals(memoryText, a.findViewById<Button>(R.id.voice_route_memory).text.toString())
+                    assertNull(a.findViewById<View>(R.id.voice_question_stop))
+                    assertFalse(DictationCoordinator.isBusy()); assertFalse(AudioRuntime.isBusy())
+                }
+                release.countDown(); ready(c)
+                s.onActivity { a ->
+                    assertEquals(memoryText, a.findViewById<Button>(R.id.voice_route_memory).text.toString())
+                    assertNull(a.findViewById<View>(R.id.voice_question_stop)); assertFalse(DictationCoordinator.isBusy())
+                    assertEquals(1, calls.get())
+                    a.findViewById<Button>(R.id.voice_route_question).performClick()
+                    assertNotNull(a.findViewById<View>(R.id.voice_question_stop))
+                }
+            }
+        } finally { release.countDown(); ready(c) }
+    }
+
+    @Test fun secureVoiceWindowExcludesSubmittedMarkerWithBracketingCompositorControls() {
+        fun <T : Activity> capture(type: Class<T>, secureWindow: Boolean) {
+            ActivityScenario.launch(type).use { s ->
+                val frame = CountDownLatch(1); val draws = AtomicInteger(); var marker: View? = null
+                try {
+                    webEventually { var ready = false; s.onActivity { ready = it.hasWindowFocus() && it.window.decorView.isLaidOut }; ready }
+                    s.onActivity { a ->
+                        assertEquals(if (secureWindow) WindowManager.LayoutParams.FLAG_SECURE else 0, a.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
+                        val root = a.window.decorView as ViewGroup
+                        marker = object : View(a) {
+                            override fun onDraw(canvas: Canvas) {
+                                canvas.drawColor(Color.MAGENTA)
+                                if (canvas.isHardwareAccelerated && draws.incrementAndGet() == 1) post { viewTreeObserver.registerFrameCommitCallback { frame.countDown() }; invalidate() }
+                            }
+                        }
+                        root.addView(marker, ViewGroup.LayoutParams(-1, -1)); root.bringChildToFront(marker); marker!!.invalidate()
+                    }
+                    assertTrue(frame.await(5, TimeUnit.SECONDS)); instrumentation.waitForIdleSync()
+                    s.onActivity { a ->
+                        val v = checkNotNull(marker); assertTrue(v.isAttachedToWindow && v.isLaidOut && v.width > 0 && v.height > 0); assertTrue(draws.get() >= 2)
+                        val bitmap = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+                        try { v.draw(Canvas(bitmap)); assertEquals(Color.MAGENTA, bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)) } finally { bitmap.recycle() }
+                        if (secureWindow) secure(a)
+                    }
+                    val screenshot = instrumentation.uiAutomation.takeScreenshot()
+                    if (!secureWindow) assertNotNull(screenshot)
+                    screenshot?.let { bitmap -> try {
+                        val pixels = IntArray(bitmap.width * bitmap.height); bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                        if (secureWindow) assertEquals(0, pixels.count { it == Color.MAGENTA }) else assertTrue(pixels.any { it == Color.MAGENTA })
+                    } finally { bitmap.recycle() } }
+                } finally { s.onActivity { a -> marker?.let { (it.parent as? ViewGroup)?.removeView(it) }; if (secureWindow) secure(a) } }
+            }
+        }
+        capture(HomeActivity::class.java, false); capture(VoiceInputActivity::class.java, true); capture(HomeActivity::class.java, false)
+    }
+}
