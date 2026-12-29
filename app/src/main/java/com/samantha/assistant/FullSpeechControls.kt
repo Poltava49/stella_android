@@ -40,7 +40,7 @@ internal object FullSpeechEnvironment {
 }
 
 /** Main-thread source cache; audio authorization never reads Views or mutable result buffers. */
-internal class FullSpeechControls(private val activity: Activity, layout: LinearLayout, private val sourceKind: String, private val additionalAccess: () -> Boolean = { true }) {
+internal class FullSpeechControls(private val activity: Activity, layout: LinearLayout, private val sourceKind: String, private val cachedSourceAccess: () -> Boolean = { true }, private val additionalAccess: () -> Boolean = { true }) {
     private class Offer(val generation: Any, val text: String)
     @Volatile private var source: Offer? = null
     @Volatile private var selected: FullSpeechHeadset? = null
@@ -212,7 +212,8 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     /** Cached boundary guard: identities/flags only, no Android service call. */
     private fun authorized(offer: Offer, device: FullSpeechHeadset): Boolean = resumed && focused &&
         accessGranted && source === offer && selected == device && !InferenceRuntime.isBusy() &&
-        !InferenceRuntime.isQuarantined() && !AudioRuntime.ownership.snapshot.quarantined
+        !InferenceRuntime.isQuarantined() && !AudioRuntime.ownership.snapshot.quarantined && cachedSourceAllowed()
+    private fun cachedSourceAllowed(): Boolean = try { cachedSourceAccess() } catch (_: RuntimeException) { false }
     private fun freshAccess(device: FullSpeechHeadset) = unlocked() && permitted(device) && additionalAccess()
     private fun freshAuthorized(offer: Offer, device: FullSpeechHeadset): Boolean {
         accessGranted = freshAccess(device)

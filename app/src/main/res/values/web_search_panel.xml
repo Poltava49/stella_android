@@ -1,0 +1,9 @@
+<resources>
+    <item name="web_panel" type="id" />
+    <item name="web_selected_source" type="id" />
+    <string name="web_read_source">Выбрать фрагмент для чтения</string>
+    <string name="web_selected_source">Фрагмент источника %1$d</string>
+    <item name="web_resume_status" type="id" />
+    <item name="web_resume_query" type="id" />
+    <string name="web_resume_wait">Дождитесь завершения предыдущего поиска, затем откройте новый запрос.</string>
+</resources>

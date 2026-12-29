@@ -21,6 +21,7 @@ class WebSearchSettingsActivity : Activity() {
     private lateinit var delete: Button
     private lateinit var confirmation: LinearLayout
     private var resumed = false
+    private var faulted = false
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(null)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -43,7 +44,10 @@ class WebSearchSettingsActivity : Activity() {
         save = button(R.id.web_save_key, R.string.web_save_key) {
             val chars = CharArray(key.length()) { key.text[it] }
             key.text.clear(); confirmation.visibility = View.GONE
-            coordinator.replaceKey(chars)
+            try { coordinator.replaceKey(chars) } catch (failure: SourceAuthorityException) {
+                chars.fill('\u0000')
+                throw failure
+            }
         }
         body.addView(save)
         delete = button(R.id.web_delete_key, R.string.web_delete_key) { key.text.clear(); confirmation.visibility = View.VISIBLE }
@@ -59,31 +63,55 @@ class WebSearchSettingsActivity : Activity() {
     }
     override fun onResume() { super.onResume(); resumed = true; connect() }
     private fun connect() {
-        unsubscribe = coordinator.observeStatus { value ->
+        if (faulted || unsubscribe != null) return
+        guarded { unsubscribe = coordinator.observeStatus { value ->
             status.text = when {
                 value.error != null -> getString(webErrorResource(value.error))
                 value.busy -> getString(R.string.web_loading)
                 value.configured -> getString(R.string.web_configured)
                 else -> getString(R.string.web_not_configured)
             }
+            if (value.error == com.samantha.core.WebSearchController.Code.RestartRequired) {
+                key.text.clear()
+                confirmation.visibility = View.GONE
+            }
             save.isEnabled = !value.busy && value.error != com.samantha.core.WebSearchController.Code.RestartRequired
             key.isEnabled = save.isEnabled
             delete.isEnabled = save.isEnabled && value.configured
-        }
+        } }
     }
     override fun onPause() {
-        resumed = false; unsubscribe?.invoke(); unsubscribe = null
+        resumed = false; disconnect()
         key.text.clear(); confirmation.visibility = View.GONE
         super.onPause()
     }
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.clear() }
     internal fun bindForTest(value: WebSearchCoordinator) {
-        unsubscribe?.invoke(); unsubscribe = null
-        key.text.clear(); confirmation.visibility = View.GONE; injected = value
+        disconnect()
+        key.text.clear(); confirmation.visibility = View.GONE; injected = value; faulted = false
         if (resumed) connect()
+    }
+    private fun disconnect() {
+        val previous = unsubscribe
+        unsubscribe = null
+        guarded { previous?.invoke() }
+    }
+    private fun failed() {
+        faulted = true
+        key.text.clear()
+        confirmation.visibility = View.GONE
+        status.setText(R.string.web_restart_required)
+        key.isEnabled = false
+        save.isEnabled = false
+        delete.isEnabled = false
+    }
+    private inline fun guarded(action: () -> Unit) {
+        try { action() } catch (_: SourceAuthorityException) { failed() }
     }
     private fun button(viewId: Int, label: Int, action: () -> Unit) = Button(this).apply {
         id = viewId; setText(label); isSaveEnabled = false; UiStyle.button(this)
-        setOnClickListener { if (resumed && isEnabled) action() }
+        setOnClickListener {
+            if (resumed && !faulted && isShown && isEnabled && !FullSpeechConfirmation.blocksUserActions(this@WebSearchSettingsActivity)) guarded(action)
+        }
     }
 }
