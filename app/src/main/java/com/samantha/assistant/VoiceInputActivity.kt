@@ -80,7 +80,7 @@ class VoiceInputActivity : Activity() {
             }
             start.isEnabled = hasPermissions() && unlocked() && available.isNotEmpty() &&
                 !AudioDiagnosticService.snapshot.running && !DictationCoordinator.isBusy() &&
-                !VoiceMemoryActions.isWorkerBusy() && !AudioRuntime.isBusy() && !InferenceRuntime.isBusy()
+                !VoiceMemoryActions.isWorkerBusy() && !AudioRuntime.isBusy() && !InferenceRuntime.isBusy() && searchSettled()
             devices.isEnabled = !DictationCoordinator.isBusy() && !AudioRuntime.isBusy()
             finish.isEnabled = phase == DictationPhase.CAPTURING
             cancel.isEnabled = current != null
@@ -201,7 +201,12 @@ class VoiceInputActivity : Activity() {
         setOnClickListener { selectRoute(question) }
     })
 
-    private fun canSelectRoute(): Boolean = active && unlocked() &&
+    private fun searchSettled(): Boolean = try {
+        val view = WebSearchCoordinator.get(applicationContext).state()
+        !view.busy && view.state !== com.samantha.core.WebSearchController.State.RestartRequired
+    } catch (_: SourceAuthorityException) { false }
+
+    private fun canSelectRoute(): Boolean = active && unlocked() && searchSettled() &&
         !FullSpeechConfirmation.blocksUserActions(this) &&
         !DictationCoordinator.isBusy() && !AudioDiagnosticService.snapshot.running &&
         !VoiceMemoryActions.isWorkerBusy() && !AudioRuntime.isBusy() && !InferenceRuntime.isBusy() &&
@@ -211,6 +216,7 @@ class VoiceInputActivity : Activity() {
         // A held View can invoke this handler even when its enabled state is stale.
         if (question == questionMode || !canSelectRoute()) return
         cancelAndClear(VoiceAdmissionReason.USER_CANCEL)
+        memoryActions?.onPause()
         questionActions?.onPause()
         questionActions?.stop()
         questionActions = null
@@ -219,8 +225,9 @@ class VoiceInputActivity : Activity() {
         questionMode = question
         installSelectedActions()
         if (active) questionActions?.start()
-        if (resumed) questionActions?.onResume()
+        if (resumed) { questionActions?.onResume(); memoryActions?.onResume() }
         questionActions?.onFocusChanged(hasWindowFocus())
+        memoryActions?.onFocusChanged(hasWindowFocus())
     }
 
     private fun installSelectedActions() {
@@ -239,7 +246,9 @@ class VoiceInputActivity : Activity() {
         } else {
             memoryActions = VoiceMemoryActions(this, actionsContainer,
                 { owner -> actionsGeneration === generation && authorized(owner) },
-                { speechHeadsetReader() }, { speechFactory() })
+                { speechHeadsetReader() }, { speechFactory() },
+                { owner -> actionsGeneration === generation && session === owner && owner.canPresent(owner.token) },
+                { actionsGeneration === generation && active && resumed && hasWindowFocus() && unlocked() && hasPermissions() })
         }
         renderRouteAvailability()
     }
@@ -271,6 +280,8 @@ class VoiceInputActivity : Activity() {
     }
 
     private fun begin() {
+        memoryActions?.clearSearch()
+        if (!searchSettled()) return
         if (!active || !hasPermissions() || !unlocked() || AudioDiagnosticService.snapshot.running ||
             VoiceMemoryActions.isWorkerBusy() || AudioRuntime.isBusy() || InferenceRuntime.isBusy()) return
         val selected = available.getOrNull(devices.selectedItemPosition) ?: return
@@ -365,8 +376,8 @@ class VoiceInputActivity : Activity() {
         handler.post(update)
     }
 
-    override fun onResume() { super.onResume(); resumed = true; questionActions?.onResume() }
-    override fun onPause() { resumed = false; questionActions?.onPause(); super.onPause() }
+    override fun onResume() { super.onResume(); resumed = true; questionActions?.onResume(); memoryActions?.onResume() }
+    override fun onPause() { resumed = false; memoryActions?.onPause(); questionActions?.onPause(); super.onPause() }
     override fun onStop() {
         active = false
         handler.removeCallbacks(update)
@@ -378,7 +389,15 @@ class VoiceInputActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         questionActions?.onFocusChanged(hasFocus)
+        memoryActions?.onFocusChanged(hasFocus)
         if (!hasFocus && !unlocked() && ::transcript.isInitialized) cancelAndClear(VoiceAdmissionReason.LOCKED_FOCUS)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (FullSpeechConfirmation.blocksUserActions(this)) return
+        if (memoryActions?.searchBack() == true) return
+        super.onBackPressed()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

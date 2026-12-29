@@ -7,6 +7,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.samantha.core.CommandParser
 import com.samantha.core.CommandIntent
 import com.samantha.core.DictationSession
 import com.samantha.core.MemoryCommandResult
@@ -25,6 +26,8 @@ internal class VoiceMemoryActions(
     private val authorized: (DictationSession) -> Boolean,
     selectedHeadsetId: () -> Int?,
     speechFactory: () -> SpeechDriver,
+    searchIdentity: (DictationSession) -> Boolean = authorized,
+    searchAccess: () -> Boolean = { activity.hasWindowFocus() },
 ) {
     private val repository by lazy { AndroidMemoryStorage(activity.applicationContext).repository() }
     private val argument = TextView(activity).apply {
@@ -52,6 +55,7 @@ internal class VoiceMemoryActions(
         setText(R.string.memory_title)
         isAllCaps = false
         setOnClickListener {
+            if (FullSpeechConfirmation.blocksUserActions(activity)) return@setOnClickListener
             val source = owner
             if (source != null && authorized(source)) {
                 activity.startActivity(Intent(activity, MemoryActivity::class.java))
@@ -61,6 +65,7 @@ internal class VoiceMemoryActions(
     private var owner: DictationSession? = null
     private var presentedOwner: DictationSession? = null
     private var command: MemoryCommandSession? = null
+    private val search = VoiceSearchActions(activity, layout, searchIdentity, searchAccess)
     private val speech: SpeechControls
 
     init {
@@ -81,6 +86,10 @@ internal class VoiceMemoryActions(
         if (presentedOwner === source || !authorized(source)) return
         clear()
         presentedOwner = source
+        if (CommandParser.parse(finalText) is CommandIntent.SearchWeb) {
+            search.present(source, finalText)
+            return
+        }
         owner = source
         // The text is parsed again; no model-provided intent grants execution rights.
         val next = MemoryCommandSession(finalText, repository,
@@ -112,11 +121,17 @@ internal class VoiceMemoryActions(
         }
     }
 
-    fun hasPresented(source: DictationSession): Boolean = presentedOwner === source
+    fun hasPresented(source: DictationSession): Boolean = presentedOwner === source || search.hasPresented(source)
 
-    fun refreshSpeechControls() = speech.refresh()
+    fun refreshSpeechControls() { speech.refresh(); search.refresh() }
+    fun onResume() = search.onResume()
+    fun onPause() = search.onPause()
+    fun onFocusChanged(value: Boolean) = search.onFocusChanged(value)
+    fun clearSearch() = search.clear()
+    fun searchBack() = search.back()
 
     fun clear() {
+        search.clear()
         speech.clear()
         command?.cancel()
         command = null
@@ -131,6 +146,7 @@ internal class VoiceMemoryActions(
     }
 
     private fun execute() {
+        if (FullSpeechConfirmation.blocksUserActions(activity)) return
         val source = owner ?: return
         val next = command ?: return
         if (!authorized(source)) return clear()

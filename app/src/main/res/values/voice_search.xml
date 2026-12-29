@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="voice_search_argument" type="id" />
+    <item name="voice_search_status" type="id" />
+    <item name="voice_search_import" type="id" />
+    <string name="voice_search_import">Подготовить поиск</string>
+    <string name="voice_search_prepare">Проверьте аргумент команды. Запрос отправится только после отдельного подтверждения.</string>
+    <string name="voice_search_source_rejected">Не удалось подготовить выбранный фрагмент. Выберите актуальный источник.</string>
+    <string name="voice_search_import_rejected">Поиск не подготовлен: %1$s</string>
+</resources>
