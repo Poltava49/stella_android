@@ -81,10 +81,15 @@ class WebSearchSummaryUiIndependentTest {
         } catch (failure: Throwable) { primary = failure; throw failure }
         finally {
             var secondary: Throwable? = null
+            var shutdownSucceeded = false
             for (cleanup in listOf<() -> Unit>(
-                { webMain { binding?.onPause(); panel?.onPause() } }, { llm?.shutdownForTests() }, { scenario?.close() },
+                { webMain { binding?.onPause() } }, { webMain { panel?.onPause() } },
+                { llm?.shutdownForTests(); shutdownSucceeded = true }, { scenario?.close() },
                 { search?.let { c -> webEventually { !AudioRuntime.isBusy() && webMain { !c.state().busy } } } },
-                { check(!dir.exists() || dir.deleteRecursively()) },
+                {
+                    check(shutdownSucceeded) { "Owned synthetic model directory retained because coordinator shutdown did not complete" }
+                    check(!dir.exists() || dir.deleteRecursively())
+                },
                 { FullSpeechEnvironment.factory = oldFactory }, { FullSpeechEnvironment.headsetReader = oldHeads },
                 { FullSpeechEnvironment.permissionReader = oldPermission }, { FullSpeechEnvironment.unlockedReader = oldUnlocked },
             )) try { cleanup() } catch (failure: Throwable) {
