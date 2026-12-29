@@ -11,11 +11,13 @@ import org.junit.runner.RunWith
 class ServiceCleanupFailureTest {
     @Test fun rejectedDestroyCleanupCannotAcknowledgeAnUnobservedAudioAcquisition() {
         val service = AudioDiagnosticService()
-        val ownerField = AudioDiagnosticService::class.java.getDeclaredField("ownerToken").apply { isAccessible = true }
+        val captureOwnerField = AudioDiagnosticService::class.java.getDeclaredField("captureOwner").apply { isAccessible = true }
         val voiceField = AudioDiagnosticService::class.java.getDeclaredField("voice").apply { isAccessible = true }
         val queuedField = AudioDiagnosticService::class.java.getDeclaredField("captureQueued").apply { isAccessible = true }
         val acquiredField = AudioDiagnosticService::class.java.getDeclaredField("captureResourcesAcquired").apply { isAccessible = true }
-        val owner = ownerField.getLong(service)
+        val captureOwner = checkNotNull(captureOwnerField.get(service))
+        val ownerField = captureOwner.javaClass.getDeclaredField("owner").apply { isAccessible = true }
+        val owner = ownerField.getLong(captureOwner)
         val session = checkNotNull(DictationCoordinator.reserve { _, _ -> error("Cancelled service cannot publish") })
         try {
             assertTrue(DictationCoordinator.captureEnqueued(session, owner))
