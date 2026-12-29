@@ -76,6 +76,34 @@ class WebSearchSummaryVoiceUiAuthorTest {
         assertTrue(view.isShown && view.getGlobalVisibleRect(rect))
         assertEquals(view.width, rect.width()); assertEquals(view.height, rect.height())
     }
+    // Bounded numeric observations only: no text, query, URL, event payload or private state.
+    // stage 0=initial rectangle, 1=geometry entry, 2=before draw, 3=after draw, 4=scroll event.
+    private var viewportRows = 0
+    private fun observeViewport(stage: Int, activity: Activity, anchor: View) {
+        if (viewportRows >= 16) return
+        val row = viewportRows++
+        val root = activity.window.decorView
+        val scroll = activity.findViewById<View>(R.id.os1_scroll)
+        val paper = activity.findViewById<View>(R.id.os1_root)
+        val rect = Rect(); val hasRect = anchor.getGlobalVisibleRect(rect)
+        val location = IntArray(2); anchor.getLocationOnScreen(location)
+        val decor = IntArray(2); root.getLocationOnScreen(decor)
+        val viewport = Rect(); scroll.getGlobalVisibleRect(viewport)
+        val insets = root.rootWindowInsets
+        val ime = insets?.getInsets(WindowInsets.Type.ime())
+        val bars = insets?.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        val served = activity.getSystemService(InputMethodManager::class.java).isActive(anchor)
+        android.util.Log.i("Summary92Viewport", "row=$row stage=$stage " +
+            "rect=${rect.left},${rect.top},${rect.right},${rect.bottom} hasRect=$hasRect " +
+            "editor=${anchor.width},${anchor.height},${location[0]},${location[1]},${anchor.scrollX},${anchor.scrollY} " +
+            "decor=${root.width},${root.height},${decor[0]},${decor[1]} " +
+            "scroll=${scroll.width},${scroll.height},${scroll.scrollX},${scroll.scrollY} " +
+            "viewport=${viewport.left},${viewport.top},${viewport.right},${viewport.bottom} " +
+            "padding=${paper.paddingLeft},${paper.paddingTop},${paper.paddingRight},${paper.paddingBottom} " +
+            "ime=${insets?.isVisible(WindowInsets.Type.ime())},${ime?.left},${ime?.top},${ime?.right},${ime?.bottom} " +
+            "bars=${bars?.left},${bars?.top},${bars?.right},${bars?.bottom} " +
+            "flags=${anchor.isAttachedToWindow},${anchor.isLaidOut},${anchor.isLayoutRequested},${root.isLayoutRequested},${scroll.isLayoutRequested},${anchor.isFocused},${activity.hasWindowFocus()},$served")
+    }
     private fun capture(scenario: ActivityScenario<VoiceInputActivity>, id: Int, name: String, button: Boolean = true) {
         UiTestViewport.reveal(id)
         instrumentation.waitForIdleSync()
@@ -83,6 +111,7 @@ class WebSearchSummaryVoiceUiAuthorTest {
             secure(activity)
             assertEquals(2f, activity.resources.configuration.fontScale, 0.01f)
             val anchor = activity.findViewById<View>(id)
+            if (id == R.id.web_query) observeViewport(0, activity, anchor)
             rectangle(anchor)
             if (button) {
                 assertTrue(anchor.width >= UiStyle.dp(activity, 48)); assertTrue(anchor.height >= UiStyle.dp(activity, 48))
@@ -93,6 +122,7 @@ class WebSearchSummaryVoiceUiAuthorTest {
             val editor = if (id == R.id.web_query) anchor as EditText else null
             val marker = android.graphics.drawable.ColorDrawable(Color.CYAN).apply { setBounds(2, 2, 6, 6) }
             fun geometry(): List<Int> {
+                if (editor != null) observeViewport(1, activity, anchor)
                 rectangle(anchor)
                 val location = IntArray(2); anchor.getLocationOnScreen(location)
                 val origin = IntArray(2); root.getLocationOnScreen(origin)
@@ -118,13 +148,18 @@ class WebSearchSummaryVoiceUiAuthorTest {
             }
             var primary: Throwable? = null
             var drawn = false
+            val observedTree = if (editor != null) root.viewTreeObserver else null
+            val scrollObserver = android.view.ViewTreeObserver.OnScrollChangedListener { observeViewport(4, activity, anchor) }
+            observedTree?.addOnScrollChangedListener(scrollObserver)
             try {
                 val before = geometry()
                 if (editor != null) {
                     assertTrue(editor.paddingLeft >= 6 && editor.paddingTop >= 6)
                     editor.overlay.add(marker)
                 }
+                if (editor != null) observeViewport(2, activity, anchor)
                 root.draw(Canvas(bitmap)); drawn = true
+                if (editor != null) observeViewport(3, activity, anchor)
                 assertEquals("Actual editor/decor/viewport must not move during draw", before, geometry())
                 if (editor != null) {
                     val left = before[0] - before[2] + 2
@@ -140,7 +175,7 @@ class WebSearchSummaryVoiceUiAuthorTest {
                 throw failure
             } finally {
                 var cleanupFailure: Throwable? = null
-                for (cleanup in listOf<() -> Unit>({ editor?.overlay?.remove(marker) }, { bitmap.recycle() }, { check(!file.exists() || file.delete()) })) {
+                for (cleanup in listOf<() -> Unit>({ if (observedTree?.isAlive == true) observedTree.removeOnScrollChangedListener(scrollObserver) }, { editor?.overlay?.remove(marker) }, { bitmap.recycle() }, { check(!file.exists() || file.delete()) })) {
                     try { cleanup() } catch (failure: Throwable) {
                         if (primary != null) { if (primary !== failure) primary.addSuppressed(failure) }
                         else if (cleanupFailure == null) cleanupFailure = failure
