@@ -125,6 +125,7 @@ class WebSearchSourceBoundaryIndependentTest {
         } catch (error: Throwable) { primary = error; throw error }
         finally {
             releaseRoute.countDown()
+            if (worker == null) workerDone.countDown()
             try {
                 if (worker != null) {
                     assertTrue("Owned speech worker exits", workerDone.await(5, TimeUnit.SECONDS))
