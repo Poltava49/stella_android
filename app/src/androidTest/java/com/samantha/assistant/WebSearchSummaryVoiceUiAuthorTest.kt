@@ -211,9 +211,6 @@ class WebSearchSummaryVoiceUiAuthorTest {
     private fun overrideValue(output: String) = output.lineSequence().firstOrNull { it.startsWith("Override") }?.substringAfter(":")?.trim()
 
     @Test fun actualVoiceCommandImportReviewSummaryReadyAtFontTwo() {
-        // Runtime permission setup belongs to the instrumentation runner. Do not kill this process to revoke permissions afterwards.
-        for (permission in listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS))
-            assertEquals("Runner must pregrant $permission", PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(permission))
         val oldFont = device.executeShellCommand("settings get system font_scale").trim()
         val oldKeyboard = device.executeShellCommand("settings get secure show_ime_with_hard_keyboard").trim()
         val oldSize = overrideValue(device.executeShellCommand("wm size"))
@@ -233,6 +230,12 @@ class WebSearchSummaryVoiceUiAuthorTest {
         var shutdownSucceeded = false
         var primary: Throwable? = null
         try {
+            // Orchestrator clears package data between tests; prepare real permissions per fixture.
+            // Idempotent grants preserve permissions that were already granted on entry.
+            val permissions = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
+            permissions.forEach { instrumentation.uiAutomation.grantRuntimePermission(context.packageName, it) }
+            for (permission in listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS))
+                assertEquals("Runner must pregrant $permission", PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(permission))
             device.executeShellCommand("wm size 320x640")
             device.executeShellCommand("wm density 160")
             device.executeShellCommand("settings put system font_scale 2.0")
@@ -400,6 +403,9 @@ class WebSearchSummaryVoiceUiAuthorTest {
             cleanup { check(shutdownSucceeded) { "Singleton retained because worker shutdown was not confirmed" }; if (singletonChanged) LocalLlmCoordinator.setForTests(previousLlm) }
             cleanup { search?.let { value -> webEventually { webMain { !value.state().busy } } } }
             cleanup { check(shutdownSucceeded) { "Model directory retained because worker shutdown was not confirmed" }; check(!directory.exists() || directory.deleteRecursively()) }
+            // Never revoke this instrumented UID here: revocation may terminate cleanup/result delivery.
+            // Orchestrator owns post-test permission reset. Direct owned-emulator runs leave grants,
+            // as existing voice fixtures do; this fixture is not authorized for a user's phone.
             FullSpeechEnvironment.factory = oldFactory; FullSpeechEnvironment.headsetReader = oldHeadsets
             FullSpeechEnvironment.permissionReader = oldPermission; FullSpeechEnvironment.unlockedReader = oldUnlocked
             cleanup { restoreSetting("system", "font_scale", oldFont) }
