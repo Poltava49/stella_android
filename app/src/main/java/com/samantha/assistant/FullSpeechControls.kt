@@ -212,7 +212,8 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     /** Cached boundary guard: identities/flags only, no Android service call. */
     private fun authorized(offer: Offer, device: FullSpeechHeadset): Boolean = resumed && focused &&
         accessGranted && source === offer && selected == device && !InferenceRuntime.isBusy() &&
-        !InferenceRuntime.isQuarantined() && !AudioRuntime.ownership.snapshot.quarantined
+        !InferenceRuntime.isQuarantined() && !AudioRuntime.ownership.snapshot.quarantined && cachedSourceAllowed()
+    private fun cachedSourceAllowed(): Boolean = try { cachedSourceAccess() } catch (_: RuntimeException) { false }
     private fun freshAccess(device: FullSpeechHeadset) = unlocked() && permitted(device) && additionalAccess()
     private fun freshAuthorized(offer: Offer, device: FullSpeechHeadset): Boolean {
         accessGranted = freshAccess(device)
