@@ -219,8 +219,9 @@ internal class WebSearchCoordinator internal constructor(
     fun unregisterSourceAuthority(authority: SourceAuthority) {
         entry(allowSourceFault = true)
         // An unknown/foreign lease cannot invalidate its issuing coordinator's source.
-        val registration = sources.remove(authority) ?: return
+        val registration = sources[authority] ?: return
         registration.authority.retire(authorityKey)
+        sources.remove(authority)
     }
     fun replaceKey(value: CharArray): Boolean {
         entry(secret = value)
