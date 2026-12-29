@@ -195,20 +195,76 @@ class VoiceSearchUiIndependentTest {
                     assertEquals(query, field.text.toString())
                     assertTrue(a.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true)
                     val root = a.window.decorView
+                    fun checkedDrawGeometry(stage: String): List<Int> {
+                        val rect = Rect()
+                        val hasRect = field.getGlobalVisibleRect(rect)
+                        val insets = root.rootWindowInsets
+                        val editorLocation = IntArray(2); field.getLocationOnScreen(editorLocation)
+                        val decorLocation = IntArray(2); root.getLocationOnScreen(decorLocation)
+                        val paper = a.findViewById<View>(R.id.os1_root)
+                        val scroll = a.findViewById<View>(R.id.os1_scroll)
+                        val geometry = listOf(rect.left, rect.top, rect.right, rect.bottom, field.width, field.height,
+                            editorLocation[0], editorLocation[1], decorLocation[0], decorLocation[1],
+                            root.width, root.height, paper.paddingLeft, paper.paddingTop, paper.paddingRight,
+                            paper.paddingBottom, scroll.width, scroll.height, scroll.scrollY,
+                            field.scrollX, field.scrollY, insets?.getInsets(WindowInsets.Type.ime())?.bottom ?: -1)
+                        android.util.Log.i("SyntheticViewport78", "$stage hasRect=$hasRect geometry=$geometry " +
+                            "attached=${field.isAttachedToWindow} shown=${field.isShown} laidOut=${field.isLaidOut} " +
+                            "focused=${field.isFocused} windowFocus=${a.hasWindowFocus()} imeVisible=${insets?.isVisible(WindowInsets.Type.ime())}")
+                        assertSame("Capture must keep the actual editor instance", field, a.findViewById<EditText>(R.id.web_query))
+                        assertTrue(field.isAttachedToWindow && field.isLaidOut && field.isShown)
+                        assertTrue(field.width > 0 && field.height > 0 && hasRect)
+                        assertTrue(rect.width() >= field.width - 1 && rect.height() >= field.height - 1)
+                        assertTrue(a.hasWindowFocus() && field.isFocused && a.getSystemService(InputMethodManager::class.java).isActive(field))
+                        assertEquals(2f, a.resources.configuration.fontScale, 0.01f)
+                        assertEquals(query, field.text.toString())
+                        assertTrue(insets?.isVisible(WindowInsets.Type.ime()) == true)
+                        return geometry
+                    }
+                    assertTrue("Observer must stay within existing editor padding", field.paddingLeft >= 6 && field.paddingTop >= 6)
+                    val marker = android.graphics.drawable.ColorDrawable(Color.CYAN).apply { setBounds(2, 2, 6, 6) }
                     val png = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
-                    val temporary = File(checkNotNull(a.getExternalFilesDir(null)), "voice-search-independent-font-ime.png")
+                    val directory = checkNotNull(a.getExternalFilesDir(null))
+                    val temporary = File(directory, "voice-search-independent-font-ime.png")
+                    val diagnostic = File(directory, "voice-search-independent-viewport-diagnostic.png")
+                    fun exportBitmap(target: File) {
+                        target.outputStream().use { assertTrue(png.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                        assertTrue(target.length() > 8)
+                        device.executeShellCommand("mkdir -p /sdcard/Download/samantha-ui")
+                        device.executeShellCommand("cp ${target.absolutePath} /sdcard/Download/samantha-ui/${target.name}")
+                    }
+                    var drawn = false
                     var captureFailure: Throwable? = null
                     try {
+                        val before = checkedDrawGeometry("preDraw")
+                        field.overlay.add(marker)
                         root.draw(Canvas(png))
-                        temporary.outputStream().use { assertTrue(png.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-                        assertTrue(temporary.length() > 8)
-                        device.executeShellCommand("mkdir -p /sdcard/Download/samantha-ui")
-                        device.executeShellCommand("cp ${temporary.absolutePath} /sdcard/Download/samantha-ui/voice-search-independent-font-ime.png")
+                        drawn = true
+                        val after = checkedDrawGeometry("postDraw")
+                        assertEquals("Editor/decor/viewport geometry must not change during draw", before, after)
+                        val left = before[6] - before[8] + marker.bounds.left
+                        val top = before[7] - before[9] + marker.bounds.top
+                        assertTrue(left >= 0 && top >= 0 && left + 4 <= png.width && top + 4 <= png.height)
+                        for (y in top until top + 4) for (x in left until left + 4)
+                            assertEquals("Actual editor overlay must participate in the captured bitmap", Color.CYAN, png.getPixel(x, y))
+                        // Participation is only a draw oracle; readable query still needs PNG review.
+                        exportBitmap(temporary)
                     } catch (failure: Throwable) { captureFailure = failure; throw failure }
                     finally {
-                        png.recycle()
-                        try { assertTrue("Owned temporary PNG must be removed", !temporary.exists() || temporary.delete()) }
-                        catch (cleanup: Throwable) { if (captureFailure != null) captureFailure.addSuppressed(cleanup) else throw cleanup }
+                        var cleanupFailure: Throwable? = null
+                        for (cleanup in listOf<() -> Unit>(
+                            { if (drawn) exportBitmap(diagnostic) },
+                            { field.overlay.remove(marker) },
+                            { png.recycle() },
+                            { assertTrue("Owned temporary PNG must be removed", !temporary.exists() || temporary.delete()) },
+                            { assertTrue("Owned diagnostic PNG must be removed", !diagnostic.exists() || diagnostic.delete()) },
+                        )) {
+                            try { cleanup() } catch (failure: Throwable) {
+                                if (captureFailure != null) captureFailure.addSuppressed(failure)
+                                else if (cleanupFailure == null) cleanupFailure = failure else cleanupFailure!!.addSuppressed(failure)
+                            }
+                        }
+                        if (captureFailure == null) cleanupFailure?.let { throw it }
                     }
                 }
                 device.pressBack(); instrumentation.waitForIdleSync()
