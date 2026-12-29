@@ -285,6 +285,10 @@ def validate_checkpoints(checkpoints: list[bytes]) -> dict[str, Any]:
     frozen: dict[str, Any] | None = None
     for data in checkpoints:
         current = validate_run(data)
+        if previous is None:
+            require(
+                current["state"] == "PREPARING", "Initial preparing checkpoint required"
+            )
         if current["state"] in {"RUNNING", "COMPLETED"} or any(
             r["attempt"] for r in current["results"]
         ):

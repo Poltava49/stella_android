@@ -328,17 +328,17 @@ class Q7ArtifactIndependentTest(unittest.TestCase):
         mutations = []
         changed = copy.deepcopy(final)
         changed["pins"]["app_apk_sha256"] = "0" * 64
-        mutations.append([running, changed])
+        mutations.append([initial, running, changed])
         changed = copy.deepcopy(final)
         changed["run_id"] = "f" * 32
-        mutations.append([running, changed])
+        mutations.append([initial, running, changed])
         changed = copy.deepcopy(final)
         changed["results"][0]["error_code"] = "ENGINE_FAILURE"
-        mutations.append([final, changed])
-        mutations.extend([[initial, final], [running, initial]])
+        mutations.append([initial, running, final, changed])
+        mutations.extend([[initial, final], [initial, running, initial]])
         stopped = copy.deepcopy(initial)
         stopped["state"] = "STOPPED"
-        mutations.append([stopped, initial])
+        mutations.append([initial, stopped, initial])
         for history in mutations:
             with self.subTest(history=history), self.assertRaises(ValueError):
                 q.validate_checkpoints([encoded(v) for v in history])
