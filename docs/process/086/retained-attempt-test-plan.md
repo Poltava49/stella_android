@@ -1,9 +1,9 @@
-# #86: independent retained publication plan P86v2.0
+# #86: independent retained publication plan P86v2.1
 
 DRAFT_FOR_INDEPENDENT_PRECODE_REVIEW / NOT EXECUTED / NO AUTHORIZATION.
 Normative [S86v2.0](../../specs/086-shared-runtime-admission.md), writer commit
-`adba75b84ce8f77eca46f371226442bcd8870679`, SHA256
-`7846e2c1e8dbec6691b21d9323bd31c44b26982da6b01e0ac66f89e5838a01d7`.
+`6b73de1e5cceadf4230cd2ed86060cc2527e2b1a`, SHA256
+`5116c2a65c5cb2517d17d238178f03d576c666f63d3017118ae0063a460ff989`.
 Full S supersedes proposal scheduling: NO new coalescing/drop/queue limit.
 Tester `unified89_tester`; AGENTS and tester INSTRUCTIONS/TOOLS read.
 Proposal [retained-attempt-proposal.md](retained-attempt-proposal.md) v2.0,
@@ -33,11 +33,29 @@ controlled runtime scheduling. Immutable String erasure is never claimed.
 | RP03 / AC03,04 | Hold A callback/lane at barrier after entry; request returns without joining it. Snapshot REQUESTED, execution denied, COMMITTED absent while held. Release barrier then own finally permits commit. Separate held worker/close remains physically busy/unknown until real settlement. | Independent request/commit/resource counters, bounded barrier, no claim of permanently hung cleanup success. |
 | RP04 / AC03,04,07 | Hold generation operation slot; queue cumulative A, AB, ABC while main held. Operation remains owned; stream admission uses receipt, not second operation beginUse. Every previously queued delivery retains its original snapshot/order: A then AB then ABC when old guards allow, no replacement of queued records. Nested dispatch defers, never discards/coalesces. Terminal is immutable/once and absent before workerDone+pendingCloses0. | Controlled queue traces plus original-stream compatibility inventory below. No append, queue growth or silent data truncation. |
 | RP05 / AC04,07 | A summary settles and releases inference while final held; accept different-owner B, deliver A once Generated with same A String while B active. Same-owner accepted answer/install/delete/summary suppress A; each rejected attempt leaves A deliverable. Model delete after physical release does not itself revoke A. Cancel pending A leaves B identity/status/epochs/cancel count unchanged. | Existing P92/P05/P06 fixtures mandatory; add new receipt/latch assertions without changing their oracles. Summary stream callback0. |
-| RP06 / AC03,04,07 | Dispatch refused, queued cancellation/unsubscribe/source loss/same-owner supersession independently discard own slot/bytes once. Duplicate/foreign ack cannot release another receipt/resource. RuntimeException/Fatal listener normal/final paths ack in finally exactly once with primary identity retained. Listener reentry B then A failure cannot discard B. Quarantine drops queued slots, waits running callback finally before COMMITTED. | Existing #92 exact production Runnable/main/Fatal independent tests retained; private wipe/failed private dispatch paths source-only where original contract permits. No fake Fatal runtime PASS. |
+| RP06 / AC03,04,07 | Dispatch refused, unsubscribe/old silent discard/same-owner supersession discard own slot/bytes once. Matched cancel/source loss clears private payload immediately; when old P92/P06 requires redacted Finished after settlement, retain sole original OPEN receipt ONLY for that lifecycle event at CLEAR with original event-specific guards. No new receipt or private grant; REQUESTED/COMMITTED before admission discards even redacted terminal, listener0. Exact phase matrix below mandatory. Duplicate/foreign ack cannot release another receipt/resource. RuntimeException/Fatal listener normal/final paths ack in finally exactly once with primary identity retained. Listener reentry B then A failure cannot discard B. Quarantine drops queued slots, waits running callback finally before COMMITTED. | Existing #92 exact production Runnable/main/Fatal independent tests retained; private wipe/failed private dispatch paths source-only where original contract permits. No fake Fatal runtime PASS. |
 | RP07 / AC01,02,05,06 | Preserve all original raw/cached acquire, owner0/negative/foreign/replay, pending cleanup and local complete(false) tables. Local false does NOT become global request. Pure MAX−1→MAX once, then EXHAUSTED once, REQUESTED, subsequent QUARANTINED/first reason; no wrap. Old/new cached gates both deny after global request across allowed local reset/recreation. | Old unchanged core/runtime tests; F08 composition requires pure finite MAX + all3 actual common Denied callers + exact no-reason-branch source proof. No Android MAX/reflection/reset bypass. |
 | RP08 / AC06,07,08 | Inventory all5 acquisition callers and all outgoing private UI stream/terminal boundaries; no bypass of one publication lane. Every external operation finish in finally addresses own attempt, cleanup remains usable after request. All old permission/consent/focus/lock/source/session guards remain conjuncts. | Exact-source callchain/lock graph plus controlled integration each caller. Pure authority tests cannot close app wiring or whole86. |
 
 ## Old streaming and #92 compatibility before code
+
+### R86-03 literal cancellation/event matrix (RP06, AC03/04/07)
+
+| Schedule | Exact outcome, original P92/P06 event guards unchanged |
+| --- | --- |
+| Active A matched first cancel then duplicate/foreign | First true, duplicate/foreign false; private refs/queued private text cleared immediately, no Generated. Old WithdrawalRequested lifecycle only where previously required, no new event. sole OPEN receipt not a private/source grant; physical busy persists until actual worker/close settlement. |
+| CleanupPending A matched cancel | Same Boolean/withdrawal semantics as old phases; no fake Finished/release before physical settlement. Finally settled at CLEAR gives exactly old own redacted Finished/priority, never private content. |
+| SettledUndelivered A, B different-owner active, matched cancel A | First true; own redacted Finished once at CLEAR through same original receipt/main attempt/depth. B lease/status/epoch/engine cancel unaffected; repeat/foreign false; no new receipt and no source-current stronger requires on redacted event. |
+| Source loss after private revoke while old lifecycle event remains eligible | Private callbacks0; only original mandatory redacted terminal at CLEAR after settlement with old event-specific guards. No new private access or invented callback if old behavior was silent. |
+| Unsubscribe/same-owner accepted supersession/old silent discard | Clear/discard/ack own refs once, revoke/close receipt; listener0 as old contract. Same-owner rejected keeps original eligibility; different-owner B does not revoke A. |
+| REQUESTED/COMMITTED BEFORE any new redacted admission | Even old mandatory redacted Finished discarded/acked, listener0. No bypass or second receipt. Already admitted callback may finish BEFORE commit only under unchanged R01 schedule. Global state never reset by cancellation. |
+
+All rows NOT_RUN; active/cancel phase outcomes/priority additionally obey original
+P92/P06–P10; event-specific lifecycle checks do not inherit private-source access
+as a stronger requires. Receipt closure/ack never extends resource busy. Runtime
+identity checks plus source chain prove private permission separated from sole
+publication identity; private wipe remains qualified source evidence.
+
 
 Current `LocalLlmCoordinator.publish` lines650–658 posts each update and checks
 latestJob/cancel under lock before external subscriber calls. S86v2.0 preserves
@@ -46,7 +64,7 @@ Freeze exact source/test inventory including LocalLlmCoordinatorTest,
 LocalAnswerUiTest, LlmTerminalObserverTest, VoiceQuestionRuntimeTest, original
 LocalAnswerPolicy/core Unicode tests and any other actual stream consumers.
 Classify each actual oracle: replacement cumulative prefix/final exactness;
-owner-specific visibility; cancelled/stale callback suppression; status/error;
+owner-specific visibility; cancelled/stale PRIVATE callback suppression and old mandatory redacted lifecycle; status/error;
 every intermediate callback/count/order. Every assertion remains unchanged.
 A→AB→ABC means cumulative replacement of display content, never concatenation or
 coalescing of queued dispatch. Incompatible implementation blocks the candidate,
