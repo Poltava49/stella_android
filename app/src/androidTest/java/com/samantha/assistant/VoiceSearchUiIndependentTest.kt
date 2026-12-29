@@ -43,6 +43,53 @@ internal class IndependentVoiceSearchInjection(private val c: WebSearchCoordinat
     override fun onActivityDestroyed(a: Activity) {}
 }
 
+private class FocusObservation78 : Application.ActivityLifecycleCallbacks {
+    enum class Event { LAUNCH_BEFORE, LAUNCH_AFTER, FOCUS_CALL_BEFORE, FOCUS_CALL_INSIDE,
+        FOCUS_CALL_AFTER, PRE_CREATE, RESUME, PAUSE, DESTROY }
+    private val counts = IntArray(Event.entries.size)
+    private var emitted = 0
+    private var dropped = 0
+    private var focusTrue = 0
+    private var focusFalse = 0
+    private fun increment(value: Int) = if (value == Int.MAX_VALUE) value else value + 1
+    @Synchronized fun callbackStart(): Long = if (emitted < 127) android.os.SystemClock.elapsedRealtime() else 0L
+    @Synchronized fun record(event: Event, activity: Activity? = null, focus: Boolean? = null,
+        start: Long = 0L, outcome: String = "OK", call: Int = 0): Int {
+        counts[event.ordinal] = increment(counts[event.ordinal])
+        if (event == Event.FOCUS_CALL_INSIDE) {
+            if (focus == true) focusTrue = increment(focusTrue) else focusFalse = increment(focusFalse)
+        }
+        val number = if (event == Event.FOCUS_CALL_BEFORE) counts[event.ordinal] else call
+        if (emitted >= 127) { dropped = increment(dropped); return number }
+        val end = android.os.SystemClock.elapsedRealtime()
+        // Lifecycle records never inspect a window. Metadata must not create decor.
+        val snapshot = if (event == Event.FOCUS_CALL_INSIDE && activity != null) {
+            val decor = activity.window.peekDecorView()
+            " start=$start end=$end font=${activity.resources.configuration.fontScale}" +
+                " decorPresent=${decor != null} attached=${decor?.isAttachedToWindow}" +
+                " laidOut=${decor?.isLaidOut} width=${decor?.width} height=${decor?.height} focus=$focus"
+        } else ""
+        emitted++
+        android.util.Log.i("SyntheticFocus78", "seq=$emitted t=$end tid=${android.os.Process.myTid()} " +
+            "event=$event call=$number instance=${activity?.let { System.identityHashCode(it) } ?: 0} outcome=$outcome$snapshot")
+        return number
+    }
+    @Synchronized fun summary(outcome: String) {
+        val counters = Event.entries.joinToString(",") { "$it=${counts[it.ordinal]}" }
+        android.util.Log.i("SyntheticFocus78", "seq=${emitted + 1} t=${android.os.SystemClock.elapsedRealtime()} " +
+            "tid=${android.os.Process.myTid()} event=SUMMARY instance=0 outcome=$outcome " +
+            "emitted=${emitted + 1} dropped=$dropped true=$focusTrue false=$focusFalse counts=$counters")
+    }
+    override fun onActivityPreCreated(a: Activity, b: Bundle?) { if (a is VoiceInputActivity) record(Event.PRE_CREATE, a) }
+    override fun onActivityResumed(a: Activity) { if (a is VoiceInputActivity) record(Event.RESUME, a) }
+    override fun onActivityPaused(a: Activity) { if (a is VoiceInputActivity) record(Event.PAUSE, a) }
+    override fun onActivityDestroyed(a: Activity) { if (a is VoiceInputActivity) record(Event.DESTROY, a) }
+    override fun onActivityCreated(a: Activity, b: Bundle?) {}
+    override fun onActivityStarted(a: Activity) {}
+    override fun onActivityStopped(a: Activity) {}
+    override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+}
+
 @RunWith(AndroidJUnit4::class)
 class VoiceSearchUiIndependentTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -62,7 +109,7 @@ class VoiceSearchUiIndependentTest {
     }
     private fun secure(a: Activity) = assertTrue(a.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
     private fun ready(c: WebSearchCoordinator) = webEventually { webMain { !c.state().busy } }
-    private fun <T> host(c: WebSearchCoordinator, action: (ActivityScenario<VoiceInputActivity>) -> T): T {
+    private fun <T> host(c: WebSearchCoordinator, trace: FocusObservation78? = null, action: (ActivityScenario<VoiceInputActivity>) -> T): T {
         val app = context.applicationContext as Application
         val injection = IndependentVoiceSearchInjection(c)
         val oldUnlocked = FullSpeechEnvironment.unlockedReader
@@ -74,16 +121,63 @@ class VoiceSearchUiIndependentTest {
         FullSpeechEnvironment.headsetReader = { listOf(FullSpeechHeadset(78144, "Synthetic USB", false)) }
         FullSpeechEnvironment.factory = { error("No positive TTS consent in independent UI test") }
         app.registerActivityLifecycleCallbacks(injection)
+        var traceRegistered = false
+        var primary: Throwable? = null
         try {
-            return ActivityScenario.launch(VoiceInputActivity::class.java).use { scenario ->
-                webEventually { var focused = false; scenario.onActivity { focused = it.hasWindowFocus() }; focused }
+            // Preserve the original path for every caller without diagnostic opt-in.
+            if (trace == null) {
+                return ActivityScenario.launch(VoiceInputActivity::class.java).use { scenario ->
+                    webEventually { var focused = false; scenario.onActivity { focused = it.hasWindowFocus() }; focused }
+                    action(scenario)
+                }
+            }
+            app.registerActivityLifecycleCallbacks(trace)
+            traceRegistered = true
+            trace.record(FocusObservation78.Event.LAUNCH_BEFORE)
+            var launched = false
+            val scenario = try {
+                ActivityScenario.launch(VoiceInputActivity::class.java).also { launched = true }
+            } finally { trace.record(FocusObservation78.Event.LAUNCH_AFTER, outcome = if (launched) "OK" else "ERROR") }
+            return scenario.use {
+                webEventually {
+                    var focused = false
+                    val call = trace.record(FocusObservation78.Event.FOCUS_CALL_BEFORE)
+                    var returned = false
+                    try {
+                        scenario.onActivity { a ->
+                            val start = trace.callbackStart()
+                            focused = a.hasWindowFocus()
+                            trace.record(FocusObservation78.Event.FOCUS_CALL_INSIDE, a, focused, start, call = call)
+                        }
+                        returned = true
+                    } finally { trace.record(FocusObservation78.Event.FOCUS_CALL_AFTER, outcome = if (returned) "OK" else "ERROR", call = call) }
+                    focused
+                }
                 action(scenario)
             }
-        } finally {
-            app.unregisterActivityLifecycleCallbacks(injection)
-            FullSpeechEnvironment.unlockedReader = oldUnlocked
-            FullSpeechEnvironment.headsetReader = oldHeadsets
-            FullSpeechEnvironment.factory = oldFactory
+        } catch (failure: Throwable) { primary = failure; throw failure }
+        finally {
+            if (trace == null) {
+                app.unregisterActivityLifecycleCallbacks(injection)
+                FullSpeechEnvironment.unlockedReader = oldUnlocked
+                FullSpeechEnvironment.headsetReader = oldHeadsets
+                FullSpeechEnvironment.factory = oldFactory
+            } else {
+                var cleanupFailure: Throwable? = null
+                for (cleanup in listOf<() -> Unit>(
+                    { if (traceRegistered) app.unregisterActivityLifecycleCallbacks(trace) },
+                    { app.unregisterActivityLifecycleCallbacks(injection) },
+                    { FullSpeechEnvironment.unlockedReader = oldUnlocked },
+                    { FullSpeechEnvironment.headsetReader = oldHeadsets },
+                    { FullSpeechEnvironment.factory = oldFactory },
+                )) {
+                    try { cleanup() } catch (failure: Throwable) {
+                        if (primary != null) primary.addSuppressed(failure)
+                        else if (cleanupFailure == null) cleanupFailure = failure else cleanupFailure!!.addSuppressed(failure)
+                    }
+                }
+                if (primary == null) cleanupFailure?.let { throw it }
+            }
         }
     }
     private fun assertPrivateState(a: Activity) {
@@ -120,12 +214,14 @@ class VoiceSearchUiIndependentTest {
         val oldIme = device.executeShellCommand("settings get secure show_ime_with_hard_keyboard").trim()
         val item = checkNotNull(WebSearchResult.validate("Источник", "https://example.com/", answer))
         val c = webMain { WebSearchCoordinator(WebSearchTestStore(), SearchTransport { _, _, _, _ -> Core.Outcome.Success(listOf(item), 0) }) }
+        val focusTrace = FocusObservation78()
+        var completed = false
         var primary: Throwable? = null
         try {
             device.executeShellCommand("settings put system font_scale 2.0")
             device.executeShellCommand("settings put secure show_ime_with_hard_keyboard 1")
             webEventually { kotlin.math.abs(context.resources.configuration.fontScale - 2f) < 0.01f }
-            host(c) { s ->
+            host(c, trace = focusTrace) { s ->
                 s.onActivity { proposal(it) }; ready(c)
                 UiTestViewport.reveal(R.id.web_query)
                 s.onActivity { a ->
@@ -285,11 +381,17 @@ class VoiceSearchUiIndependentTest {
                 s.recreate()
                 s.onActivity { a -> assertEquals("", a.findViewById<EditText>(R.id.web_query).text.toString()); assertPrivateState(a) }
             }
+            completed = true
         } catch (failure: Throwable) { primary = failure; throw failure }
         finally {
             var cleanupFailure: Throwable? = null
             for (cleanup in listOf<() -> Unit>({ restore("font_scale", oldFont, "system") }, { restore("show_ime_with_hard_keyboard", oldIme, "secure") }, { ready(c) })) {
                 try { cleanup() } catch (failure: Throwable) { if (primary != null) primary.addSuppressed(failure) else if (cleanupFailure == null) cleanupFailure = failure else cleanupFailure!!.addSuppressed(failure) }
+            }
+            try { focusTrace.summary(if (primary != null || cleanupFailure != null) "FAIL" else if (completed) "PASS" else "UNKNOWN") }
+            catch (failure: Throwable) {
+                if (primary != null) primary.addSuppressed(failure)
+                else if (cleanupFailure == null) cleanupFailure = failure else cleanupFailure!!.addSuppressed(failure)
             }
             if (primary == null && cleanupFailure != null) throw cleanupFailure!!
         }
