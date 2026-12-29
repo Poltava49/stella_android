@@ -11,6 +11,8 @@ import com.samantha.core.LocalAnswerPolicy
 import com.samantha.core.WebSummaryPrompt
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
+import com.samantha.core.PublicationReceipt
+import com.samantha.core.UseCompletion
 import com.samantha.core.InferenceKind
 import com.samantha.core.InferenceLease
 import com.samantha.core.InferenceOwnership
@@ -51,7 +53,7 @@ internal class LocalLlmCoordinator internal constructor(
     }
     internal enum class Status { IDLE, BUSY, STOPPING, DONE, LIMIT, CANCELLED, OVERFLOW, ERROR, INSTALLED, DELETED, INVALID }
     internal data class State(val busy: Boolean, val installed: Boolean, val status: Status)
-    private class Job(val owner: Long, val lease: InferenceLease,
+    private class Job(val owner: Long, val lease: InferenceLease, val publication: PublicationReceipt,
         val observation: VoiceAdmissionTraceContext?, val traceHost: Int?) {
         val cancelled = AtomicBoolean(false)
         var engine: Engine? = null
@@ -65,7 +67,11 @@ internal class LocalLlmCoordinator internal constructor(
         var cleanupSucceeded = true
         var summary: SummaryRequest? = null
         var summaryBytes: ByteArray? = null
+        val outputs = mutableListOf<Output>()
+        var pendingPublications = 0
+        var publicationSettled = false
     }
+    private class Output(@Volatile var text: String?)
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val closer = Executors.newSingleThreadExecutor()
@@ -104,7 +110,11 @@ internal class LocalLlmCoordinator internal constructor(
         synchronized(lock) {
             subscribers.remove(token); ownerEpochs.remove(token)
             summaries.remove(token)?.let(::withdrawSummaryLocked)
-            lastAcceptedJobByOwner.remove(token)
+            lastAcceptedJobByOwner.remove(token)?.let {
+                it.outputs.forEach { output -> output.text = null }
+                inference.authority.revokePublication(it.publication)
+                inference.authority.closePublication(it.publication)
+            }
         }
         cancel(token, VoiceAdmissionReason.OWNER_UNSUBSCRIBE)
     }
@@ -140,10 +150,11 @@ internal class LocalLlmCoordinator internal constructor(
             var engine: Engine? = null
             var handle = 0L
             var memoryLoadObservation = 0L
+            var primary: Throwable? = null
             try {
                 observe(current, VoiceAdmissionEvent.VERIFY, VoiceAdmissionStage.BEGIN)
                 try {
-                    store.verify { current.cancelled.get() }
+                    use(current) { store.verify { current.cancelled.get() || !inference.canExecute(current.lease) } }
                 } catch (failure: Throwable) {
                     observe(current, VoiceAdmissionEvent.VERIFY, VoiceAdmissionStage.EXIT,
                         if (failure is CancellationException) VoiceAdmissionReason.CANCELLED_CHECK else VoiceAdmissionReason.VERIFY_FAILURE,
@@ -153,24 +164,24 @@ internal class LocalLlmCoordinator internal constructor(
                 observe(current, VoiceAdmissionEvent.VERIFY, VoiceAdmissionStage.END, result = VoiceAdmissionResult.SUCCESS)
                 checkCancellation(current)
                 observe(current, VoiceAdmissionEvent.FACTORY, VoiceAdmissionStage.ENTER)
-                engine = try { engineFactory() } catch (failure: Throwable) {
+                engine = try { use(current) { engineFactory().also { engine = it; synchronized(lock) { current.engine = it } } } } catch (failure: Throwable) {
                     observe(current, VoiceAdmissionEvent.FACTORY, VoiceAdmissionStage.EXIT,
                         VoiceAdmissionReason.FACTORY_FAILURE, VoiceAdmissionResult.FAILED)
                     throw failure
                 }
                 observe(current, VoiceAdmissionEvent.FACTORY, VoiceAdmissionStage.EXIT, result = VoiceAdmissionResult.SUCCESS)
                 observe(current, VoiceAdmissionEvent.CREATE, VoiceAdmissionStage.ENTER)
-                handle = engine.create()
+                handle = use(current) { checkNotNull(engine).create().also { handle = it; synchronized(lock) { current.handle = it } } }
                 observe(current, VoiceAdmissionEvent.CREATE, VoiceAdmissionStage.EXIT,
                     result = if (handle != 0L) VoiceAdmissionResult.SUCCESS else VoiceAdmissionResult.FAILED)
                 synchronized(lock) { current.engine = engine; current.handle = handle }
                 observe(current, VoiceAdmissionEvent.CREATE, VoiceAdmissionStage.HANDLE_PUBLISHED)
-                if (current.cancelled.get() && handle != 0L) engine.cancel(handle)
+                if (current.cancelled.get() && handle != 0L) checkNotNull(engine).cancel(handle)
                 checkCancellation(current)
                 if (handle == 0L || !run {
                     observe(current, VoiceAdmissionEvent.LOAD, VoiceAdmissionStage.BEGIN)
                     memoryLoadObservation = MemoryResourceProbe.qwenLoadBegin()
-                    val loaded = engine.load(handle, store.modelFile.absolutePath)
+                    val loaded = use(current) { checkNotNull(engine).load(handle, store.modelFile.absolutePath) }
                     MemoryResourceProbe.qwenLoadEnd(memoryLoadObservation)
                     observe(current, VoiceAdmissionEvent.LOAD, VoiceAdmissionStage.END,
                         result = if (loaded) VoiceAdmissionResult.SUCCESS else VoiceAdmissionResult.FAILED)
@@ -179,16 +190,17 @@ internal class LocalLlmCoordinator internal constructor(
                 checkCancellation(current)
                 observe(current, VoiceAdmissionEvent.GENERATE, VoiceAdmissionStage.BEGIN)
                 val memoryGenerateObservation = MemoryResourceProbe.generateBegin()
-                val result = engine.generate(handle, prompt) { bytes ->
-                    if (!current.cancelled.get()) publish(current, LocalAnswerPolicy.utf8Prefix(bytes))
-                }
+                val result = use(current) { checkNotNull(engine).generate(handle, prompt) { bytes ->
+                    if (!current.cancelled.get() && inference.canExecute(current.lease)) publish(current, LocalAnswerPolicy.utf8Prefix(bytes))
+                } }
                 MemoryResourceProbe.generateEnd(memoryGenerateObservation)
                 observe(current, VoiceAdmissionEvent.GENERATE, VoiceAdmissionStage.END,
                     result = when (result) { 0, 1 -> VoiceAdmissionResult.SUCCESS; 2 -> VoiceAdmissionResult.CANCELLED; else -> VoiceAdmissionResult.FAILED })
                 if (current.cancelled.get() || result == 2) Status.CANCELLED else when (result) {
                     0 -> Status.DONE; 1 -> Status.LIMIT; 3 -> Status.OVERFLOW; else -> Status.ERROR
                 }
-            } finally {
+            } catch (failure: Throwable) { primary = failure; throw failure }
+            finally {
                 // Unpublish under the lookup lock before worker-owned free.
                 synchronized(lock) {
                     current.handle = 0
@@ -204,7 +216,8 @@ internal class LocalLlmCoordinator internal constructor(
                     }
                 } catch (failure: Throwable) {
                     synchronized(lock) { current.cleanupSucceeded = false }
-                    throw failure
+                    val original = primary
+                    if (original == null) throw failure else if (original !== failure) original.addSuppressed(failure)
                 } finally { prompt.fill(0) }
             }
         }
@@ -271,18 +284,25 @@ internal class LocalLlmCoordinator internal constructor(
         if (!request.progressQueued) {
             request.progressQueued = true
             main.post {
-                val deliver = synchronized(lock) {
+                val eligible = synchronized(lock) {
                     summaryCurrentLocked(request) && request.phase != SummaryPhase.DELIVERED && request.phase != SummaryPhase.WITHDRAWN
                 }
-                if (deliver) try { request.listener(request.ticket, SummaryEvent.WithdrawalRequested) } catch (_: RuntimeException) {
-                    // A progress callback never consumes the settled-final latch.
-                }
+                if (eligible) request.current?.let { original -> deliver(original, action = {
+                    try { request.listener(request.ticket, SummaryEvent.WithdrawalRequested) } catch (_: RuntimeException) {
+                        // Progress does not consume settled final identity.
+                    }
+                }) }
             }
         }
         return true
     }
 
     private fun withdrawSummaryLocked(request: SummaryRequest) {
+        request.current?.let {
+            it.publicationSettled = true
+            inference.authority.revokePublication(it.publication)
+            inference.authority.closePublication(it.publication)
+        }
         request.phase = SummaryPhase.WITHDRAWN
         request.contentAllowed = false
         request.pendingBytes?.fill(0); request.pendingBytes = null
@@ -350,22 +370,23 @@ internal class LocalLlmCoordinator internal constructor(
         var engine: Engine? = null
         var handle = 0L
         var loadObservation = 0L
+        var primary: Throwable? = null
         try {
-            store.verify { current.cancelled.get() }
+            use(current) { store.verify { current.cancelled.get() || !inference.canExecute(current.lease) } }
             checkSummaryAccess(current, request)
-            engine = engineFactory()
-            handle = engine.create()
+            engine = use(current) { engineFactory().also { engine = it; synchronized(lock) { current.engine = it } } }
+            handle = use(current) { checkNotNull(engine).create().also { handle = it; synchronized(lock) { current.handle = it } } }
             synchronized(lock) { current.engine = engine; current.handle = handle }
-            if (current.cancelled.get() && handle != 0L) engine.cancel(handle)
+            if (current.cancelled.get() && handle != 0L) checkNotNull(engine).cancel(handle)
             checkSummaryAccess(current, request)
             if (handle == 0L) throw IllegalStateException()
             loadObservation = MemoryResourceProbe.qwenLoadBegin()
-            val loaded = engine.load(handle, store.modelFile.absolutePath)
+            val loaded = use(current) { checkNotNull(engine).load(handle, store.modelFile.absolutePath) }
             MemoryResourceProbe.qwenLoadEnd(loadObservation)
             if (!loaded) throw IllegalStateException()
             checkSummaryAccess(current, request)
             val generateObservation = MemoryResourceProbe.generateBegin()
-            val result = engine.generate(handle, prompt) { borrowed ->
+            val result = use(current) { checkNotNull(engine).generate(handle, prompt) { borrowed ->
                 var cancel = false
                 synchronized(lock) {
                     if (!current.cancelled.get() && request.contentAllowed && request.access.allowed()) {
@@ -381,10 +402,11 @@ internal class LocalLlmCoordinator internal constructor(
                     } else if (!current.cancelled.get()) cancel = true
                 }
                 if (cancel) cancelSummary(request.owner, request.ticket)
-            }
+            } }
             MemoryResourceProbe.generateEnd(generateObservation)
             return when (result) { 0 -> Status.DONE; 1 -> Status.LIMIT; 2 -> Status.CANCELLED; 3 -> Status.OVERFLOW; else -> Status.ERROR }
-        } finally {
+        } catch (failure: Throwable) { primary = failure; throw failure }
+        finally {
             synchronized(lock) {
                 current.engine = null; current.handle = 0
                 if (request.phase == SummaryPhase.ACTIVE) request.phase = SummaryPhase.CLEANUP_PENDING
@@ -393,7 +415,8 @@ internal class LocalLlmCoordinator internal constructor(
                 if (handle != 0L) engine?.let { it.close(handle); MemoryResourceProbe.workerClosed(loadObservation) }
             } catch (failure: Throwable) {
                 synchronized(lock) { current.cleanupSucceeded = false }
-                throw failure
+                val original = primary
+                if (original == null) throw failure else if (original !== failure) original.addSuppressed(failure)
             } finally { prompt.fill(0) }
         }
     }
@@ -402,16 +425,17 @@ internal class LocalLlmCoordinator internal constructor(
         val epoch = epochFor(owner) ?: return false
         return start(owner, epoch) { current ->
         checkCancellation(current)
-        val (input, size) = source(uri)
-        synchronized(lock) { current.stream = input }
+        var opened: Pair<java.io.InputStream, Long?>? = null
         try {
-            store.install(input, size, commitGate = { commit ->
+            use(current) { source(uri).also { opened = it; synchronized(lock) { current.stream = it.first } } }
+            val (input, size) = checkNotNull(opened)
+            use(current) { store.install(input, size, commitGate = { commit ->
                 synchronized(lock) {
                     checkCancellation(current)
                     commit()
                     current.committed = true
                 }
-            }) { current.cancelled.get() }
+            }) { current.cancelled.get() || !inference.canExecute(current.lease) } }
         } finally {
             // Exactly one closer owns close(), including normal post-commit cleanup.
             // Worker completion alone cannot release admission while the provider still closes.
@@ -422,7 +446,7 @@ internal class LocalLlmCoordinator internal constructor(
     }
     fun delete(owner: Long): Boolean {
         val epoch = epochFor(owner) ?: return false
-        return start(owner, epoch) { current -> checkCancellation(current); store.delete(); Status.DELETED }
+        return start(owner, epoch) { current -> checkCancellation(current); use(current) { store.delete() }; Status.DELETED }
     }
     fun cancel(owner: Long? = null, traceReason: VoiceAdmissionReason = VoiceAdmissionReason.EXTERNAL_CANCEL,
         observation: VoiceAdmissionTraceContext? = VoiceAdmissionTrace.capture(), traceHost: Int? = null) {
@@ -430,6 +454,9 @@ internal class LocalLlmCoordinator internal constructor(
             // Cancel also invalidates requests still preparing their prompt, before job publication.
             if (owner == null) cancellationEpoch++
             else ownerEpochs[owner]?.let { ownerEpochs[owner] = it + 1 }
+            lastAcceptedJobByOwner.values.filter { owner == null || it.owner == owner }.forEach {
+                it.outputs.forEach { output -> output.text = null }
+            }
             summaries.values.filter { owner == null || it.owner == owner }.forEach { request ->
                 requestSummaryCancellationLocked(request)
             }
@@ -449,6 +476,7 @@ internal class LocalLlmCoordinator internal constructor(
                 return
             }
             current.cancelled.set(true)
+            current.outputs.forEach { it.text = null }
             observe(current, VoiceAdmissionEvent.CANCEL, VoiceAdmissionStage.ACCEPT, traceReason,
                 VoiceAdmissionResult.CANCELLED, cancelled = true)
             status = Status.STOPPING
@@ -512,6 +540,10 @@ internal class LocalLlmCoordinator internal constructor(
             else -> current.result
         }
         inference.complete(current.lease, current.cleanupSucceeded)
+        if (current.summary == null) {
+            current.publicationSettled = true
+            if (current.outputs.isEmpty() && current.pendingPublications == 0) inference.authority.closePublication(current.publication)
+        }
         current.summary?.let { request ->
             request.settlement = SummarySettlement(current.result, current.cleanupSucceeded)
             if (request.phase == SummaryPhase.WITHDRAWN) {
@@ -522,9 +554,15 @@ internal class LocalLlmCoordinator internal constructor(
                 request.phase = SummaryPhase.SETTLED_UNDELIVERED
                 val delivery = Runnable {
                     check(Looper.myLooper() === Looper.getMainLooper())
-                    deliverSummary(request)
+                    val original = request.current ?: return@Runnable
+                    deliver(original, { deliverSummary(request) }, {
+                        synchronized(lock) {
+                            original.publicationSettled = true
+                            if (request.phase != SummaryPhase.DELIVERED) withdrawSummaryLocked(request)
+                        }
+                    })
                 }
-                main.post {
+                val posted = main.post {
                     // The posted wrapper runs later on main, outside settlement/admission locks.
                     try {
                         val receiver = summaryFinalDeliveryReceiver
@@ -544,6 +582,7 @@ internal class LocalLlmCoordinator internal constructor(
                         }
                     }
                 }
+                if (!posted) withdrawSummaryLocked(request)
             }
         }
     }
@@ -577,7 +616,7 @@ internal class LocalLlmCoordinator internal constructor(
                 return false
             }
             try {
-                Job(owner, lease, observation, traceHost).also { job = it; latestJob = it; status = Status.BUSY
+                Job(owner, lease, checkNotNull(inference.publication(lease)), observation, traceHost).also { job = it; latestJob = it; status = Status.BUSY
                     it.summary = summary
                     summary?.current = it
                     observe(it, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.ACCEPT, result = VoiceAdmissionResult.ACCEPTED)
@@ -601,10 +640,16 @@ internal class LocalLlmCoordinator internal constructor(
                 // execute() accepted the task before metadata is committed. Wait for that lock handoff.
                 synchronized(lock) { }
                 observe(current, VoiceAdmissionEvent.WORKER, VoiceAdmissionStage.ENTER)
-                val result = try { operation(current) } catch (_: CancellationException) { Status.CANCELLED }
+                var result = Status.ERROR
+                var primary: Throwable? = null
+                try {
+                    result = try { operation(current) } catch (_: CancellationException) { Status.CANCELLED }
                     catch (_: Exception) { if (current.cancelled.get()) Status.CANCELLED else Status.ERROR }
                     catch (_: LinkageError) { Status.ERROR }
                     catch (_: OutOfMemoryError) { Status.ERROR }
+                } catch (failure: Throwable) { primary = failure; throw failure }
+                finally {
+                try {
                 observe(current, VoiceAdmissionEvent.WORKER, VoiceAdmissionStage.FINALLY,
                     result = when (result) {
                         Status.DONE, Status.LIMIT, Status.INSTALLED, Status.DELETED -> VoiceAdmissionResult.SUCCESS
@@ -618,10 +663,20 @@ internal class LocalLlmCoordinator internal constructor(
                     completeIfSettled(current)
                 }
                 publish()
+                } catch (cleanup: Throwable) {
+                    val original = primary
+                    if (original == null) throw cleanup else if (original !== cleanup) original.addSuppressed(cleanup)
+                }
+                }
             }
             // A rejected executor must leave the preceding owner's pending summary untouched.
             if (subscribers.containsKey(owner)) {
                 summaries.remove(owner)?.let(::withdrawSummaryLocked)
+                lastAcceptedJobByOwner[owner]?.let { previous ->
+                    previous.outputs.forEach { output -> output.text = null }
+                    inference.authority.revokePublication(previous.publication)
+                    inference.authority.closePublication(previous.publication)
+                }
                 lastAcceptedJobByOwner[owner] = current
                 summary?.let { summaries[owner] = it }
             } else summary?.let(::withdrawSummaryLocked)
@@ -641,20 +696,71 @@ internal class LocalLlmCoordinator internal constructor(
         }
         return true
     }
+    private fun <T> use(current: Job, action: () -> T): T {
+        val attempt = inference.beginUse(current.lease) ?: throw CancellationException()
+        var primary: Throwable? = null
+        try { return action() }
+        catch (failure: Throwable) { primary = failure; throw failure }
+        finally {
+            val completion = inference.finishUse(attempt)
+            if (primary == null && completion != UseCompletion.CURRENT) throw CancellationException()
+        }
+    }
+    private fun acknowledge(current: Job) {
+        val close = synchronized(lock) {
+            current.pendingPublications--
+            current.publicationSettled && current.pendingPublications == 0 && current.outputs.isEmpty()
+        }
+        if (close) inference.authority.closePublication(current.publication)
+    }
+    private fun deliver(current: Job, action: () -> Unit, ack: () -> Unit = {}) {
+        synchronized(lock) { current.pendingPublications++ }
+        RuntimePublicationLane.deliver(inference.authority, current.publication, action, {
+            try { ack() } finally { acknowledge(current) }
+        })
+    }
+
     private fun checkCancellation(current: Job) {
-        val cancelled = current.cancelled.get()
+        val cancelled = current.cancelled.get() || !inference.canExecute(current.lease)
         observe(current, VoiceAdmissionEvent.WORKER, VoiceAdmissionStage.CHECK_CANCEL,
             if (cancelled) VoiceAdmissionReason.CANCELLED_CHECK else null, cancelled = cancelled)
         if (cancelled) throw CancellationException()
     }
     private fun publish(current: Job? = null, text: String? = null) {
-        main.post {
+        val output = Output(text)
+        if (current != null) synchronized(lock) { current.outputs.add(output) }
+        val posted = main.post {
             val delivery = synchronized(lock) {
-                if (current != null && (latestJob !== current || current.cancelled.get())) return@post
+                if (current != null && (latestJob !== current || current.cancelled.get())) {
+                    output.text = null
+                    current.outputs.remove(output)
+                    if (current.publicationSettled && current.pendingPublications == 0 && current.outputs.isEmpty()) inference.authority.closePublication(current.publication)
+                    return@post
+                }
                 val state = State(job != null, store.exists(), status)
-                subscribers.map { (id, listener) -> Triple(listener, state, if (current?.owner == id) text else null) }
+                subscribers.map { (id, listener) -> Triple(listener, state, if (current?.owner == id) output else null) }
             }
-            delivery.forEach { (listener, state, answer) -> listener(state, answer) }
+            delivery.forEach { (listener, state, answer) ->
+                if (current == null) RuntimePublicationLane.deliver(inference.authority, null, { listener(state, null) })
+                else deliver(current, {
+                    val eligible = synchronized(lock) {
+                        latestJob === current && !current.cancelled.get() && subscribers.values.any { it === listener }
+                    }
+                    if (eligible) listener(state, answer?.text)
+                }, {
+                    if (answer != null) {
+                        output.text = null
+                        synchronized(lock) { current.outputs.remove(output) }
+                    }
+                })
+            }
+        }
+        if (!posted) {
+            output.text = null
+            if (current != null) {
+                synchronized(lock) { current.outputs.remove(output) }
+                inference.authority.closePublication(current.publication)
+            }
         }
     }
     internal fun workerBarrierForTests() { worker.submit {}.get(5, java.util.concurrent.TimeUnit.SECONDS) }

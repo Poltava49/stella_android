@@ -10,6 +10,8 @@ import com.samantha.core.DictationPhase
 import com.samantha.core.DictationProposal
 import com.samantha.core.DictationSession
 import com.samantha.core.TranscriptLimitException
+import com.samantha.core.PublicationReceipt
+import com.samantha.core.UseCompletion
 import com.samantha.core.InferenceKind
 import com.samantha.core.InferenceLease
 import com.samantha.core.InferenceOwnership
@@ -24,7 +26,8 @@ internal object DictationCoordinator {
     private val main = Handler(Looper.getMainLooper())
     private var current: DictationSession? = null
     private var nativeBusy = false
-    private data class Admission(val gate: InferenceOwnership, val lease: InferenceLease)
+    private data class Admission(val gate: InferenceOwnership, val lease: InferenceLease, val publication: PublicationReceipt)
+    private val publications = java.util.IdentityHashMap<DictationSession, Admission>()
     private data class PendingCapture(val session: DictationSession, val owner: Long)
     private var admission: Admission? = null
     private var capturePending: PendingCapture? = null
@@ -64,7 +67,7 @@ internal object DictationCoordinator {
         if (current != null || nativeBusy || capturePending != null || admission != null) return null
         val gate = InferenceRuntime.ownership
         val lease = gate.acquire(InferenceKind.DICTATION) ?: return null
-        admission = Admission(gate, lease)
+        admission = Admission(gate, lease, checkNotNull(gate.publication(lease)))
         cleanupSucceeded = true
         candidate?.let {
             if (it.cancel(it.token)) observeCancellation(it, VoiceAdmissionReason.BEGIN_CAPTURE)
@@ -75,6 +78,7 @@ internal object DictationCoordinator {
         return try {
             DictationSession(tokens.incrementAndGet(), SystemClock::elapsedRealtime).also {
                 current = it
+                publications[it] = checkNotNull(admission)
                 bindObservation(it, observation, traceHost)
                 listener = onProposal
             }
@@ -94,6 +98,10 @@ internal object DictationCoordinator {
 
     @Synchronized
     fun discard(session: DictationSession, traceReason: VoiceAdmissionReason? = null) {
+        publications.remove(session)?.let {
+            it.gate.authority.revokePublication(it.publication)
+            it.gate.authority.closePublication(it.publication)
+        }
         if (traceReason != null) observeCancellation(session, traceReason)
         if (candidate === session) {
             candidate = null
@@ -182,12 +190,26 @@ internal object DictationCoordinator {
             pcm.bytes.fill(0)
             return
         }
+        val held = synchronized(this) { publications[session] }
+        if (held == null) {
+            pcm.bytes.fill(0)
+            synchronized(this) { nativeBusy = false; releaseIfSettled() }
+            return
+        }
         worker.execute {
             var proposal: DictationProposal? = null
             try {
-                val text = decoder.recognize(context.applicationContext, pcm) {
-                    session.tick()
-                    session.snapshot.phase != DictationPhase.DECODING
+                val attempt = held.gate.beginUse(held.lease) ?: throw CancellationException()
+                var primary: Throwable? = null
+                val text = try {
+                    decoder.recognize(context.applicationContext, pcm) {
+                        session.tick()
+                        session.snapshot.phase != DictationPhase.DECODING || !held.gate.canExecute(held.lease)
+                    }
+                } catch (failure: Throwable) { primary = failure; throw failure }
+                finally {
+                    val completion = held.gate.finishUse(attempt)
+                    if (primary == null && completion != UseCompletion.CURRENT) throw CancellationException()
                 }
                 proposal = session.complete(session.token, text)
             } catch (_: CancellationException) {
@@ -220,9 +242,21 @@ internal object DictationCoordinator {
                 }
                 val ready = proposal
                 if (ready != null && callback != null) {
-                    main.post {
-                        if (session.canPresent(session.token)) callback(session, ready)
+                    val posted = main.post {
+                        RuntimePublicationLane.deliver(held.gate.authority, held.publication, {
+                            if (session.canPresent(session.token)) callback(session, ready)
+                        }, {
+                            held.gate.authority.closePublication(held.publication)
+                            synchronized(this) { publications.remove(session) }
+                        })
                     }
+                    if (!posted) {
+                        held.gate.authority.closePublication(held.publication)
+                        synchronized(this) { publications.remove(session) }
+                    }
+                } else {
+                    held.gate.authority.closePublication(held.publication)
+                    synchronized(this) { publications.remove(session) }
                 }
             }
         }
