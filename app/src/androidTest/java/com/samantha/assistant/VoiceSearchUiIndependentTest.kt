@@ -162,14 +162,14 @@ class VoiceSearchUiIndependentTest {
                     assertTrue(a.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true)
                     val root = a.window.decorView
                     val png = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
-                    val temporary = File(checkNotNull(a.getExternalFilesDir(null)), "voice-search-import.png")
+                    val temporary = File(checkNotNull(a.getExternalFilesDir(null)), "voice-search-independent-font-ime.png")
                     var captureFailure: Throwable? = null
                     try {
                         root.draw(Canvas(png))
                         temporary.outputStream().use { assertTrue(png.compress(Bitmap.CompressFormat.PNG, 100, it)) }
                         assertTrue(temporary.length() > 8)
                         device.executeShellCommand("mkdir -p /sdcard/Download/samantha-ui")
-                        device.executeShellCommand("cp ${temporary.absolutePath} /sdcard/Download/samantha-ui/voice-search-import.png")
+                        device.executeShellCommand("cp ${temporary.absolutePath} /sdcard/Download/samantha-ui/voice-search-independent-font-ime.png")
                     } catch (failure: Throwable) { captureFailure = failure; throw failure }
                     finally {
                         png.recycle()
