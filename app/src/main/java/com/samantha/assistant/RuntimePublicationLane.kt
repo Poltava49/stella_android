@@ -30,14 +30,31 @@ internal object RuntimePublicationLane {
         if (active || deferred.isNotEmpty()) { deferred.addLast(delivery); schedule() } else invoke(delivery)
     }
 
+    /** Attempt every cleanup and preserve the original listener/ack throwable identity. */
+    private fun cleanup(primary: Throwable?, vararg actions: () -> Unit) {
+        var failure = primary
+        actions.forEach { action ->
+            try { action() } catch (error: Throwable) {
+                val first = failure
+                if (first == null) failure = error else if (first !== error) first.addSuppressed(error)
+            }
+        }
+        if (primary == null) failure?.let { throw it }
+    }
+
     private fun invoke(delivery: Delivery) {
         val authority = delivery.authority
         val attempt = delivery.receipt?.let { authority.beginPublication(it) }
         if (delivery.receipt != null && attempt == null) {
             delivery.action = null
-            delivery.ack()
-            if (authority.snapshot.quarantined) committing.add(authority)
-            schedule()
+            var primary: Throwable? = null
+            try { delivery.ack() }
+            catch (failure: Throwable) { primary = failure; throw failure }
+            finally {
+                cleanup(primary,
+                    { if (authority.snapshot.quarantined) committing.add(authority) },
+                    { schedule() })
+            }
             return
         }
         active = true
@@ -46,31 +63,33 @@ internal object RuntimePublicationLane {
         catch (failure: Throwable) { primary = failure; throw failure }
         finally {
             delivery.action = null
-            try {
-                if (attempt != null) authority.finishPublication(attempt)
-                delivery.ack()
-            } catch (cleanup: Throwable) {
-                val failure = primary
-                if (failure == null) throw cleanup else if (failure !== cleanup) failure.addSuppressed(cleanup)
-            } finally {
-                active = false
-                if (authority.snapshot.quarantined) committing.add(authority)
-                schedule()
-            }
+            cleanup(primary,
+                { if (attempt != null) authority.finishPublication(attempt) },
+                { delivery.ack() },
+                { active = false },
+                { if (authority.snapshot.quarantined) committing.add(authority) },
+                { schedule() })
         }
     }
 
     private fun schedule() {
         if (scheduled || active || (deferred.isEmpty() && committing.isEmpty())) return
         scheduled = true
-        if (!main.post { scheduled = false; drain() }) {
+        var failure: Throwable? = null
+        val posted = try { main.post { scheduled = false; drain() } }
+        catch (error: Throwable) { failure = error; false }
+        if (!posted) {
             scheduled = false
             while (deferred.isNotEmpty()) {
                 val discarded = deferred.removeFirst()
                 discarded.action = null
-                discarded.ack()
+                try { discarded.ack() } catch (error: Throwable) {
+                    val first = failure
+                    if (first == null) failure = error else if (first !== error) first.addSuppressed(error)
+                }
             }
             committing.clear()
+            failure?.let { throw it }
         }
     }
 

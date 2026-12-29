@@ -713,8 +713,8 @@ internal class LocalLlmCoordinator internal constructor(
         }
         if (close) inference.authority.closePublication(current.publication)
     }
-    private fun deliver(current: Job, action: () -> Unit, ack: () -> Unit = {}) {
-        synchronized(lock) { current.pendingPublications++ }
+    private fun deliver(current: Job, action: () -> Unit, ack: () -> Unit = {}, reserved: Boolean = false) {
+        if (!reserved) synchronized(lock) { current.pendingPublications++ }
         RuntimePublicationLane.deliver(inference.authority, current.publication, action, {
             try { ack() } finally { acknowledge(current) }
         })
@@ -740,19 +740,41 @@ internal class LocalLlmCoordinator internal constructor(
                 val state = State(job != null, store.exists(), status)
                 subscribers.map { (id, listener) -> Triple(listener, state, if (current?.owner == id) output else null) }
             }
-            delivery.forEach { (listener, state, answer) ->
-                if (current == null) RuntimePublicationLane.deliver(inference.authority, null, { listener(state, null) })
-                else deliver(current, {
-                    val eligible = synchronized(lock) {
-                        latestJob === current && !current.cancelled.get() && subscribers.values.any { it === listener }
+            // Reserve the entire original subscriber batch before any inline listener/ack.
+            if (current != null) synchronized(lock) { current.pendingPublications += delivery.size }
+            var submitted = 0
+            try {
+                delivery.forEach { (listener, state, answer) ->
+                    submitted++
+                    if (current == null) RuntimePublicationLane.deliver(inference.authority, null, { listener(state, null) })
+                    else deliver(current, {
+                        val eligible = synchronized(lock) {
+                            latestJob === current && !current.cancelled.get() && subscribers.values.any { it === listener }
+                        }
+                        if (eligible) listener(state, answer?.text)
+                    }, {
+                        if (answer != null) {
+                            output.text = null
+                            synchronized(lock) { current.outputs.remove(output) }
+                        }
+                    }, reserved = true)
+                }
+            } catch (failure: Throwable) {
+                output.text = null
+                if (current != null) {
+                    synchronized(lock) { current.outputs.remove(output) }
+                    repeat(delivery.size - submitted) {
+                        try { acknowledge(current) } catch (cleanup: Throwable) {
+                            if (cleanup !== failure) failure.addSuppressed(cleanup)
+                        }
                     }
-                    if (eligible) listener(state, answer?.text)
-                }, {
-                    if (answer != null) {
-                        output.text = null
-                        synchronized(lock) { current.outputs.remove(output) }
-                    }
-                })
+                }
+                throw failure
+            }
+            if (delivery.isEmpty() && current != null) {
+                output.text = null
+                synchronized(lock) { current.outputs.remove(output) }
+                if (current.publicationSettled && current.pendingPublications == 0) inference.authority.closePublication(current.publication)
             }
         }
         if (!posted) {
