@@ -26,12 +26,13 @@ internal class WebSearchSummaryBinding(
     private val coordinator: LocalLlmCoordinator = LocalLlmCoordinator.get(activity.applicationContext),
 ) {
     private enum class Phase { IDLE, REVIEW, GENERATING, STOPPING, READY }
-    private class Running(val context: Any, var prompt: WebSummaryPrompt?) { var ticket: SummaryTicket? = null }
+    private class Running(val context: Any, val uiContext: Any, var prompt: WebSummaryPrompt?) { var ticket: SummaryTicket? = null }
     private var phase = Phase.IDLE
     private var owner: Long? = null
     private var resumed = false
     private var focused = false
     private var generation = Any()
+    private var uiContext = Any()
     private var selection: WebSearchPanel.SummarySelection? = null
     private var prepared: WebSummaryPrompt? = null
     private var running: Running? = null
@@ -109,6 +110,7 @@ internal class WebSearchSummaryBinding(
         main()
         if (FullSpeechConfirmation.blocksUserActions(activity)) return
         guarded {
+            uiContext = Any()
             revokeLocally()
             panel.clearSummarySelection()
             route = null
@@ -146,7 +148,7 @@ internal class WebSearchSummaryBinding(
         val prompt = prepared ?: run { issue(WebSummaryIssue.INVALID_SOURCE); return@guarded }
         val authorization = access ?: run { issue(WebSummaryIssue.ACCESS_LOST); return@guarded }
         val subscriber = owner ?: run { issue(WebSummaryIssue.ACCESS_LOST); return@guarded }
-        val request = Running(generation, prompt)
+        val request = Running(generation, uiContext, prompt)
         when (val admission = coordinator.summarize(subscriber, prompt, authorization, { ticket, event -> receive(request, ticket, event) })) {
             is SummaryAdmission.Rejected -> issue(when (admission.reason) {
                 SummaryRejection.ACCESS_LOST, SummaryRejection.NO_OWNER -> WebSummaryIssue.ACCESS_LOST
@@ -167,6 +169,11 @@ internal class WebSearchSummaryBinding(
     private fun receive(request: Running, ticket: SummaryTicket, event: SummaryEvent) {
         main()
         if (running !== request || request.ticket !== ticket) return
+        // A fresh review owns its UI even while the old ticket's settled delivery is queued.
+        if (request.uiContext !== uiContext) {
+            if (event is SummaryEvent.Finished) { running = null; request.prompt = null }
+            return
+        }
         when (event) {
             SummaryEvent.WithdrawalRequested -> {
                 clear()
