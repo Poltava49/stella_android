@@ -34,4 +34,14 @@
     <item name="full_speech_consent_warning" type="id" />
     <item name="full_speech_consent_confirm" type="id" />
     <item name="full_speech_consent_cancel" type="id" />
+    <item name="web_summary_body" type="id" />
+    <item name="web_summary_status" type="id" />
+    <item name="web_summary_content" type="id" />
+    <item name="web_summary_query" type="id" />
+    <item name="web_summary_open" type="id" />
+    <item name="web_summary_generate" type="id" />
+    <item name="web_summary_cancel" type="id" />
+    <item name="web_summary_stop" type="id" />
+    <item name="web_summary_claim" type="id" />
+    <item name="web_summary_clear" type="id" />
 </resources>

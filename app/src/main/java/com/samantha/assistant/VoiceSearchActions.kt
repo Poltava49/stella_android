@@ -50,14 +50,19 @@ internal class VoiceSearchActions(
     }
     private val panel: WebSearchPanel
     private lateinit var binding: WebSearchSpeechBinding
+    private lateinit var summary: WebSearchSummaryBinding
     init {
         layout.addView(body)
         body.addView(argument); body.addView(status); body.addView(import)
         panel = WebSearchPanel(activity, body, coordinator, ::accessible,
-            { if (::binding.isInitialized) binding.onSearchChanged() },
+            {
+                if (::binding.isInitialized) binding.onSearchChanged()
+                if (::summary.isInitialized) summary.onSearchChanged()
+            },
             { source -> binding.select(source)?.let { status.setText(R.string.voice_search_source_rejected) } },
             { if (::binding.isInitialized) binding.onSourceRevoked() })
         binding = WebSearchSpeechBinding(activity, body, panel)
+        summary = WebSearchSummaryBinding(activity, body, panel, ::accessible)
     }
     val busy: Boolean get() = panel.busy
     fun hasPresented(source: DictationSession) = presented === source
@@ -112,11 +117,12 @@ internal class VoiceSearchActions(
         status.text = ""
         return VoiceSearchImportResult.Imported()
     }
-    fun onResume() { resumed = true; focused = activity.hasWindowFocus(); panel.onResume(); binding.onResume(); binding.onFocusChanged(focused) }
-    fun onPause() { resumed = false; focused = false; clear(); binding.onPause(); panel.onPause() }
-    fun onFocusChanged(value: Boolean) { focused = value; if (!value) clear(); binding.onFocusChanged(value) }
-    fun refresh() { if (owner != null && !accessible()) clear(); binding.onSearchChanged() }
+    fun onResume() { resumed = true; focused = activity.hasWindowFocus(); panel.onResume(); binding.onResume(); binding.onFocusChanged(focused); summary.onResume(); summary.onFocusChanged(focused) }
+    fun onPause() { resumed = false; focused = false; clear(); summary.onPause(); binding.onPause(); panel.onPause() }
+    fun onFocusChanged(value: Boolean) { focused = value; if (!value) clear(); binding.onFocusChanged(value); summary.onFocusChanged(value) }
+    fun refresh() { if (owner != null && !accessible()) clear(); binding.onSearchChanged(); summary.onSearchChanged() }
     fun clear() {
+        summary.clear()
         binding.clear()
         panel.cancelAndClear()
         owner = null; query = null; consumed = true
@@ -125,6 +131,7 @@ internal class VoiceSearchActions(
     fun back(): Boolean {
         if (body.visibility != View.VISIBLE) return false
         if (FullSpeechConfirmation.blocksUserActions(activity)) return true
+        if (summary.back()) return true
         return try {
             if (coordinator.state().state is Core.State.Review) { panel.openDraft(""); true } else false
         } catch (_: SourceAuthorityException) { clear(); false }
