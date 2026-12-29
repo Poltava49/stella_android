@@ -201,8 +201,8 @@ class Q7Instrumentation : Instrumentation() {
             }
         }
         val safe = primary == null && cleanupFailure == null && shutdown
-        if (!safe) run.put("state", "STOPPED")
-        artifacts.checkpoint(run)
+        if (safe) artifacts.checkpoint(run)
+        else run.put("state", "STOPPED") // Outer finally writes the single terminal checkpoint.
         return safe
     }
 }
