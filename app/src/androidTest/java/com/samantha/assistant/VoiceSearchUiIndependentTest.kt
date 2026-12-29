@@ -61,17 +61,18 @@ private class FocusObservation78 : Application.ActivityLifecycleCallbacks {
         }
         val number = if (event == Event.FOCUS_CALL_BEFORE) counts[event.ordinal] else call
         if (emitted >= 127) { dropped = increment(dropped); return number }
-        val end = android.os.SystemClock.elapsedRealtime()
         // Lifecycle records never inspect a window. Metadata must not create decor.
         val snapshot = if (event == Event.FOCUS_CALL_INSIDE && activity != null) {
             val decor = activity.window.peekDecorView()
-            " start=$start end=$end font=${activity.resources.configuration.fontScale}" +
+            " font=${activity.resources.configuration.fontScale}" +
                 " decorPresent=${decor != null} attached=${decor?.isAttachedToWindow}" +
                 " laidOut=${decor?.isLaidOut} width=${decor?.width} height=${decor?.height} focus=$focus"
         } else ""
+        val end = android.os.SystemClock.elapsedRealtime()
+        val timing = if (event == Event.FOCUS_CALL_INSIDE) " start=$start end=$end" else ""
         emitted++
         android.util.Log.i("SyntheticFocus78", "seq=$emitted t=$end tid=${android.os.Process.myTid()} " +
-            "event=$event call=$number instance=${activity?.let { System.identityHashCode(it) } ?: 0} outcome=$outcome$snapshot")
+            "event=$event call=$number instance=${activity?.let { System.identityHashCode(it) } ?: 0} outcome=$outcome$timing$snapshot")
         return number
     }
     @Synchronized fun summary(outcome: String) {
