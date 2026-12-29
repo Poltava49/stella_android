@@ -32,6 +32,7 @@ class FakeRemote:
         self.calls: list[list[str]] = []
         self.counter = 0
         self.fail_tag: str | None = None
+        self.partial_create: str | None = None
 
     def put(self, path: str, raw: bytes, kind: str = "file") -> None:
         if path in self.files:
@@ -73,9 +74,23 @@ class FakeRemote:
                 self.files[target] = self.files.pop(pending)
                 return content
             elif tag == "q7-probe-create":
-                if values[1] in self.dirs:
+                if values[1] in self.dirs or values[1] in self.files:
+                    raise q.CommandFailure(unknown=False, returncode=73)
+                self.dirs.update(values[:2])
+                if self.partial_create == "before_owner":
+                    raise q.CommandFailure(unknown=True)
+                self.put(values[1] + "/owner.token", (values[2] + "\n").encode())
+                if self.partial_create in ("timeout", "failure"):
+                    raise q.CommandFailure(
+                        unknown=self.partial_create == "timeout",
+                        returncode=None if self.partial_create == "timeout" else 9,
+                    )
+            elif tag == "q7-probe-owned":
+                if (
+                    values[0] not in self.dirs
+                    or self.read(values[1]) != (values[2] + "\n").encode()
+                ):
                     raise q.CommandFailure(unknown=False, returncode=1)
-                self.dirs.update(values)
             else:
                 raise AssertionError(tag)
             return b""
@@ -253,6 +268,61 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual("FAILED", report["status"])
         self.assertEqual("CommandFailure", report["primary_error"])
         self.assertTrue(any(command[0] == "rmdir" for command in self.remote.calls))
+
+    def test_partial_create_failure_retains_primary_and_cleans_owned_paths(
+        self,
+    ) -> None:
+        for failure in ("timeout", "failure"):
+            with self.subTest(failure=failure):
+                remote = FakeRemote()
+                remote.partial_create = failure
+                out = self.base / failure
+                with self.assertRaises(q.CommandFailure) as error:
+                    q.probe(remote, out, q.Grant("probe", "1" * 32, "f" * 64))
+                self.assertEqual(failure == "timeout", error.exception.unknown)
+                report = json.loads((out / "capability.json").read_bytes())
+                self.assertEqual("FAILED", report["status"])
+                self.assertEqual("OWNED", report["ownership"])
+                self.assertEqual(
+                    error.exception.returncode, report["primary_returncode"]
+                )
+                self.assertEqual(error.exception.unknown, report["primary_unknown"])
+                self.assertEqual([], report["cleanup_errors"])
+                self.assertEqual({}, remote.files)
+                self.assertEqual(
+                    4, sum(args[:2] == ["rm", "-f"] for args in remote.calls)
+                )
+                self.assertEqual({"no_backup/q7-control-probes"}, remote.dirs)
+
+    def test_partial_create_without_owner_preserves_unconfirmed_root(self) -> None:
+        self.remote.partial_create = "before_owner"
+        out = self.base / "partial"
+        with self.assertRaises(q.CommandFailure) as error:
+            q.probe(self.remote, out, q.Grant("probe", "1" * 32, "f" * 64))
+        self.assertTrue(error.exception.unknown)
+        report = json.loads((out / "capability.json").read_bytes())
+        self.assertEqual("FAILED", report["status"])
+        self.assertEqual("UNCONFIRMED", report["ownership"])
+        self.assertEqual(["OWNERSHIP_UNCONFIRMED"], report["cleanup_errors"])
+        self.assertFalse(any(args[0] in ("rm", "rmdir") for args in self.remote.calls))
+        self.assertIn("no_backup/q7-control-probes/" + "1" * 32, self.remote.dirs)
+
+    def test_existing_foreign_probe_root_and_files_are_untouched(self) -> None:
+        root = "no_backup/q7-control-probes/" + "1" * 32
+        self.remote.dirs.add(root)
+        self.remote.put(root + "/owner.token", b"foreign\n")
+        self.remote.put(root + "/pending.control", b"foreign content")
+        original = dict(self.remote.files)
+        out = self.base / "collision"
+        with self.assertRaises(q.CommandFailure) as error:
+            q.probe(self.remote, out, q.Grant("probe", "1" * 32, "f" * 64))
+        self.assertEqual(73, error.exception.returncode)
+        report = json.loads((out / "capability.json").read_bytes())
+        self.assertEqual("FAILED", report["status"])
+        self.assertEqual("FOREIGN", report["ownership"])
+        self.assertEqual(original, self.remote.files)
+        self.assertIn(root, self.remote.dirs)
+        self.assertFalse(any(args[0] in ("rm", "rmdir") for args in self.remote.calls))
 
     def test_adb_timeout_retains_partial_diagnostics_and_never_retries(self) -> None:
         journal = self.base / "commands.jsonl"

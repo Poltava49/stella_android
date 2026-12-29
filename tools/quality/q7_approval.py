@@ -301,13 +301,6 @@ def probe(remote: Remote, out: Path, grant: Grant) -> dict[str, object]:
     )
     root = "no_backup/q7-control-probes/" + grant.operation_id
     parent = "no_backup/q7-control-probes"
-    shell(
-        remote,
-        'set -e; test ! -L "$1"; if test ! -d "$1"; then mkdir "$1"; fi; umask 077; mkdir "$2"',
-        "q7-probe-create",
-        parent,
-        root,
-    )
     digest = ("a" * 64 + "\n").encode("ascii")
     pending, target, owner = (
         root + "/pending.control",
@@ -318,8 +311,20 @@ def probe(remote: Remote, out: Path, grant: Grant) -> dict[str, object]:
     primary: BaseException | None = None
     cleanup_errors: list[str] = []
     negatives: list[str] = []
+    owned = False
+    collision = False
     try:
-        write_pending(remote, owner, (grant.owner_token + "\n").encode())
+        shell(
+            remote,
+            'set -e; test ! -L "$1"; if test ! -d "$1"; then mkdir "$1"; fi; '
+            'if test -e "$2" || test -L "$2"; then exit 73; fi; '
+            'umask 077; mkdir "$2"; set -C; printf "%s\\n" "$3" > "$2/owner.token"',
+            "q7-probe-create",
+            parent,
+            root,
+            grant.owner_token,
+        )
+        owned = True
         write_pending(remote, pending, digest)
         _move_pending(remote, root, grant.owner_token, digest, pending, target)
         require(regular_read(remote, target) == digest, "PROBE_PUBLISHED_BYTES")
@@ -380,16 +385,32 @@ def probe(remote: Remote, out: Path, grant: Grant) -> dict[str, object]:
             negatives.append(label)
     except BaseException as error:
         primary = error
+        collision = isinstance(error, CommandFailure) and error.returncode == 73
     finally:
-        for path in known:
+        if not owned and not collision:
             try:
-                remote.run(["rm", "-f", path])
+                shell(
+                    remote,
+                    'test -d "$1" && test ! -L "$1" && test -f "$2" && '
+                    'test ! -L "$2" && test "$(cat "$2")" = "$3"',
+                    "q7-probe-owned",
+                    root,
+                    owner,
+                    grant.owner_token,
+                )
+                owned = True
+            except BaseException:
+                cleanup_errors.append("OWNERSHIP_UNCONFIRMED")
+        if owned:
+            for path in known:
+                try:
+                    remote.run(["rm", "-f", path])
+                except BaseException as error:
+                    cleanup_errors.append(type(error).__name__)
+            try:
+                remote.run(["rmdir", root])
             except BaseException as error:
                 cleanup_errors.append(type(error).__name__)
-        try:
-            remote.run(["rmdir", root])
-        except BaseException as error:
-            cleanup_errors.append(type(error).__name__)
         receipt: dict[str, object] = {
             "serial": SERIAL,
             "operation_id": grant.operation_id,
@@ -397,6 +418,17 @@ def probe(remote: Remote, out: Path, grant: Grant) -> dict[str, object]:
             "source_sha256": file_hash(Path(__file__)),
             "negative_cases": negatives,
             "primary_error": None if primary is None else type(primary).__name__,
+            "primary_returncode": primary.returncode
+            if isinstance(primary, CommandFailure)
+            else None,
+            "primary_unknown": primary.unknown
+            if isinstance(primary, CommandFailure)
+            else None,
+            "ownership": "OWNED"
+            if owned
+            else "FOREIGN"
+            if collision
+            else "UNCONFIRMED",
             "cleanup_errors": cleanup_errors,
             "status": "CAPABILITY_CONFIRMED"
             if primary is None and not cleanup_errors
