@@ -24,13 +24,14 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
+private fun summaryUiDescendants(view: View): List<View> = listOf(view) +
+    if (view is ViewGroup) (0 until view.childCount).flatMap { summaryUiDescendants(view.getChildAt(it)) } else emptyList()
+
 /** Author UI fixtures: real coordinator, issued leases and controlled engines; no JNI/Qwen evaluation. */
 @RunWith(AndroidJUnit4::class)
 class WebSearchSummaryUiAuthorTest {
     private fun item(title: String, description: String?, number: Int) =
         checkNotNull(WebSearchResult.validate(title, "https://example.com/source/$number", description))
-    private fun descendants(view: View): List<View> = listOf(view) +
-        if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
     private class Engine(val output: String, holdClose: Boolean = false) : LocalLlmCoordinator.Engine {
         val closing = CountDownLatch(1)
         val releaseClose = CountDownLatch(if (holdClose) 1 else 0)
@@ -52,38 +53,47 @@ class WebSearchSummaryUiAuthorTest {
         private val oldHeadsets = FullSpeechEnvironment.headsetReader
         private val oldPermission = FullSpeechEnvironment.permissionReader
         private val oldUnlocked = FullSpeechEnvironment.unlockedReader
-        val search = webMain { WebSearchCoordinator(WebSearchTestStore(), SearchTransport { _, _, _, _ -> Core.Outcome.Success(items, 0) }) }
-        val llm: LocalLlmCoordinator
-        val scenario: ActivityScenario<MainActivity>
+        lateinit var search: WebSearchCoordinator
+            private set
+        lateinit var llm: LocalLlmCoordinator
+            private set
+        lateinit var scenario: ActivityScenario<MainActivity>
+            private set
         lateinit var panel: WebSearchPanel
         lateinit var binding: WebSearchSummaryBinding
         var literal: WebSearchPanel.Source? = null
         init {
-            val bytes = byteArrayOf(1, 2, 3)
-            val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-            val store = LocalModelStore(directory, LocalModelStore.Spec(3, digest))
-            store.install(bytes.inputStream(), 3L) { false }
-            llm = LocalLlmCoordinator(app, store, { factories.incrementAndGet(); engine }, inference = InferenceOwnership())
-            FullSpeechEnvironment.unlockedReader = { true }
-            FullSpeechEnvironment.permissionReader = { _, _ -> PackageManager.PERMISSION_GRANTED }
-            FullSpeechEnvironment.headsetReader = { emptyList() }
-            FullSpeechEnvironment.factory = { speechFactories.incrementAndGet(); error("No speech before separate consent") }
-            scenario = ActivityScenario.launch(MainActivity::class.java)
-            scenario.onActivity { activity ->
-                val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-                panel = WebSearchPanel(activity, body, search, { true }, {}, { literal = it })
-                binding = WebSearchSummaryBinding(activity, body, panel, { true }, llm)
-                UiStyle.install(activity, body)
-                panel.onResume(); binding.onResume(); binding.onFocusChanged(true)
-                assertTrue(panel.openDraft(""))
+            try {
+                search = webMain { WebSearchCoordinator(WebSearchTestStore(), SearchTransport { _, _, _, _ -> Core.Outcome.Success(items, 0) }) }
+                val bytes = byteArrayOf(1, 2, 3)
+                val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+                val store = LocalModelStore(directory, LocalModelStore.Spec(3, digest))
+                store.install(bytes.inputStream(), 3L) { false }
+                llm = LocalLlmCoordinator(app, store, { factories.incrementAndGet(); engine }, inference = InferenceOwnership())
+                FullSpeechEnvironment.unlockedReader = { true }
+                FullSpeechEnvironment.permissionReader = { _, _ -> PackageManager.PERMISSION_GRANTED }
+                FullSpeechEnvironment.headsetReader = { emptyList() }
+                FullSpeechEnvironment.factory = { speechFactories.incrementAndGet(); error("No speech before separate consent") }
+                scenario = ActivityScenario.launch(MainActivity::class.java)
+                scenario.onActivity { activity ->
+                    val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                    panel = WebSearchPanel(activity, body, search, { true }, {}, { literal = it })
+                    binding = WebSearchSummaryBinding(activity, body, panel, { true }, llm)
+                    UiStyle.install(activity, body)
+                    panel.onResume(); binding.onResume(); binding.onFocusChanged(true)
+                    assertTrue(panel.openDraft(""))
+                }
+                webEventually { webMain { !search.state().busy } }
+                scenario.onActivity { activity ->
+                    activity.findViewById<EditText>(R.id.web_query).setText("Когда открыт зал?")
+                    activity.findViewById<Button>(R.id.web_review).performClick()
+                    activity.findViewById<Button>(R.id.web_confirm).performClick()
+                }
+                webEventually { webMain { !search.state().busy && search.state().state is Core.State.Results } }
+            } catch (primary: Throwable) {
+                try { close() } catch (cleanup: Throwable) { if (primary !== cleanup) primary.addSuppressed(cleanup) }
+                throw primary
             }
-            webEventually { webMain { !search.state().busy } }
-            scenario.onActivity { activity ->
-                activity.findViewById<EditText>(R.id.web_query).setText("Когда открыт зал?")
-                activity.findViewById<Button>(R.id.web_review).performClick()
-                activity.findViewById<Button>(R.id.web_confirm).performClick()
-            }
-            webEventually { webMain { !search.state().busy && search.state().state is Core.State.Results } }
         }
         fun review() = scenario.onActivity { it.findViewById<Button>(R.id.web_summary_open).performClick() }
         fun generate() = scenario.onActivity { it.findViewById<Button>(R.id.web_summary_generate).performClick() }
@@ -92,7 +102,7 @@ class WebSearchSummaryUiAuthorTest {
             scenario.onActivity { ready = it.findViewById<TextView>(R.id.web_summary_claim)?.text?.isNotEmpty() == true }
             ready
         }
-        fun literalButtons(activity: MainActivity) = descendants(activity.findViewById(R.id.web_results)).filterIsInstance<Button>()
+        fun literalButtons(activity: MainActivity) = summaryUiDescendants(activity.findViewById<View>(R.id.web_results)).filterIsInstance<Button>()
             .filter { it.text.toString() == activity.getString(R.string.web_read_source) }
         override fun close() {
             engine.releaseClose.countDown()
@@ -101,10 +111,11 @@ class WebSearchSummaryUiAuthorTest {
                 if (failure == null) failure = caught else if (failure !== caught) failure!!.addSuppressed(caught)
             } }
             try {
-                cleanup { webMain { binding.onPause(); panel.onPause() } }
-                cleanup { llm.shutdownForTests() }
-                cleanup { scenario.close() }
-                cleanup { webEventually { webMain { !search.state().busy } } }
+                cleanup { if (::binding.isInitialized) webMain { binding.onPause() } }
+                cleanup { if (::panel.isInitialized) webMain { panel.onPause() } }
+                cleanup { if (::llm.isInitialized) llm.shutdownForTests() }
+                cleanup { if (::scenario.isInitialized) scenario.close() }
+                cleanup { if (::search.isInitialized) webEventually { webMain { !search.state().busy } } }
                 cleanup { check(!directory.exists() || directory.deleteRecursively()) }
             } finally {
                 FullSpeechEnvironment.factory = oldFactory; FullSpeechEnvironment.headsetReader = oldHeadsets
@@ -157,7 +168,7 @@ class WebSearchSummaryUiAuthorTest {
             f.ready()
             f.scenario.onActivity { activity ->
                 assertEquals("Сводка по найденным фрагментам", activity.findViewById<TextView>(R.id.web_summary_status).text.toString())
-                val texts = descendants(activity.window.decorView).filterIsInstance<TextView>().map { it.text.toString() }
+                val texts = summaryUiDescendants(activity.window.decorView).filterIsInstance<TextView>().map { it.text.toString() }
                 assertTrue(texts.contains("Сводка может содержать ошибки. Проверьте источники."))
                 assertTrue(texts.contains("Источники: 3")); assertFalse(texts.any { it.contains("\"status\"") })
                 val retained = activity.findViewById<TextView>(R.id.web_summary_claim)
@@ -193,6 +204,31 @@ class WebSearchSummaryUiAuthorTest {
         }
     }
 
+
+    @Test fun queuedOldFinalAndProgressCannotDestroyFreshReview() {
+        Fixture(sources(), Engine(readyJson)).use { f ->
+            lateinit var freshGenerate: Button
+            f.review()
+            f.scenario.onActivity { activity ->
+                activity.findViewById<Button>(R.id.web_summary_generate).performClick()
+                f.llm.workerBarrierForTests() // A settled, but main delivery remains queued.
+                assertFalse(f.llm.snapshot().busy)
+                activity.findViewById<Button>(R.id.web_summary_open).performClick()
+                freshGenerate = activity.findViewById(R.id.web_summary_generate)
+                assertEquals("Когда открыт зал?", activity.findViewById<TextView>(R.id.web_summary_query).text.toString())
+                assertEquals(1, f.factories.get())
+            }
+            // A's final/progress run before this next main callback.
+            f.scenario.onActivity { activity ->
+                assertSame(freshGenerate, activity.findViewById<Button>(R.id.web_summary_generate))
+                assertTrue(freshGenerate.isShown)
+                assertEquals("Проверьте фрагменты для сводки", activity.findViewById<TextView>(R.id.web_summary_status).text.toString())
+                freshGenerate.performClick()
+            }
+            f.ready()
+            assertEquals(2, f.factories.get()); assertEquals(0, f.speechFactories.get())
+        }
+    }
     @Test fun changedPermissionClearsReadyAndOldViewsBeforeAnotherAction() {
         Fixture(sources(), Engine(readyJson)).use { f ->
             f.review(); f.generate(); f.ready()
