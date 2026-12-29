@@ -450,9 +450,21 @@ class AudioDiagnosticService : Service() {
     }
 
     private fun cleanupAndAcknowledge(): Boolean {
-        val released = cleanup()
-        // completeCleanup is false when ownership was never acquired. That is not our cleanup failure.
-        acknowledgeCaptureCleanup(if (captureResourcesAcquired) released else true)
+        var released = false
+        var failure: Throwable? = null
+        try {
+            released = cleanup()
+        } catch (error: Throwable) {
+            failure = error
+        }
+        try {
+            // An unconfirmed cleanup must still settle the addressed capture ledger as failed.
+            acknowledgeCaptureCleanup(failure == null && (!captureResourcesAcquired || released))
+        } catch (error: Throwable) {
+            val primary = failure
+            if (primary == null) failure = error else if (primary !== error) primary.addSuppressed(error)
+        }
+        failure?.let { throw it }
         return released
     }
 
