@@ -153,6 +153,40 @@ class VoiceSearchUiIndependentTest {
                 }
                 webEventually { var shown = false; s.onActivity { shown = it.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true }; shown }
                 s.onActivity { a ->
+                    val field = a.findViewById<EditText>(R.id.web_query)
+                    val visible = Rect()
+                    val hasRect = field.getGlobalVisibleRect(visible)
+                    val root = a.findViewById<View>(R.id.os1_root)
+                    val scroll = a.findViewById<View>(R.id.os1_scroll)
+                    val insets = a.window.decorView.rootWindowInsets
+                    // Structural evidence only: never log query, answer, note or credential text.
+                    android.util.Log.i("SyntheticViewport78", "postImeBeforeReveal attached=${field.isAttachedToWindow} " +
+                        "shown=${field.isShown} laidOut=${field.isLaidOut} focused=${field.isFocused} " +
+                        "windowFocus=${a.hasWindowFocus()} hasRect=$hasRect rect=${visible.toShortString()} " +
+                        "field=${field.width}x${field.height} layoutRequested=${field.isLayoutRequested} " +
+                        "root=${root.width}x${root.height} padding=${root.paddingLeft},${root.paddingTop},${root.paddingRight},${root.paddingBottom} " +
+                        "scroll=${scroll.width}x${scroll.height} scrollY=${scroll.scrollY} " +
+                        "imeVisible=${insets?.isVisible(WindowInsets.Type.ime())} imeBottom=${insets?.getInsets(WindowInsets.Type.ime())?.bottom}")
+                }
+                // IME padding changes the scroll viewport after the earlier pre-focus reveal.
+                UiTestViewport.reveal(R.id.web_query)
+                instrumentation.waitForIdleSync()
+                webEventually {
+                    var ready = false
+                    s.onActivity { a ->
+                        val field = a.findViewById<EditText>(R.id.web_query)
+                        val visible = Rect()
+                        ready = field.isAttachedToWindow && field.isLaidOut && field.isShown &&
+                            field.width > 0 && field.height > 0 && field.getGlobalVisibleRect(visible) &&
+                            visible.width() >= field.width - 1 && visible.height() >= field.height - 1 &&
+                            a.hasWindowFocus() && field.isFocused &&
+                            a.getSystemService(InputMethodManager::class.java).isActive(field) &&
+                            a.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true &&
+                            kotlin.math.abs(a.resources.configuration.fontScale - 2f) < 0.01f && field.text.toString() == query
+                    }
+                    ready
+                }
+                s.onActivity { a ->
                     assertEquals(2f, a.resources.configuration.fontScale, 0.01f); assertPrivateState(a)
                     val field = a.findViewById<EditText>(R.id.web_query)
                     val visible = Rect()
