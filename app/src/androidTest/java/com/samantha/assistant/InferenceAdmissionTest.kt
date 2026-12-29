@@ -1,5 +1,6 @@
 package com.samantha.assistant
 
+import com.samantha.core.OwnerAllocation
 import android.app.Application
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -62,7 +63,7 @@ class InferenceAdmissionTest {
     @Test fun existingAudioOwnershipRejectsLlmWithoutAcquiringInferenceLease() {
         val coordinator = coordinator()
         val observer = coordinator.subscribe { _, _ -> }
-        val audioOwner = AudioRuntime.nextOwner()
+        val audioOwner = (AudioRuntime.nextOwner() as OwnerAllocation.Granted).owner
         check(AudioRuntime.ownership.acquire(audioOwner, com.samantha.core.AudioKind.DIAGNOSTIC))
         try {
             assertFalse(coordinator.answer(observer, "Привет"))

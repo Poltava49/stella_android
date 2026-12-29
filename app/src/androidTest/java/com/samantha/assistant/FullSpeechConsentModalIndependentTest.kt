@@ -1,5 +1,6 @@
 package com.samantha.assistant
 
+import com.samantha.core.OwnerAllocation
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
@@ -806,7 +807,7 @@ class FullSpeechConsentModalIndependentTest {
         Fixture().use { fixture ->
             local(fixture).use { scenario ->
                 val modal = open(scenario)
-                val foreignOwner = AudioRuntime.nextOwner()
+                val foreignOwner = (AudioRuntime.nextOwner() as OwnerAllocation.Granted).owner
                 assertTrue(AudioRuntime.ownership.acquire(foreignOwner, AudioKind.DIAGNOSTIC))
                 try {
                     scenario.onActivity { modal.negative.performClick() }

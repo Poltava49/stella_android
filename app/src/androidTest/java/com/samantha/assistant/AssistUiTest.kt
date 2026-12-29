@@ -1,5 +1,6 @@
 package com.samantha.assistant
 
+import com.samantha.core.OwnerAllocation
 import android.Manifest
 import android.app.Activity
 import android.app.ActivityManager
@@ -265,7 +266,7 @@ class AssistUiTest {
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
             var home: HomeActivity? = null
             scenario.onActivity { home = it }
-            val lease = AudioRuntime.nextOwner()
+            val lease = (AudioRuntime.nextOwner() as OwnerAllocation.Granted).owner
             assertTrue(AudioRuntime.ownership.acquire(lease, AudioKind.DIAGNOSTIC))
             LifecycleProbe().use { probe ->
                 val busy = AudioRuntime.ownership.snapshot

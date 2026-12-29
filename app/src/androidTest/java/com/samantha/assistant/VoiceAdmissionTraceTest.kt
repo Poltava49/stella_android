@@ -1,5 +1,6 @@
 package com.samantha.assistant
 
+import com.samantha.core.OwnerAllocation
 import android.app.Application
 import java.nio.file.Files
 import java.security.MessageDigest
@@ -455,7 +456,7 @@ class VoiceAdmissionTraceTest {
         observed { context ->
             withLlmFixture(blocked = false) { f ->
                 val owner = f.coordinator.subscribe { _, _ -> }
-                val audioOwner = AudioRuntime.nextOwner()
+                val audioOwner = (AudioRuntime.nextOwner() as OwnerAllocation.Granted).owner
                 assertTrue(AudioRuntime.ownership.acquire(audioOwner, com.samantha.core.AudioKind.DIAGNOSTIC))
                 try {
                     assertFalse(f.coordinator.answer(owner, "Синтетический вопрос", context, -7))
