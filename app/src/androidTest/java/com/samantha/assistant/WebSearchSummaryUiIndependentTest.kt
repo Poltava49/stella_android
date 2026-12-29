@@ -110,10 +110,16 @@ class WebSearchSummaryUiIndependentTest {
     }
     @Test fun heldSummaryConsentCannotSpeakAfterWholeSourceOrHeadsetCatalogRevocation() {
         for (cause in listOf("source", "headset")) fixture { f ->
-            f.generate(); f.consent()
+            f.generate()
+            lateinit var old: TextView
+            f.on { a ->
+                old = checkNotNull(a.findViewById<TextView>(R.id.web_summary_claim))
+                assertEquals("Зал открыт в среду.", old.text.toString())
+            }
+            // Same-window consent detaches the existing content tree until it closes.
+            f.consent()
             f.on { a ->
                 val held = checkNotNull(a.findViewById<Button>(R.id.full_speech_consent_confirm))
-                val old = checkNotNull(a.findViewById<TextView>(R.id.web_summary_claim))
                 if (cause == "source") { f.panel.onPause(); f.binding.onPause() }
                 else { FullSpeechEnvironment.headsetReader = { emptyList() }; f.binding.onSearchChanged() }
                 assertEquals("", old.text.toString()); held.performClick()
