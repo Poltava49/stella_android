@@ -127,20 +127,55 @@ class VoiceSearchUiIndependentTest {
             webEventually { kotlin.math.abs(context.resources.configuration.fontScale - 2f) < 0.01f }
             host(c) { s ->
                 s.onActivity { proposal(it) }; ready(c)
-                s.onActivity { assertTrue(it.findViewById<EditText>(R.id.web_query).requestFocus()) }
+                UiTestViewport.reveal(R.id.web_query)
+                s.onActivity { a ->
+                    val field = a.findViewById<EditText>(R.id.web_query)
+                    val visible = Rect()
+                    assertTrue(field.isAttachedToWindow && field.isLaidOut && field.isShown)
+                    assertTrue(field.width > 0 && field.height > 0)
+                    assertTrue(field.getGlobalVisibleRect(visible))
+                    assertTrue(visible.width() >= field.width - 1 && visible.height() >= field.height - 1)
+                    assertTrue(field.requestFocus())
+                }
                 webEventually {
                     var served = false
                     s.onActivity { a -> val v = a.findViewById<EditText>(R.id.web_query); served = a.hasWindowFocus() && v.isFocused && a.getSystemService(InputMethodManager::class.java).isActive(v) }
                     served
                 }
-                s.onActivity { a -> a.getSystemService(InputMethodManager::class.java).showSoftInput(a.findViewById(R.id.web_query), InputMethodManager.SHOW_IMPLICIT) }
+                s.onActivity { a ->
+                    val field = a.findViewById<EditText>(R.id.web_query)
+                    val visible = Rect()
+                    assertTrue(field.isAttachedToWindow && field.isLaidOut && field.isShown)
+                    assertTrue(field.width > 0 && field.height > 0 && field.getGlobalVisibleRect(visible))
+                    assertTrue(visible.width() >= field.width - 1 && visible.height() >= field.height - 1)
+                    assertTrue(a.hasWindowFocus() && field.isFocused && a.getSystemService(InputMethodManager::class.java).isActive(field))
+                    a.getSystemService(InputMethodManager::class.java).showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+                }
                 webEventually { var shown = false; s.onActivity { shown = it.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true }; shown }
                 s.onActivity { a ->
                     assertEquals(2f, a.resources.configuration.fontScale, 0.01f); assertPrivateState(a)
+                    val field = a.findViewById<EditText>(R.id.web_query)
+                    val visible = Rect()
+                    assertTrue("Actual imported query must be visible in the font2/IME capture", field.isShown && field.getGlobalVisibleRect(visible))
+                    assertTrue(visible.width() > 0 && visible.height() > 0)
+                    assertEquals(query, field.text.toString())
+                    assertTrue(a.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true)
                     val root = a.window.decorView
                     val png = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
-                    try { root.draw(Canvas(png)); val dir = File("/sdcard/Download/samantha-ui").apply { mkdirs() }; File(dir, "voice-search-independent-font-ime.png").outputStream().use { assertTrue(png.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
-                    finally { png.recycle() }
+                    val temporary = File(checkNotNull(a.getExternalFilesDir(null)), "voice-search-import.png")
+                    var captureFailure: Throwable? = null
+                    try {
+                        root.draw(Canvas(png))
+                        temporary.outputStream().use { assertTrue(png.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                        assertTrue(temporary.length() > 8)
+                        device.executeShellCommand("mkdir -p /sdcard/Download/samantha-ui")
+                        device.executeShellCommand("cp ${temporary.absolutePath} /sdcard/Download/samantha-ui/voice-search-import.png")
+                    } catch (failure: Throwable) { captureFailure = failure; throw failure }
+                    finally {
+                        png.recycle()
+                        try { assertTrue("Owned temporary PNG must be removed", !temporary.exists() || temporary.delete()) }
+                        catch (cleanup: Throwable) { if (captureFailure != null) captureFailure.addSuppressed(cleanup) else throw cleanup }
+                    }
                 }
                 device.pressBack(); instrumentation.waitForIdleSync()
                 s.onActivity { it.findViewById<Button>(R.id.web_review).performClick() }

@@ -29,7 +29,7 @@ class WebSearchBindingIndependentTest {
     @Test fun replacementKeyChangeAndHeadsetChangeRevokeHeldConsentAndStaleSourceOffer() {
         val first = checkNotNull(WebSearchResult.validate("Первый", "https://example.com/first", "Фрагмент"))
         val second = checkNotNull(WebSearchResult.validate("Второй", "https://example.org/second", null))
-        for (cause in listOf("replacement", "key", "headset")) {
+        for (cause in listOf("replacement", "key", "headset", "headset-loss")) {
             val c = webMain { WebSearchCoordinator(WebSearchTestStore(), SearchTransport { request, _, _, gate ->
                 check(gate.allowed(request)); Core.Outcome.Success(listOf(first, second), 0)
             }) }
@@ -39,7 +39,9 @@ class WebSearchBindingIndependentTest {
             val oldHeads = FullSpeechEnvironment.headsetReader
             val oldUnlocked = FullSpeechEnvironment.unlockedReader
             FullSpeechEnvironment.factory = { factories.incrementAndGet(); error("Stale consent must not create driver") }
-            FullSpeechEnvironment.headsetReader = { listOf(FullSpeechHeadset(78143, "Synthetic USB", false)) }
+            val availableHeadsets = AtomicReference<List<FullSpeechHeadset>>(
+                listOf(FullSpeechHeadset(78143, "Synthetic USB", false)))
+            FullSpeechEnvironment.headsetReader = { availableHeadsets.get() }
             FullSpeechEnvironment.unlockedReader = { true }
             var panel: WebSearchPanel? = null
             var binding: WebSearchSpeechBinding? = null
@@ -84,6 +86,17 @@ class WebSearchBindingIndependentTest {
                                 }
                                 "key" -> { assertTrue(c.replaceKey(charArrayOf('t'))); assertFalse(oldSource.authority.isValid) }
                                 "headset" -> heldSelector.setSelection(0)
+                                "headset-loss" -> {
+                                    val previousSelection = heldSelector.selectedItemPosition
+                                    assertFalse("Modal blocks opening the output chooser", heldSelector.performClick())
+                                    assertEquals("Blocked chooser does not change selection", previousSelection,
+                                        heldSelector.selectedItemPosition)
+                                    assertTrue(heldPositive.isShown)
+                                    assertTrue("Headset loss does not replace the search source", oldSource.authority.isValid)
+                                    // Trusted device observation changes independently of the blocked UI selector.
+                                    // Positive must refresh the real catalog and refuse the vanished output.
+                                    availableHeadsets.set(emptyList())
+                                }
                             }
                             heldPositive.performClick()
                             assertEquals("Retained positive cannot authorize new source/output", 0, factories.get())
