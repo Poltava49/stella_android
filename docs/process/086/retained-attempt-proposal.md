@@ -107,9 +107,15 @@ receipt admission, поэтому занятый operation slot не вызыв�
 
 При normal finish каждый app-owned listener ack выполняется в finally; RuntimeException
 и Fatal не удерживают receipt, первичный Throwable и suppressed cleanup сохраняются
-по прежнему контракту. Никакой swallow Fatal. Failed queue dispatch, unsubscribe,
-source/session loss, same-owner supersession или cancel до delivery дают адресный
-discard: ссылки/bytes очищаются по прежним правилам, ack ровно один раз. Не обещается
+по прежнему контракту. Никакой swallow Fatal. Revision R86-03: private permission
+не равна publication identity. Matched cancel/source loss немедленно clear/revoke-ит
+private payload и queued private delivery; если P92/P06 требует redacted Finished
+после physical settlement, sole receipt остаётся OPEN только для него при CLEAR,
+через прежние event-specific guards/main beginPublication/depth/finally ack. Новой
+receipt/private/resource grant нет. Unsubscribe/old silent-discard исход revoke/close
+receipt без callback. Global REQUESTED/COMMITTED до redacted admission требует
+discard/ack, listener0; допущенный ранее callback завершается до commit.
+После terminal delivery/discard ack ровно один раз, receipt закрывается. Не обещается
 физическое стирание immutable String. Запущенный listener выходит сам; watchdog
 не выдаёт за него ack. Независимый same-owner rejected B не отзывает A; accepted B
 отзывает A по P92. Different-owner B не suppress A. Model delete после physical release
@@ -132,7 +138,7 @@ commit происходит при depth0. Нельзя объявить quarant
 | RP03 | Callback/lane не возвращается. | REQUESTED sticky, новые acquire запрещены, COMMITTED отсутствует, cleanup unknown не объявлен settled. Fake barriers, без native. |
 | RP04 | Operation slot занят generation, stream queued; затем worker/close завершаются. | Receipt stream admission не требует второго beginUse; slot bounds; финал только settled. Сравнение старых cumulative oracles обязательно. |
 | RP05 | A settled held final, different-owner B start; same-owner accepted/rejected B. | Полные P92/P05 outcomes сохраняются, resource busy не продлён receipt; exact old+new integration oracles. |
-| RP06 | Dispatch refused, cancel/unsubscribe/source loss, listener throws RuntimeException/Fatal. | Own ack/discard один раз, bytes cleared/references dropped, primary preserved; нет wrong-owner release/нового listener. |
+| RP06 | Dispatch refused, matched cancel/source loss, unsubscribe, listener throws RuntimeException/Fatal. | Private payload0; CLEAR сохраняет mandatory redacted Finished по P92/P06 через sole OPEN receipt; silent-discard revoke/close; global REQUESTED до admission discard/ack0listener; primary/Fatal preserved. |
 | RP07 | Legacy local false/reset, cached gate, MAX allocation, global request/commit. | Исходные AC01/02/05/06 literal tables и old fixtures неизменны, F08 proof conditions прежние. |
 | RP08 | Все5 production callers и UI publications сведены к единому протоколу. | Source inventory/lock-order proof, controlled non-native tests, неизменные privacy/consent guards; ни pure proof, ни этот doc не закрывают весь86. |
 

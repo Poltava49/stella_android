@@ -7,7 +7,9 @@ Source база `7a263d6cf9b8e352313abfca554318aa9335e009`.
 Предшественник S86v1.1 commit `0490e0a46b473686b2067ec32f36866df00f4b25`;
 [proposal](../process/086/retained-attempt-proposal.md) commit
 `4fd2c89a66b41c7ea90f36dbbe2d2bc8e85a5c1b` — только архитектурный вход.
-R86-01/R86-02 не объявляются закрытыми до независимого решения по exact S/P.
+R86-01/R86-02/R86-03 не объявляются закрытыми до независимого решения по exact S/P.
+Revision R86-03 различает отзыв private payload и process publication identity;
+восемь AC и версия projection2 сохраняются, exact document hash обновляется.
 
 Цель — shared process admission, checked owner namespace и публикация без новых
 callbacks после completed quarantine, сохраняя физические cleanup barriers.
@@ -117,7 +119,9 @@ commit после его возврата. Если callback/lane не возв�
 receipt под coordinator lock/native/в callback запрещено. User callback никогда
 не оказывается под leaf monitor. Входящие события Android/native не controllable
 publication: app-owned выдача их private content всё равно проходит этот протокол.
-Все прежние source/unlock/resume/consent/cancel checks сохраняются перед delivery.
+Все прежние event-specific source/unlock/resume/consent/cancel checks сохраняются
+перед delivery; private payload guards не подменяют разрешённый старым контрактом
+redacted lifecycle terminal после отзыва payload (R86-03 ниже).
 
 ## R86-02: retained identity без продления resource busy
 
@@ -144,10 +148,30 @@ records и один immutable settled terminal. Для старого answer str
 
 После operation return, actual close и terminal creation допускается один terminal
 record; delivery/discard ack ровно один раз. Resource completion может предшествовать
-этому ack. Отмена/unsubscribe/source loss/same-owner accepted supersession немедленно
-revoke-ит receipt, очищает private refs по прежним правилам, отменяет queued calls
-и завершает их discard ack. Running callback завершается сам; адресный ack в finally
-после возврата listener. Failed dispatch также получает discard ack, не fake delivery.
+этому ack. PublicationReceipt сама не предоставляет permission на private payload.
+Private payload и process publication identity имеют разные сроки отзыва.
+Matched cancel/source loss немедленно отзывает private payload permission, очищает
+private refs/bytes и отменяет queued private delivery с discard ack. Если прежний
+контракт требует redacted lifecycle Finished после физического settlement (P92/P06),
+единственная исходная receipt остаётся OPEN только для этого события, без частного
+текста/источников/нового ресурса. Новая receipt после revoke не выдаётся.
+
+В phase=CLEAR обязательный redacted Finished проходит прежние event-specific
+coordinator/job/ticket/epoch guards и main beginPublication/depth/finally ack.
+Private-source-current не вводится как новый requires для redacted события там,
+где старый P06 разрешает его после source loss; private delivery guards сохраняются
+полностью. Удержание identity не восстанавливает private permission и не превращает
+cancelled результат в Generated с текстом. После единственного redacted delivery
+либо предписанного старым контрактом discard receipt закрывается.
+
+Unsubscribe, supersession или другой исход, для которого старый контракт требует
+silent discard, revoke/close-ят receipt, не создавая redacted callback. Если global
+REQUESTED/COMMITTED наступил до admission даже обязательного redacted terminal,
+beginPublication возвращает null: queued terminal discard/ack без listener. Это
+явная новая global-quarantine граница; обычный phase=CLEAR сохраняет P92/P06.
+Событие, допущенное до REQUESTED, может закончиться до COMMITTED по R86-01.
+Running callback завершается сам; адресный ack в finally после возврата listener.
+Failed dispatch также получает discard ack, не fake delivery.
 RuntimeException/Fatal не оставляют active attempt: finally завершает учёт;
 primary и suppressed cleanup сохраняются, Fatal не swallow. Точное прежнее
 поведение propagation не меняется новым wrapper. После всех ack receipt закрывается.
@@ -239,6 +263,9 @@ reentrant request/nested main loop; зависший callback без ложно�
 R02 stream во время operation; final после physical release при B different-owner;
 same-owner accepted/rejected; dispatch refusal, unsubscribe/cancel/source loss;
 RuntimeException и Fatal с finally/primary preservation; foreign/replayed ack;
+matched pending cancel/source loss→sole redacted Finished при CLEAR по P92/P06,
+private payload0, без переиздания receipt; unsubscribe→silent discard;
+global REQUESTED до redacted admission→discard/ack0listener;
 close при active callback; MAX/request/commit и cached gate в обоих состояниях.
 Проверяются0 new calls после COMMITTED, невозможность второго concurrent
 publication, отсутствие callback/clock/I/O под monitor и отсутствие продления
