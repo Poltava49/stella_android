@@ -9,6 +9,7 @@ import android.os.SystemClock
 import com.samantha.core.WebSearchSummaryParseResult
 import com.samantha.core.WebSearchSummaryPolicy
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.File
 import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
@@ -21,6 +22,7 @@ import java.util.zip.ZipFile
 class Q7Instrumentation : Instrumentation() {
     private lateinit var arguments: Bundle
     private var entered = 0L
+    private val collectionErrors = JSONArray()
     private fun remaining() = 1_200_000L - (SystemClock.elapsedRealtime() - entered)
     override fun onCreate(arguments: Bundle?) { this.arguments = checkNotNull(arguments); entered = SystemClock.elapsedRealtime(); start() }
     override fun onStart() {
@@ -83,6 +85,7 @@ class Q7Instrumentation : Instrumentation() {
             outcome = if ((0 until 7).all { run.getJSONArray("results").getJSONObject(it).getString("phase") == "SETTLED" }) "COMPLETED" else "STOPPED"
         } catch (_: Throwable) {
             // Synthetic redacted infrastructure classification; never write private exception text.
+            collectionErrors.put(JSONObject().put("scope", "invocation").put("code", "INFRASTRUCTURE_FAILURE"))
             outcome = "STOPPED"
         } finally {
             try {
@@ -91,7 +94,7 @@ class Q7Instrumentation : Instrumentation() {
                     val raw = artifacts.checkpoint(run)
                     val report = JSONObject().put("run_id", run.getString("run_id")).put("run_json_sha256", Q7Protocol.hash(raw))
                         .put("outer_elapsed_ms", SystemClock.elapsedRealtime() - entered).put("state", outcome)
-                        .put("frozen_binaries", run.getJSONObject("pins"))
+                        .put("frozen_binaries", run.getJSONObject("pins")).put("errors", collectionErrors)
                         .put("checkpoint_count", artifacts.directory.listFiles()?.count { it.name.startsWith("checkpoint-") } ?: 0)
                     val file = File(artifacts.directory, "collection.json"); check(file.createNewFile())
                     file.writeText(report.toString() + "\n")
@@ -171,10 +174,14 @@ class Q7Instrumentation : Instrumentation() {
                     check(terminal !== SummaryTerminal.CleanupUnknown)
                 }
             }
-        } catch (failure: Throwable) { primary = failure }
+        } catch (failure: Throwable) {
+            primary = failure
+            collectionErrors.put(JSONObject().put("scope", fixture.id).put("code", "INFRASTRUCTURE_FAILURE"))
+        }
         finally {
             fun cleanup(action: () -> Unit) {
                 try { action() } catch (failure: Throwable) {
+                    collectionErrors.put(JSONObject().put("scope", fixture.id).put("code", "CLEANUP_FAILURE"))
                     val previous = primary ?: cleanupFailure
                     if (previous != null && previous !== failure) previous.addSuppressed(failure) else cleanupFailure = failure
                 }
