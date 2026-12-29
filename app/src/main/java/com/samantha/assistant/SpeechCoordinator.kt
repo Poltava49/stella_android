@@ -3,6 +3,7 @@ package com.samantha.assistant
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.samantha.core.UseCompletion
 import com.samantha.core.AudioKind
 import com.samantha.core.OwnerAllocation
 import com.samantha.core.SpeechError
@@ -56,14 +57,14 @@ internal class SpeechCoordinator(
         worker.post {
             if (!mayPrepare(work)) return@post scheduleCleanup(work)
             try {
-                val driver = factory()
-                work.driver = driver
+                operation(work) { work.driver = factory() }
+                val driver = checkNotNull(work.driver)
                 if (!mayPrepare(work)) return@post scheduleCleanup(work)
-                driver.initialize(listener(work, deviceId))
+                operation(work) { driver.initialize(listener(work, deviceId)) }
             } catch (_: RuntimeException) {
                 next.fail(next.token, SpeechError.INIT_ERROR)
                 scheduleCleanup(work)
-            }
+            } catch (error: Throwable) { scheduleCleanup(work); throw error }
         }
         return next
     }
@@ -73,7 +74,7 @@ internal class SpeechCoordinator(
         val work = current ?: return
         if (work.cleaned) return
         work.session.tick()
-        if (!allowed(work.authorized)) work.session.fail(work.session.token, SpeechError.ACCESS_LOST)
+        if (!AudioRuntime.ownership.canExecute(work.session.token) || !allowed(work.authorized)) work.session.fail(work.session.token, SpeechError.ACCESS_LOST)
         if (work.session.snapshot.phase == SpeechPhase.STOPPING) scheduleCleanup(work)
     }
 
@@ -81,6 +82,19 @@ internal class SpeechCoordinator(
         val work = current?.takeIf { it.session.token == token } ?: return
         work.session.cancel(token)
         if (!work.cleaned) scheduleCleanup(work)
+    }
+
+    /** Worker owns the attempt; install returned resources in action before revocation is observed. */
+    private fun <T> operation(work: Work, action: () -> T): T {
+        val gate = AudioRuntime.ownership
+        val attempt = gate.beginUse(work.session.token) ?: throw IllegalStateException("Audio admission denied")
+        var primary: Throwable? = null
+        try { return action() }
+        catch (error: Throwable) { primary = error; throw error }
+        finally {
+            val completion = gate.finishUse(attempt)
+            if (primary == null && completion != UseCompletion.CURRENT) throw IllegalStateException("Audio admission revoked")
+        }
     }
 
     private fun listener(work: Work, deviceId: Int) = object : SpeechDriver.Listener {
@@ -91,7 +105,7 @@ internal class SpeechCoordinator(
                 scheduleCleanup(work)
             } else if (work.session.initialized(work.session.token, true)) {
                 if (!mayPrepare(work)) return@dispatch scheduleCleanup(work)
-                val configured = checkNotNull(work.driver).configureRoute(deviceId)
+                val configured = operation(work) { checkNotNull(work.driver).configureRoute(deviceId) }
                 // configureRoute may be a blocking Binder call. Recheck after it returns.
                 if (!mayPrepare(work)) return@dispatch scheduleCleanup(work)
                 if (!configured) {
@@ -125,18 +139,19 @@ internal class SpeechCoordinator(
     private fun dispatch(work: Work, action: () -> Unit) {
         worker.post {
             if (current !== work || work.cleaned || work.cleanupQueued.get()) return@post
+            if (!mayPrepare(work)) return@post scheduleCleanup(work)
             try {
                 action()
             } catch (_: RuntimeException) {
                 work.session.fail(work.session.token, SpeechError.ENGINE_ERROR)
                 scheduleCleanup(work)
-            }
+            } catch (error: Throwable) { scheduleCleanup(work); throw error }
         }
     }
 
     private fun mayPrepare(work: Work): Boolean {
         work.session.tick()
-        if (!allowed(work.authorized)) work.session.fail(work.session.token, SpeechError.ACCESS_LOST)
+        if (!AudioRuntime.ownership.canExecute(work.session.token) || !allowed(work.authorized)) work.session.fail(work.session.token, SpeechError.ACCESS_LOST)
         return current === work && !work.cleaned && !work.cleanupQueued.get() &&
             work.session.snapshot.phase in setOf(SpeechPhase.INITIALIZING, SpeechPhase.CONNECTING, SpeechPhase.SPEAKING)
     }
@@ -149,7 +164,7 @@ internal class SpeechCoordinator(
             val driver = checkNotNull(work.driver)
             val phase = work.session.snapshot.phase
             if (phase == SpeechPhase.CONNECTING || phase == SpeechPhase.SPEAKING) {
-                val matches = driver.routeMatches()
+                val matches = operation(work) { driver.routeMatches() }
                 if (!mayPrepare(work)) return scheduleCleanup(work)
                 if (phase == SpeechPhase.SPEAKING && !matches) {
                     work.session.fail(work.session.token, SpeechError.ROUTE_LOST)
@@ -160,7 +175,7 @@ internal class SpeechCoordinator(
                     if (request != null) {
                         if (!mayPrepare(work)) return scheduleCleanup(work)
                         if (work.session.begin(work.session.token, request.utteranceId) &&
-                            !driver.speak(request.message, request.utteranceId)) {
+                            !operation(work) { driver.speak(request.message, request.utteranceId) }) {
                             work.session.fail(work.session.token, SpeechError.ENGINE_ERROR)
                             return scheduleCleanup(work)
                         }
@@ -171,7 +186,7 @@ internal class SpeechCoordinator(
         } catch (_: RuntimeException) {
             work.session.fail(work.session.token, SpeechError.ENGINE_ERROR)
             scheduleCleanup(work)
-        }
+        } catch (error: Throwable) { scheduleCleanup(work); throw error }
     }
 
     private fun scheduleCleanup(work: Work) {
@@ -179,6 +194,14 @@ internal class SpeechCoordinator(
         worker.post {
             worker.removeCallbacks(work.poll)
             main.removeCallbacks(work.watchdog)
+            var fatal: Throwable? = null
+            fun safe(action: () -> Boolean): Boolean = try { action() } catch (error: Throwable) {
+                if (error !is RuntimeException) {
+                    val first = fatal
+                    if (first == null) fatal = error else if (first !== error) first.addSuppressed(error)
+                }
+                false
+            }
             val driver = work.driver
             var stopped = true
             var resourcesReleased = true
@@ -194,9 +217,9 @@ internal class SpeechCoordinator(
             AudioRuntime.ownership.completeCleanup(work.session.token, success)
             // A failed cleanup deliberately quarantines this owner until process death.
             work.cleaned = true
+            fatal?.let { throw it }
         }
     }
 
-    private fun safe(action: () -> Boolean): Boolean = try { action() } catch (_: RuntimeException) { false }
     private fun allowed(check: () -> Boolean): Boolean = try { check() } catch (_: RuntimeException) { false }
 }

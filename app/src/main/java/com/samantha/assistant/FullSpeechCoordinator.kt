@@ -47,15 +47,16 @@ internal class FullSpeechCoordinator(
         worker.post {
             if (!maySend(work)) return@post cleanup(work)
             try {
-                work.driver = factory()
+                operation(work) { work.driver = factory() }
                 (work.driver as? AndroidSpeechDriver)?.let { driver ->
                     driver.fullSpeechAuthorized = { maySend(work) }
                     driver.fullSpeechCachedAuthorized = { maySendCached(work) }
                 }
                 if (!maySend(work)) return@post cleanup(work)
-                work.driver!!.initialize(listener(work, deviceId))
+                operation(work) { work.driver!!.initialize(listener(work, deviceId)) }
                 if (!maySend(work)) cleanup(work)
             } catch (_: RuntimeException) { fail(work, FullSpeechError.INIT_ERROR) }
+            catch (error: Throwable) { cleanup(work); throw error }
         }
         return session
     }
@@ -63,6 +64,7 @@ internal class FullSpeechCoordinator(
         val work = current ?: return
         if (work.cleaned || work.quarantined) return
         work.session.tick()
+        if (!AudioRuntime.ownership.canExecute(work.session.token)) work.session.fail(work.session.token, FullSpeechError.ACCESS_LOST)
         if (work.session.snapshot.phase == SpeechPhase.STOPPING) cleanup(work)
         if (work.cleanupQueued.get() && work.session.snapshot.phase == SpeechPhase.FAILED) {
             // Logical quarantine must not cancel the queued native cleanup.
@@ -77,18 +79,31 @@ internal class FullSpeechCoordinator(
         work.authorized = null
         if (!work.cleaned) cleanup(work)
     }
+    /** Worker owns the attempt; install returned resources in action before revocation is observed. */
+    private fun <T> operation(work: Work, action: () -> T): T {
+        val gate = AudioRuntime.ownership
+        val attempt = gate.beginUse(work.session.token) ?: throw IllegalStateException("Audio admission denied")
+        var primary: Throwable? = null
+        try { return action() }
+        catch (error: Throwable) { primary = error; throw error }
+        finally {
+            val completion = gate.finishUse(attempt)
+            if (primary == null && completion != UseCompletion.CURRENT) throw IllegalStateException("Audio admission revoked")
+        }
+    }
+
     private fun listener(work: Work, deviceId: Int) = object : SpeechDriver.Listener {
         override fun onInitialized(error: SpeechError?) = dispatch(work) {
             if (work.session.snapshot.phase != SpeechPhase.INITIALIZING) return@dispatch
             if (error != null) return@dispatch fail(work, if (error == SpeechError.VOICE_UNAVAILABLE)
                 FullSpeechError.VOICE_UNAVAILABLE else FullSpeechError.INIT_ERROR)
             val driver = work.driver ?: return@dispatch fail(work, FullSpeechError.INIT_ERROR)
-            val limit = driver.maxTextLength()
+            val limit = operation(work) { driver.maxTextLength() }
             if (!maySend(work)) return@dispatch cleanup(work)
             if (limit <= 0 || work.largestChunk > limit) return@dispatch fail(work, FullSpeechError.ENGINE_LIMIT)
             if (work.session.initialized(work.session.token, true)) {
                 if (!maySend(work)) return@dispatch cleanup(work)
-                val configured = driver.configureRoute(deviceId)
+                val configured = operation(work) { driver.configureRoute(deviceId) }
                 if (!maySend(work)) return@dispatch cleanup(work)
                 if (!configured) fail(work, FullSpeechError.ROUTE_REJECTED) else poll(work)
             }
@@ -119,6 +134,7 @@ internal class FullSpeechCoordinator(
             if (work.cleaned || work.cleanupQueued.get() || current !== work) return@post
             if (!maySend(work)) return@post cleanup(work)
             try { action() } catch (_: RuntimeException) { fail(work, FullSpeechError.ENGINE_ERROR) }
+            catch (error: Throwable) { cleanup(work); throw error }
         }
     }
     /** Nonblocking token/source/deadline guard. Production authorized reads cached host flags only. */
@@ -127,7 +143,7 @@ internal class FullSpeechCoordinator(
             work.session.snapshot.phase in setOf(SpeechPhase.INITIALIZING, SpeechPhase.CONNECTING, SpeechPhase.SPEAKING)
         work.session.tick()
         if (!active()) return false
-        if (!allowed(work.authorized) || InferenceRuntime.isBusy() || InferenceRuntime.isQuarantined()) {
+        if (!AudioRuntime.ownership.canExecute(work.session.token) || !allowed(work.authorized) || InferenceRuntime.isBusy() || InferenceRuntime.isQuarantined()) {
             work.session.fail(work.session.token, FullSpeechError.ACCESS_LOST)
         }
         return active()
@@ -143,7 +159,7 @@ internal class FullSpeechCoordinator(
         if (!maySend(work)) return cleanup(work)
         try {
             val driver = work.driver ?: return fail(work, FullSpeechError.INIT_ERROR)
-            val matches = driver.routeMatches()
+            val matches = operation(work) { driver.routeMatches() }
             if (!maySend(work)) return cleanup(work)
             if (!matches && work.session.snapshot.phase == SpeechPhase.SPEAKING) return fail(work, FullSpeechError.ROUTE_LOST)
             if (matches) {
@@ -151,11 +167,11 @@ internal class FullSpeechCoordinator(
                 if (request != null) {
                     if (!maySend(work)) return cleanup(work)
                     // Access refresh can block after the earlier poll. Check actual route last again.
-                    val stillMatches = driver.routeMatches()
+                    val stillMatches = operation(work) { driver.routeMatches() }
                     if (!maySendCached(work)) return cleanup(work)
                     if (!stillMatches) return fail(work, FullSpeechError.ROUTE_LOST)
                     if (work.session.begin(work.session.token, request.utteranceId)) {
-                        val sent = driver.speakText(request.text, request.utteranceId)
+                        val sent = operation(work) { driver.speakText(request.text, request.utteranceId) }
                         if (!maySend(work)) return cleanup(work)
                         if (!sent) return fail(work, FullSpeechError.ENGINE_ERROR)
                     }
@@ -163,6 +179,7 @@ internal class FullSpeechCoordinator(
             }
             worker.postDelayed(work.poll, 100)
         } catch (_: RuntimeException) { fail(work, FullSpeechError.ENGINE_ERROR) }
+        catch (error: Throwable) { cleanup(work); throw error }
     }
     private fun fail(work: Work, error: FullSpeechError) {
         work.session.fail(work.session.token, error)
@@ -177,6 +194,14 @@ internal class FullSpeechCoordinator(
         }
         worker.removeCallbacks(work.poll)
         worker.post {
+            var fatal: Throwable? = null
+            fun safe(action: () -> Boolean): Boolean = try { action() } catch (error: Throwable) {
+                if (error !is RuntimeException) {
+                    val first = fatal
+                    if (first == null) fatal = error else if (first !== error) first.addSuppressed(error)
+                }
+                false
+            }
             val driver = work.driver
             val stopped = driver == null || safe { driver.stop() }
             var released = true
@@ -191,10 +216,10 @@ internal class FullSpeechCoordinator(
                 !work.quarantined && accepted && work.session.snapshot.error != FullSpeechError.CLEANUP_ERROR)
             work.cleaned = true
             main.removeCallbacks(work.watchdog)
+            fatal?.let { throw it }
         }
     }
     private fun unavailable() = AudioRuntime.isBusy() || AudioRuntime.ownership.snapshot.quarantined ||
         InferenceRuntime.isBusy() || InferenceRuntime.isQuarantined()
-    private fun safe(block: () -> Boolean) = try { block() } catch (_: RuntimeException) { false }
     private fun allowed(block: (() -> Boolean)?) = try { block?.invoke() == true } catch (_: RuntimeException) { false }
 }
