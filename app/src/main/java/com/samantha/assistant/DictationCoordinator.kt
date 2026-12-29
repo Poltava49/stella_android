@@ -28,6 +28,12 @@ internal object DictationCoordinator {
     private var nativeBusy = false
     private data class Admission(val gate: InferenceOwnership, val lease: InferenceLease, val publication: PublicationReceipt)
     private val publications = java.util.IdentityHashMap<DictationSession, Admission>()
+    // Deferred runnables retain only this clearable holder, never an immutable proposal.
+    private class ProposalDelivery(var proposal: DictationProposal?,
+        var callback: ((DictationSession, DictationProposal) -> Unit)?) {
+        fun clear() { proposal = null; callback = null }
+    }
+    private val deliveries = java.util.IdentityHashMap<DictationSession, ProposalDelivery>()
     private data class PendingCapture(val session: DictationSession, val owner: Long)
     private var admission: Admission? = null
     private var capturePending: PendingCapture? = null
@@ -71,6 +77,7 @@ internal object DictationCoordinator {
         cleanupSucceeded = true
         candidate?.let {
             if (it.cancel(it.token)) observeCancellation(it, VoiceAdmissionReason.BEGIN_CAPTURE)
+            discard(it)
         }
         candidate = null
         candidateOwner = null
@@ -98,6 +105,7 @@ internal object DictationCoordinator {
 
     @Synchronized
     fun discard(session: DictationSession, traceReason: VoiceAdmissionReason? = null) {
+        deliveries.remove(session)?.clear()
         publications.remove(session)?.let {
             it.gate.authority.revokePublication(it.publication)
             it.gate.authority.closePublication(it.publication)
@@ -240,26 +248,42 @@ internal object DictationCoordinator {
                     releaseIfSettled()
                     callback
                 }
-                val ready = proposal
-                if (ready != null && callback != null) {
+                val delivery = synchronized(this) {
+                    if (publications[session] === held && proposal != null && callback != null && session.canPresent(session.token)) {
+                        ProposalDelivery(proposal, callback).also { deliveries[session] = it }
+                    } else null
+                }
+                proposal = null
+                if (delivery != null) {
                     val posted = main.post {
                         RuntimePublicationLane.deliver(held.gate.authority, held.publication, {
-                            if (session.canPresent(session.token)) callback(session, ready)
-                        }, {
-                            held.gate.authority.closePublication(held.publication)
-                            synchronized(this) { publications.remove(session) }
-                        })
+                            val ready = synchronized(this) {
+                                if (deliveries[session] !== delivery || !session.canPresent(session.token)) {
+                                    delivery.clear()
+                                    null
+                                } else {
+                                    val content = delivery.proposal
+                                    val receiver = delivery.callback
+                                    if (content == null || receiver == null) null else receiver to content
+                                }
+                            }
+                            // Callback begins outside the coordinator and leaf monitors.
+                            if (ready != null) ready.first(session, ready.second)
+                        }, { acknowledgeDelivery(session, held, delivery) })
                     }
-                    if (!posted) {
-                        held.gate.authority.closePublication(held.publication)
-                        synchronized(this) { publications.remove(session) }
-                    }
-                } else {
-                    held.gate.authority.closePublication(held.publication)
-                    synchronized(this) { publications.remove(session) }
-                }
+                    if (!posted) acknowledgeDelivery(session, held, delivery)
+                } else acknowledgeDelivery(session, held, null)
             }
         }
+    }
+
+    private fun acknowledgeDelivery(session: DictationSession, held: Admission, delivery: ProposalDelivery?) {
+        synchronized(this) {
+            delivery?.clear()
+            if (delivery != null && deliveries[session] === delivery) deliveries.remove(session)
+            if (publications[session] === held) publications.remove(session)
+        }
+        held.gate.authority.closePublication(held.publication)
     }
 
     internal fun workerBarrierForTests() { worker.submit {}.get(5, java.util.concurrent.TimeUnit.SECONDS) }
