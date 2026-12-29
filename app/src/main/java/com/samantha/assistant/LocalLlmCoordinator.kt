@@ -29,6 +29,7 @@ internal class LocalLlmCoordinator internal constructor(
     private val source: (Uri) -> Pair<java.io.InputStream, Long?> = { uri -> openModelSource(application, uri) },
     private val inference: InferenceOwnership = InferenceRuntime.ownership,
     private val promptBuilder: (String) -> ByteArray = LocalAnswerPolicy::prompt,
+    private val summaryFinalDeliveryReceiver: ((Runnable) -> Unit)? = null,
 ) {
     internal interface Engine {
         fun create(): Long
@@ -519,7 +520,30 @@ internal class LocalLlmCoordinator internal constructor(
                 request.pendingBytes = current.summaryBytes
                 current.summaryBytes = null
                 request.phase = SummaryPhase.SETTLED_UNDELIVERED
-                main.post { deliverSummary(request) }
+                val delivery = Runnable {
+                    check(Looper.myLooper() === Looper.getMainLooper())
+                    deliverSummary(request)
+                }
+                main.post {
+                    // The posted wrapper runs later on main, outside settlement/admission locks.
+                    try {
+                        val receiver = summaryFinalDeliveryReceiver
+                        if (receiver == null) delivery.run() else receiver(delivery)
+                    } catch (failure: Throwable) {
+                        try {
+                            synchronized(lock) {
+                                if (summaryCurrentLocked(request) && request.phase == SummaryPhase.SETTLED_UNDELIVERED) {
+                                    withdrawSummaryLocked(request)
+                                }
+                            }
+                        } catch (cleanup: Throwable) {
+                            if (cleanup !== failure) failure.addSuppressed(cleanup)
+                        } finally {
+                            // Even a cleanup failure must not mask the receiver's original throwable.
+                            throw failure
+                        }
+                    }
+                }
             }
         }
     }
