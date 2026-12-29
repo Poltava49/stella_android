@@ -75,6 +75,17 @@ private class FocusObservation78 : Application.ActivityLifecycleCallbacks {
             "event=$event call=$number instance=${activity?.let { System.identityHashCode(it) } ?: 0} outcome=$outcome$timing$snapshot")
         return number
     }
+    fun <T> withAfter(event: Event, call: Int = 0, action: () -> T): T {
+        var primary: Throwable? = null
+        try { return action() } catch (failure: Throwable) { primary = failure; throw failure }
+        finally {
+            try { record(event, outcome = if (primary == null) "OK" else "ERROR", call = call) }
+            catch (failure: Throwable) {
+                if (primary == null) throw failure
+                if (failure !== primary) primary.addSuppressed(failure)
+            }
+        }
+    }
     @Synchronized fun summary(outcome: String) {
         val counters = Event.entries.joinToString(",") { "$it=${counts[it.ordinal]}" }
         android.util.Log.i("SyntheticFocus78", "seq=${emitted + 1} t=${android.os.SystemClock.elapsedRealtime()} " +
@@ -135,23 +146,20 @@ class VoiceSearchUiIndependentTest {
             app.registerActivityLifecycleCallbacks(trace)
             traceRegistered = true
             trace.record(FocusObservation78.Event.LAUNCH_BEFORE)
-            var launched = false
-            val scenario = try {
-                ActivityScenario.launch(VoiceInputActivity::class.java).also { launched = true }
-            } finally { trace.record(FocusObservation78.Event.LAUNCH_AFTER, outcome = if (launched) "OK" else "ERROR") }
+            val scenario = trace.withAfter(FocusObservation78.Event.LAUNCH_AFTER) {
+                ActivityScenario.launch(VoiceInputActivity::class.java)
+            }
             return scenario.use {
                 webEventually {
                     var focused = false
                     val call = trace.record(FocusObservation78.Event.FOCUS_CALL_BEFORE)
-                    var returned = false
-                    try {
+                    trace.withAfter(FocusObservation78.Event.FOCUS_CALL_AFTER, call) {
                         scenario.onActivity { a ->
                             val start = trace.callbackStart()
                             focused = a.hasWindowFocus()
                             trace.record(FocusObservation78.Event.FOCUS_CALL_INSIDE, a, focused, start, call = call)
                         }
-                        returned = true
-                    } finally { trace.record(FocusObservation78.Event.FOCUS_CALL_AFTER, outcome = if (returned) "OK" else "ERROR", call = call) }
+                    }
                     focused
                 }
                 action(scenario)
