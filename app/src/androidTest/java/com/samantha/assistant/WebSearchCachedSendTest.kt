@@ -83,7 +83,7 @@ class WebSearchCachedSendTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
-                    val layout = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                    val layout = LinearLayout(activity).apply { id = R.id.os1_root; orientation = LinearLayout.VERTICAL }
                     activity.setContentView(layout)
                     val access = { cached.get() && lease.isValid }
                     controls = FullSpeechControls(activity, layout, "web-search-result",
@@ -105,8 +105,12 @@ class WebSearchCachedSendTest {
                 scenario.onActivity { it.findViewById<Button>(R.id.full_speech_read).performClick() }
                 instrumentation.waitForIdleSync()
                 assertEquals(0, factories.get())
-                UiDevice.getInstance(instrumentation).findObject(By.res(instrumentation.targetContext.packageName,
-                    "full_speech_consent_confirm")).click()
+                val device = UiDevice.getInstance(instrumentation)
+                val positive = By.res(instrumentation.targetContext.packageName, "full_speech_consent_confirm")
+                assertTrue("Actual same-window consent must be visible", device.wait(
+                    androidx.test.uiautomator.Until.hasObject(positive), 15000))
+                assertEquals("Visible consent has not constructed the driver", 0, factories.get())
+                device.findObject(positive).click()
                 assertTrue("Second final route query reached", driver.finalRoute.await(5, TimeUnit.SECONDS))
                 Handler(Looper.getMainLooper()).post {
                     try { coordinator.cancel(session) } finally { callbackDone.countDown() }
