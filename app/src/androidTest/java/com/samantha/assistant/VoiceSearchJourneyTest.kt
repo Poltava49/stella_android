@@ -81,6 +81,51 @@ class VoiceSearchJourneyTest {
             temporary.delete()
         }
     }
+    private fun captureVisible(scenario: ActivityScenario<VoiceInputActivity>, name: String, anchor: Int) {
+        // Layout and scrolling must finish on the instrumentation thread before drawing on main.
+        UiTestViewport.reveal(anchor)
+        instrumentation.waitForIdleSync()
+        scenario.onActivity { activity ->
+            val view = activity.findViewById<View>(anchor)
+            val visible = android.graphics.Rect()
+            assertTrue("Relevant control must be visible in the capture", view.getGlobalVisibleRect(visible))
+            assertTrue(visible.width() > 0 && visible.height() > 0)
+            val related = if (anchor == R.id.web_confirm) R.id.web_review_query else R.id.voice_search_argument
+            assertTrue("Relevant query/argument must share the captured viewport",
+                activity.findViewById<View>(related).getGlobalVisibleRect(android.graphics.Rect()))
+            capture(activity, name)
+        }
+    }
+    private fun captureResults(scenario: ActivityScenario<VoiceInputActivity>) {
+        UiTestViewport.reveal(R.id.web_results)
+        webEventually {
+            var laidOut = false
+            scenario.onActivity { activity ->
+                val read = descendants(activity.window.decorView).filterIsInstance<Button>().single {
+                    it.text.toString() == activity.getString(R.string.web_read_source)
+                }
+                if (read.isLaidOut && read.width > 0 && read.height > 0) {
+                    read.requestRectangleOnScreen(android.graphics.Rect(0, 0, read.width, read.height), true)
+                    laidOut = true
+                }
+            }
+            laidOut
+        }
+        instrumentation.waitForIdleSync()
+        scenario.onActivity { activity ->
+            val read = descendants(activity.window.decorView).filterIsInstance<Button>().single {
+                it.text.toString() == activity.getString(R.string.web_read_source)
+            }
+            assertTrue(read.getGlobalVisibleRect(android.graphics.Rect()))
+            for (text in listOf("Источник", "https://example.com/source", "Синтетический фрагмент")) {
+                assertTrue("Result text must share the read-button viewport: $text",
+                    descendants(activity.window.decorView).filterIsInstance<TextView>().any {
+                        it.text.contains(text) && it.getGlobalVisibleRect(android.graphics.Rect())
+                    })
+            }
+            capture(activity, "voice-search-results.png")
+        }
+    }
     private fun descendants(view: View): List<View> = listOf(view) +
         if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
     private fun proposal(host: VoiceInputActivity) {
@@ -119,9 +164,9 @@ class VoiceSearchJourneyTest {
                     proposal(host)
                     retainedImport = host.findViewById(R.id.voice_search_import)
                     assertEquals("", host.findViewById<EditText>(R.id.web_query).text.toString())
-                    capture(host, "voice-search-import.png")
-                    retainedImport.performClick()
                 }
+                captureVisible(scenario, "voice-search-import.png", R.id.voice_search_import)
+                scenario.onActivity { retainedImport.performClick() }
                 webEventually { webMain { !coordinator.state().busy } }
                 scenario.onActivity { host -> host.findViewById<EditText>(R.id.web_query).setText("Показанный запрос"); host.findViewById<Button>(R.id.web_review).performClick() }
                 assertEquals(0, requests.get())
@@ -131,12 +176,12 @@ class VoiceSearchJourneyTest {
                     host.findViewById<EditText>(R.id.web_query).setText("Показанный запрос")
                     host.findViewById<Button>(R.id.web_review).performClick()
                     assertEquals("Показанный запрос", host.findViewById<TextView>(R.id.web_review_query).text.toString())
-                    capture(host, "voice-search-review.png")
-                    host.findViewById<Button>(R.id.web_confirm).performClick()
                 }
+                captureVisible(scenario, "voice-search-review.png", R.id.web_confirm)
+                scenario.onActivity { it.findViewById<Button>(R.id.web_confirm).performClick() }
                 webEventually { requests.get() == 1 && webMain { !coordinator.state().busy } }
+                captureResults(scenario)
                 scenario.onActivity { host ->
-                    capture(host, "voice-search-results.png")
                     descendants(host.window.decorView).filterIsInstance<Button>().single {
                         it.text.toString() == host.getString(R.string.web_read_source)
                     }.performClick()
