@@ -126,7 +126,7 @@
           "sha256": "24899d722bd406ac207217c49f9ac30a8e3f202726f8ed0c4cdf3cd1dc3186c4"
         }
       ],
-      "all_production_differences_from_main": [
+      "production_kotlin_java_differences_from_main": [
         "app/src/main/java/com/samantha/assistant/AudioDiagnosticService.kt",
         "app/src/main/java/com/samantha/assistant/AudioRuntime.kt",
         "app/src/main/java/com/samantha/assistant/DictationCoordinator.kt",
@@ -194,7 +194,7 @@
           "sha256": "3a0ce3caa77f3c6e3fe7dc00a2d7aedece60c75d34b21e48cf49f08ecafe3c8e"
         }
       ],
-      "all_production_differences_from_main": [
+      "production_kotlin_java_differences_from_main": [
         "app/src/main/java/com/samantha/assistant/AndroidCaptureCallbackPlatform.kt",
         "app/src/main/java/com/samantha/assistant/AndroidCaptureRouteBackend.kt",
         "app/src/main/java/com/samantha/assistant/AndroidRecorderDriver.kt",
@@ -247,7 +247,7 @@
           "sha256": "597373ff9d432784de426b7dfab4c7bf77831cb8102b324214b3e673f67412a9"
         }
       ],
-      "all_production_differences_from_main": [
+      "production_kotlin_java_differences_from_main": [
         "app/src/main/java/com/samantha/assistant/AndroidCaptureRouteBackend.kt",
         "app/src/main/java/com/samantha/assistant/AndroidRecorderDriver.kt",
         "app/src/main/java/com/samantha/assistant/AudioDiagnosticService.kt",
