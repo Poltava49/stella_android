@@ -612,3 +612,10 @@ focus/config setup устойчиво до timeout; полный proof; foreign/
 failed setup/IN_CALL/unknown; actual same-port new epoch denial; routes delay1000/1001.
 До dependent code отдельный P и independent exact S/P acceptance. Writer себя не принимает.
 Build/runtime grant отсутствует; hardware и foreign VoIP detection limits остаются OPEN.
+
+Source slicing S0.5: canonical developer asr59_provenance может подготовить ONLY
+app/src/main/java/com/samantha/assistant/WakeCoordinator.kt как implementation helper
+в отдельном worktree после independent exact S/P acceptance и ROOT code grant.
+ROOT остаётся sole integrator coordinator и владельцем declarations/Application/Manifest/
+VoiceInputActivity target seam. Helper не меняет эти файлы и не интегрирует себя; canonical
+roles не меняются. Перекрывающий coordinator diff ROOT принимает/интегрирует отдельно.
