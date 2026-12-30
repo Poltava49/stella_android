@@ -74,10 +74,14 @@ class TinyAsrModelAssetsIndependentTest {
         root { r ->
             val real = assets(); val opened = mutableListOf<String>()
             val source = TinyAsrAssetSource { name -> opened += name
-                when (name) { "manifest.json" -> real.open(name); "asr.tzf" -> ByteArrayInputStream(byteArrayOf(0))
+                when (name) {
+                    "manifest.json", ".tinyasr-owned-v1", "ready.json" -> real.open(name)
+                    "asr.tzf" -> ByteArrayInputStream(byteArrayOf(0))
                     else -> throw AssertionError("Later asset after truncated ASR") } }
             refused { TinyAsrModelAssets(r, source, Io()).prepare { false } }
-            assertEquals(listOf("manifest.json", "asr.tzf"), opened); noCurrent(r)
+            assertEquals(1, opened.count { it == "manifest.json" })
+            assertEquals(listOf("asr.tzf"), opened.filter { it == "asr.tzf" || it == "vad.onnx" })
+            assertEquals("asr.tzf", opened.last()); noCurrent(r)
         }
     }
     @Test fun initialCancellationAndExactSpaceMinusOneNeverCopy() {
