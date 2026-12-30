@@ -5,6 +5,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import com.samantha.core.RouteSelection
+import com.samantha.core.UseAttempt
 import com.samantha.core.UseCompletion
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -16,6 +17,7 @@ internal class WakeCaptureAdapter(
     private val identity: StreamIdentity,
     private val fence: StreamFence,
     private val owner: Long,
+    private val generation: Long,
     private val selection: RouteSelection,
     private val factory: CaptureBackendFactory,
     private val queue: WakeStreamQueue,
@@ -56,15 +58,49 @@ internal class WakeCaptureAdapter(
     private var cleanupResult: Cleanup? = null
     private val failures = ArrayList<Throwable>()
     @Volatile private var latest: Observation? = null
+    private val communicationLock = Any()
+    @Volatile private var communication: WakeOwnCommunicationObservation? = null
 
     init {
+        require(generation > 0)
+        require(owner > 0)
         require(identity === fence.identity)
         require(audio === AudioRuntime.handler)
         require(audio.looper !== control.looper)
     }
 
     /** Immutable raw reports only; no snapshot grants execution or physical pairing. */
-    fun snapshot(): Observation? = latest
+    fun snapshot(): Observation? = if (live()) latest else null
+
+    /** The immutable ledger reports only this incarnation's actual operations. */
+    fun communicationSnapshot(): WakeOwnCommunicationObservation? {
+        val observed = communication ?: return null
+        if (live()) return observed
+        return observed.copy(stage = if (stopping.get()) WakeOwnModeStage.STOPPING
+            else WakeOwnModeStage.FAILED, modeSetConfirmed = false, focusGranted = false,
+            inFlight = null, capture = null)
+    }
+
+    private fun publishCommunication(
+        stage: WakeOwnModeStage? = null,
+        inFlight: UseAttempt? = null,
+        capture: Observation? = latest,
+        modeConfirmed: Boolean? = null,
+        focusGranted: Boolean? = null,
+    ) = synchronized(communicationLock) {
+        val previous = communication
+        val nextStage = stage ?: previous?.stage ?: return@synchronized
+        // A late return on audio must not resurrect a proof revoked by control.
+        if (stopping.get() || fence.revoked) return@synchronized
+        communication = WakeOwnCommunicationObservation(generation, owner, identity, fence,
+            selection, nextStage, modeConfirmed ?: previous?.modeSetConfirmed ?: false,
+            focusGranted ?: previous?.focusGranted ?: false, inFlight, capture)
+    }
+
+    private fun revokeCommunication(stage: WakeOwnModeStage) = synchronized(communicationLock) {
+        communication = communication?.copy(stage = stage, modeSetConfirmed = false,
+            focusGranted = false, inFlight = null, capture = null)
+    }
 
     private fun onAudio() {
         check(Looper.myLooper() === audio.looper) { "Wake capture requires its audio lane" }
@@ -74,17 +110,33 @@ internal class WakeCaptureAdapter(
         AudioRuntime.ownership.canExecute(owner)
 
     /** Install every returned handle in its ledger before finishUse observes revocation. */
-    private fun <T> operation(action: () -> T): T {
+    private fun <T> operation(
+        stage: WakeOwnModeStage? = null,
+        onCurrent: () -> Unit = {},
+        action: () -> T,
+    ): T {
         check(live()) { "Wake audio access revoked" }
         val attempt = AudioRuntime.ownership.beginUse(owner)
             ?: throw IllegalStateException("Wake audio admission denied")
         var primary: Throwable? = null
         operationDepth++
-        try { return action() }
+        try {
+            publishCommunication(stage = stage, inFlight = attempt)
+            return action()
+        }
         catch (error: Throwable) { primary = error; throw error }
         finally {
-            val completion = try { AudioRuntime.ownership.finishUse(attempt) }
-                finally { operationDepth-- }
+            var completion: UseCompletion? = null
+            try { completion = AudioRuntime.ownership.finishUse(attempt) }
+            finally {
+                operationDepth--
+                if (primary != null || completion != UseCompletion.CURRENT || !live()) {
+                    revokeCommunication(WakeOwnModeStage.FAILED)
+                } else {
+                    onCurrent()
+                    publishCommunication()
+                }
+            }
             if (primary == null && (completion != UseCompletion.CURRENT || !live())) {
                 throw IllegalStateException("Wake audio operation revoked")
             }
@@ -105,6 +157,7 @@ internal class WakeCaptureAdapter(
         onAudio()
         remember(error)
         stopping.set(true)
+        revokeCommunication(WakeOwnModeStage.FAILED)
         fence.revoke()
         latest = null
         audio.removeCallbacks(poll)
@@ -135,14 +188,19 @@ internal class WakeCaptureAdapter(
             val selected = outputs.singleOrNull { it.id == selection.output.id && it.sink }
                 ?: throw IllegalStateException("Selected wake output unavailable")
             operation { previousMode = own.mode() }
-            operation { modeAttempted = true; own.setMode(AudioManager.MODE_IN_COMMUNICATION) }
-            check(operation {
+            check(previousMode == AudioManager.MODE_NORMAL) { "Wake initial audio mode interrupted" }
+            operation(stage = WakeOwnModeStage.MODE_SETTING, onCurrent = {
+                publishCommunication(stage = WakeOwnModeStage.MODE_CONFIRMED, modeConfirmed = true)
+            }) { modeAttempted = true; own.setMode(AudioManager.MODE_IN_COMMUNICATION) }
+            operation(stage = WakeOwnModeStage.FOCUS_REQUESTING, onCurrent = {
+                publishCommunication(stage = WakeOwnModeStage.CAPTURE_STARTING, focusGranted = true)
+            }) {
                 focusAttempted = true
-                own.requestFocus { change ->
+                check(own.requestFocus { change ->
                     onAudio()
                     if (change < 0 && live()) fail(IllegalStateException("Wake audio focus lost"))
-                }
-            }) { "Wake audio focus denied" }
+                }) { "Wake audio focus denied" }
+            }
             operation {
                 devicesAttempted = true
                 own.registerDevices {
@@ -173,6 +231,7 @@ internal class WakeCaptureAdapter(
             operation { active.construct(maxOf(minimum, 3200)) }
             check(operation { active.initialized() }) { "Wake recorder not initialized" }
             operation { active.start() }
+            publishCommunication(stage = WakeOwnModeStage.PROBING)
             scheduleObservation()
         } catch (error: Throwable) { fail(error) }
     }
@@ -187,13 +246,41 @@ internal class WakeCaptureAdapter(
         val configuration = operation { active.ownConfiguration() }
         val input = operation { active.routedInput() }
         val output = operation { own.communicationOutput() }
-        val configurations = operation { own.activeConfigurations().toList() }
+        val configurations = operation {
+            java.util.Collections.unmodifiableList(ArrayList(own.activeConfigurations()))
+        }
         val end = clock()
         check(end >= begin)
         val observation = Observation(begin, end, recording, sessionId, configuration,
             input, output, configurations)
+        check(live()) { "Wake capture observation revoked" }
+        val config = observation.configuration
+        // Missing initial reports may be probed within the coordinator's unchanged setup budget.
+        // Known contradictions fail immediately; confirmed capture never falls back to setup.
+        check(config == null || (!config.silenced && config.sessionId == sessionId)) {
+            "Wake capture configuration invalid"
+        }
+        check(input == null || (input.source && input.id == selection.input.id)) {
+            "Wake capture input changed"
+        }
+        check(output == null || (output.sink && output.id == selection.output.id)) {
+            "Wake capture output changed"
+        }
+        check(config?.input == null || input == null || config.input == input) {
+            "Wake capture configuration route conflict"
+        }
+        check(configurations.none { it.sessionId == sessionId && it != config }) {
+            "Wake capture active configuration conflict"
+        }
+        val full = recording && sessionId > 0 && config != null && config.input != null &&
+            input != null && config.input == input && output != null
+        check(full || communication?.stage != WakeOwnModeStage.CONFIRMED) {
+            "Wake confirmed capture report lost"
+        }
         latest = observation
-        postControl { onObservation(observation) }
+        publishCommunication(stage = if (full) WakeOwnModeStage.CONFIRMED
+            else WakeOwnModeStage.PROBING, capture = observation)
+        postControl { if (live()) onObservation(observation) }
         return observation
     }
 
@@ -258,6 +345,7 @@ internal class WakeCaptureAdapter(
     /** Caller revokes immediately, then audio FIFO orders cleanup behind any held read/acquisition. */
     fun requestStop(onComplete: (Cleanup) -> Unit): Boolean {
         stopping.set(true)
+        revokeCommunication(WakeOwnModeStage.STOPPING)
         fence.revoke()
         latest = null
         return try {
@@ -274,6 +362,7 @@ internal class WakeCaptureAdapter(
         check(operationDepth == 0) { "Wake operation still in flight" }
         cleanupResult?.let { return it }
         stopping.set(true)
+        revokeCommunication(WakeOwnModeStage.STOPPING)
         fence.revoke()
         latest = null
         audio.removeCallbacks(poll)
