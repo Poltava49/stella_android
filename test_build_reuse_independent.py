@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 from typing import Any, Iterator
 import unittest
+import urllib.request
 from unittest.mock import patch
 
 from tools import prepare_llm_assets as assets
@@ -101,7 +102,8 @@ def comparison_bounds(
                 not publishing
                 and isinstance(path, (str, bytes, os.PathLike))
                 and (
-                    Path(path) == destination or Path(path).is_relative_to(destination)
+                    Path(os.fsdecode(path)) == destination
+                    or Path(os.fsdecode(path)).is_relative_to(destination)
                 )
             )
 
@@ -156,7 +158,7 @@ def comparison_bounds(
         handle = original_open(path, *args, **kwargs)
         if publishing or not isinstance(path, (str, bytes, os.PathLike)):
             return handle
-        item = Path(path)
+        item = Path(os.fsdecode(path))
         if not item.is_relative_to(destination):
             return handle
         relative = str(item.relative_to(destination))
@@ -320,7 +322,7 @@ class BuildReuseIndependentTest(unittest.TestCase):
                 before = inventory(source), inventory(tests), inventory(cache)
                 with (
                     patch.object(
-                        assets.urllib.request,
+                        urllib.request,
                         "urlopen",
                         side_effect=AssertionError("network prohibited"),
                     ) as network,
@@ -644,7 +646,7 @@ class BuildReuseIndependentTest(unittest.TestCase):
 
         with (
             patch.object(
-                assets.urllib.request,
+                urllib.request,
                 "urlopen",
                 side_effect=AssertionError("network prohibited"),
             ) as network,
