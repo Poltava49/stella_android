@@ -41,23 +41,34 @@ class TinyAsrWakeDriverIndependentTest {
 
     @Test
     fun invalidBoundsAndSampleRatesDoNotReachCalls() {
-        val calls = FakeCalls()
-        val driver = TinyAsrWakeDriver(calls)
-        val model = driver.createModel(File("/verified-pair"))
         for (rate in listOf(0f, 8000f, 16001f, Float.NaN, Float.POSITIVE_INFINITY)) {
+            val calls = FakeCalls()
+            val driver = TinyAsrWakeDriver(calls)
+            val model = driver.createModel(File("/verified-pair"))
             denied { driver.createRecognizer(model, rate) }
+            assertEquals(listOf("load"), calls.order)
+            driver.closeModel(model)
         }
-        assertEquals(listOf("load"), calls.order)
-        val session = driver.createRecognizer(model, 16000f)
-        for (count in listOf(Int.MIN_VALUE, -2, 0, 1, 3, 3201, 3202, Int.MAX_VALUE)) {
-            denied { driver.accept(session, ByteArray(3202), count) }
+        val invalidInputs = listOf(
+            ByteArray(3202) to Int.MIN_VALUE, ByteArray(3202) to -2,
+            ByteArray(3202) to 0, ByteArray(3202) to 1, ByteArray(3202) to 3,
+            ByteArray(3202) to 3201, ByteArray(3202) to 3202,
+            ByteArray(3202) to Int.MAX_VALUE, ByteArray(2) to 4,
+        )
+        for ((pcm, count) in invalidInputs) {
+            val f = Fixture()
+            denied { f.driver.accept(f.session, pcm, count) }
+            denied { f.driver.result(f.session) }
+            assertEquals(listOf("load", "new"), f.calls.order)
+            f.close()
         }
-        denied { driver.accept(session, ByteArray(2), 4) }
-        assertEquals(listOf("load", "new"), calls.order)
-        calls.enqueue("[]")
-        assertFalse(driver.accept(session, byteArrayOf(1, 2), 2))
-        driver.closeRecognizer(session)
-        driver.closeModel(model)
+        // Valid lower boundary is a separate live session, never recovery after failure.
+        val valid = Fixture()
+        assertFalse(valid.push("[]"))
+        assertEquals(2, valid.calls.count)
+        assertEquals(neutral, valid.driver.result(valid.session))
+        valid.assertWiped()
+        valid.close()
     }
 
     @Test
@@ -188,11 +199,12 @@ class TinyAsrWakeDriverIndependentTest {
         failure { f.driver.accept(f.session, pcm, 2) }
         assertTrue(wire.all { it == 0.toByte() })
         assertArrayEquals(byteArrayOf(5, 6), pcm)
-        assertEquals(neutral, f.driver.result(f.session))
-        // Native handles remain outer-owned until explicit cleanup.
+        denied { f.driver.result(f.session) }
+        // S106 failure logically revokes this session. Native handles stay outer-owned.
         assertEquals(listOf("load", "new", "push"), f.calls.order)
-        failure { f.push(batch(commit("саманта"), eou())) }
-        assertEquals(neutral, f.driver.result(f.session))
+        denied { f.push(batch(commit("саманта"), eou())) }
+        denied { f.driver.result(f.session) }
+        assertEquals(listOf("load", "new", "push"), f.calls.order)
         f.assertWiped()
         f.close()
     }
@@ -202,7 +214,9 @@ class TinyAsrWakeDriverIndependentTest {
         val f = Fixture()
         val oversizedPartial = """{"type":"partial","open":[],"tail":[${word("x".repeat(4097))}]}"""
         failure { f.push(batch(commit("саманта"), eou(), oversizedPartial)) }
-        assertEquals(neutral, f.driver.result(f.session))
+        denied { f.driver.result(f.session) }
+        denied { f.push("[]") }
+        assertEquals(listOf("load", "new", "push"), f.calls.order)
         f.assertWiped()
         f.close()
     }
@@ -213,7 +227,9 @@ class TinyAsrWakeDriverIndependentTest {
             val f = Fixture()
             assertFalse(f.push(batch(commit(part))))
             failure { f.push(batch(commit(part))) } // separator makes total >4096 UTF8
-            assertEquals(neutral, f.driver.result(f.session))
+            denied { f.driver.result(f.session) }
+            denied { f.push("[]") }
+            assertEquals(listOf("load", "new", "push", "push"), f.calls.order)
             f.assertWiped()
             f.close()
         }
@@ -237,7 +253,10 @@ class TinyAsrWakeDriverIndependentTest {
             val pcm = byteArrayOf(4, 5)
             assertSame(original, failure { driver.accept(session, pcm, 2) })
             assertArrayEquals(byteArrayOf(4, 5), pcm)
-            assertEquals(neutral, driver.result(session))
+            denied { driver.result(session) }
+            val failedOrder = calls.order.toList()
+            denied { driver.accept(session, pcm, 2) }
+            assertEquals(failedOrder, calls.order)
             assertFalse(calls.order.contains("sessionFree"))
             assertFalse(calls.order.contains("modelsFree"))
             driver.closeRecognizer(session)
