@@ -18,6 +18,7 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
     private val policy = Policy(::now)
     @Volatile private var published = policy.snapshot
     @Volatile private var current: Run? = null
+    @Volatile private var handoff: Run? = null
     @Volatile private var requestPending = false
     private var requestCounter = 0L
     private val routeOwner: RouteOwner
@@ -52,7 +53,9 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
         var audioReleased = false
         var decoderReleased = false
         var cleanupFinished = false
-        var matched = false
+        @Volatile var matched = false
+        @Volatile var handoffCancelled = false
+        @Volatile var ownHostShutdown = false
         private val monitor = Any()
         private val failures = ArrayList<Throwable>()
         fun remember(failure: Throwable) = synchronized(monitor) {
@@ -102,6 +105,7 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
             return WakeEnableResult.DENIED
         val requestedAt = try { now() } catch (_: RuntimeException) { return WakeEnableResult.DENIED }
         if (requestCounter == Long.MAX_VALUE) return WakeEnableResult.DENIED
+        handoff?.let { revokeHandoff(it, selection) }
         val id = ++requestCounter
         requestPending = true
         if (!postControl(null) { admit(id, requestedAt, selection) }) {
@@ -112,18 +116,33 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
     }
     fun stopFromUi(expectedGeneration: Long) {
         onMain()
-        val run = current ?: return
-        if (run.generation != expectedGeneration) return
+        val run = current?.takeIf { it.generation == expectedGeneration }
+            ?: handoff?.takeIf { it.generation == expectedGeneration } ?: return
+        revokeHandoff(run)
         run.fence.revoke()
-        postControl(run) { stop(run, Policy.Event.Stop(run.start.session)) }
+        if (current === run && !run.cleanupFinished)
+            postControl(run) { stop(run, Policy.Event.Stop(run.start.session)) }
+    }
+    fun stopForMemory() {
+        onMain()
+        val pending = handoff
+        val active = current
+        if (pending != null) revokeHandoff(pending)
+        if (active != null) {
+            revokeHandoff(active)
+            active.fence.revoke()
+            if (!active.cleanupFinished)
+                postControl(active) { stop(active, Policy.Event.Stop(active.start.session)) }
+        }
     }
     fun serviceStarted(requestId: Long, host: WakeServiceHost) {
         onMain()
-        val run = current ?: return
-        if (run.requestId != requestId) return
+        val run = current
+        if (run == null || run.requestId != requestId) { rejectHost(host); return }
         postControl(run) {
             if (!live(run) || run.host != null || !access(run).valid || now() - run.requestedAt > 3000) {
                 if (current === run && run.host == null) stop(run, Policy.Event.StartFailed(run.start))
+                postMain(run) { rejectHost(host) }
                 return@postControl
             }
             run.host = host
@@ -145,19 +164,32 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
             }
         }
     }
+    private fun rejectHost(host: WakeServiceHost) {
+        onMain()
+        if (current?.host === host || handoff?.let { it.host === host && !it.ownHostShutdown } == true) return
+        try { host.stopForegroundAndSelf() }
+        catch (failure: Throwable) {
+            RuntimeAdmission.requestQuarantineUnknown()
+            if (failure is Error) throw failure
+        }
+    }
     fun serviceStop(stopId: Long, host: WakeServiceHost) {
         onMain()
-        val run = current ?: return
-        if (run.generation != stopId || run.host !== host) return
+        val run = current?.takeIf { it.generation == stopId && it.host === host }
+            ?: handoff?.takeIf { it.generation == stopId && it.host === host } ?: return
+        revokeHandoff(run)
         run.fence.revoke()
-        postControl(run) { stop(run, Policy.Event.Stop(run.start.session)) }
+        if (current === run && !run.cleanupFinished)
+            postControl(run) { stop(run, Policy.Event.Stop(run.start.session)) }
     }
     fun serviceDestroyed(host: WakeServiceHost) {
         onMain()
-        val run = current ?: return
-        if (run.host !== host || run.cleanupFinished) return
+        val run = current?.takeIf { it.host === host } ?: handoff?.takeIf { it.host === host } ?: return
+        if (run.ownHostShutdown) return
+        revokeHandoff(run)
         run.fence.revoke()
-        postControl(run) { stop(run, Policy.Event.Stop(run.start.session)) }
+        if (current === run && !run.cleanupFinished)
+            postControl(run) { stop(run, Policy.Event.Stop(run.start.session)) }
     }
     fun tick() { onControl(); heartbeat() }
     private fun publish() {
@@ -228,7 +260,7 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
                         postControl(run) { if (identity === run.identity) stop(run, Policy.Event.Stop(run.start.session)) }
                 }, observations)
             run.queue = queue
-            val guard = OwnedWakeStreamGuard(run.identity, run.fence, gate, lease, checks)
+            val guard = timedGuard(run, OwnedWakeStreamGuard(run.identity, run.fence, gate, lease, checks))
             run.worker = OwnedWakeStreamFactory(run.identity, run.fence, ports.native, guard, observations, checks)
                 .reserveWorker(lanes.decoder)
             val capture = WakeCaptureAdapter(context, lanes.audio, lanes.control, run.identity, run.fence,
@@ -251,6 +283,25 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
                 } catch (failure: Throwable) { failFromAny(run, failure) }
             }
         } catch (failure: Throwable) { failFromAny(run, failure) }
+    }
+    /** One retained deadline per actual native operation, including each constructor. */
+    private fun timedGuard(run: Run, delegate: WakeStreamGuard) = object : WakeStreamGuard {
+        override fun begin(call: StreamCall): UseAttempt? {
+            val attempt = delegate.begin(call) ?: return null
+            try { run.nativeCallDeadline = deadline(now(), 5000) }
+            catch (failure: Throwable) {
+                try { delegate.finish(attempt) } catch (cleanup: Throwable) { run.remember(cleanup) }
+                throw failure
+            }
+            return attempt
+        }
+        override fun finish(attempt: UseAttempt): UseCompletion {
+            try {
+                val result = delegate.finish(attempt)
+                checkNativeReturn(run)
+                return result
+            } finally { run.nativeCallDeadline = null }
+        }
     }
     private data class Access(val facts: WakeAccessFacts, val valid: Boolean,
         val routeReady: Boolean, val mode: WakeModeClassification, val observedNow: Long)
@@ -383,16 +434,10 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
                     val block = queue.take(run.identity) ?: break
                     var matched = false
                     try {
-                        run.nativeCallDeadline = deadline(now(), 5000)
                         val complete = worker.accept(block.bytes, block.byteCount)
-                        checkNativeReturn(run)
-                        run.nativeCallDeadline = null
                         if (complete) {
-                            run.nativeCallDeadline = deadline(now(), 5000)
                             val result = worker.result()
-                            checkNativeReturn(run)
                             val parsed = WakeResultParser.parse(result)
-                            run.nativeCallDeadline = null
                             matched = parsed is WakeResultParser.Parsed &&
                                 parsed.text.trim().lowercase(Locale.ROOT) == "саманта" &&
                                 checks(run).permits(run.identity, StreamBoundary.PUBLICATION)
@@ -409,19 +454,22 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
     }
     private fun match(run: Run) {
         onControl()
-        if (!live(run) || run.matched || policy.snapshot.phase != Policy.Phase.LISTENING) return
+        if (!live(run) || run.matched || run.handoffCancelled || policy.snapshot.phase != Policy.Phase.LISTENING) return
         val facts = access(run)
         if (!facts.valid || !facts.routeReady || facts.mode == WakeModeClassification.OWN_STARTING) {
             stop(run, Policy.Event.Stop(run.start.session)); return
         }
+        if (!live(run) || run.handoffCancelled) return
         run.matched = true
         val ceiling = if (facts.facts.foreground == Policy.Foreground.RESUMED &&
             facts.facts.lock == Policy.Lock.UNLOCKED && facts.facts.screen == Policy.Screen.INTERACTIVE)
             WakeInvocationPolicy.Ceiling.FOREGROUND_AUTO_CAPTURE else WakeInvocationPolicy.Ceiling.NOTIFICATION_ONLY
-        val handoffDeadline = deadline(facts.observedNow, 5000)
+        val handoffDeadline = deadline(facts.observedNow, 10000)
         postMain(run) {
-            invocationBridge.recordMatch(run.generation, ceiling, run.selection)
-            scheduleHandoffTick(run.generation, handoffDeadline)
+            if (!run.handoffCancelled && selections.isCurrent(run.selection)) {
+                invocationBridge.recordMatch(run.generation, ceiling, run.selection)
+                scheduleHandoffTick(run.generation, handoffDeadline)
+            } else invocationBridge.revoke(run.generation)
         }
         stop(run, Policy.Event.Match(run.start.session))
     }
@@ -433,31 +481,51 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
         }
     }
     private fun scheduleHandoffTick(generation: Long, limit: Long) {
-        val posted = lanes.main.postDelayed({
+        var failure: Throwable? = null
+        val posted = try { lanes.main.postDelayed({
             try {
                 invocationBridge.tick()
                 val next = current
                 if ((next == null || next.generation == generation) && now() < limit)
                     scheduleHandoffTick(generation, limit)
-            } catch (failure: Throwable) {
-                invocationBridge.revoke(generation)
-                RuntimeAdmission.requestQuarantineUnknown()
-                if (failure is Error) throw failure
-            }
-        }, 250)
-        if (!posted) RuntimeAdmission.requestQuarantineUnknown()
+                else handoff?.takeIf { it.generation == generation }?.let { revokeHandoff(it) }
+            } catch (problem: Throwable) { schedulerHandoffFailure(generation, problem) }
+        }, 250) } catch (problem: Throwable) { failure = problem; false }
+        if (!posted) schedulerHandoffFailure(generation, failure)
+    }
+    private fun schedulerHandoffFailure(generation: Long, failure: Throwable?) {
+        onMain()
+        val run = current?.takeIf { it.generation == generation }
+            ?: handoff?.takeIf { it.generation == generation }
+        if (run != null) {
+            revokeHandoff(run)
+            if (failure != null) run.remember(failure)
+            quarantine(run)
+            if (current === run && !run.cleanupFinished)
+                postControl(run) { stop(run, Policy.Event.Stop(run.start.session)) }
+        } else {
+            invocationBridge.revoke(generation)
+            RuntimeAdmission.requestQuarantineUnknown()
+        }
+        if (failure is Error) throw failure
     }
     private fun scheduleHeartbeat(run: Run) {
+        var failure: Throwable? = null
         val posted = try { lanes.control.postDelayed({
             if (current === run && !run.cleanupFinished) {
-                try { heartbeat() } catch (failure: Throwable) {
-                    if (failure is Error && run.cleanupStarted) { quarantine(run); throw failure }
-                    failFromAny(run, failure)
+                try { heartbeat() } catch (problem: Throwable) {
+                    if (problem is Error && run.cleanupStarted) { quarantine(run); throw problem }
+                    failFromAny(run, problem)
                 }
                 if (current === run && !run.cleanupFinished) scheduleHeartbeat(run)
             }
-        }, 250) } catch (failure: Throwable) { run.remember(failure); false }
-        if (!posted) quarantine(run)
+        }, 250) } catch (problem: Throwable) { run.remember(problem); failure = problem; false }
+        if (!posted) {
+            quarantine(run)
+            if (Looper.myLooper() === lanes.control.looper) stop(run, Policy.Event.Stop(run.start.session))
+            else emergencyCleanup(run)
+            if (failure is Error) throw failure
+        }
     }
     private fun heartbeat() {
         onControl()
@@ -467,6 +535,7 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
         processEffects(run, transition.effects)
         val at = now()
         if (run.stopping) {
+            if (run.nativeCallDeadline?.let { at >= it } == true) quarantine(run)
             if (policy.snapshot.phase == Policy.Phase.ERROR || at >= run.phaseDeadline) {
                 quarantine(run)
                 run.fatal()?.let { throw it }
@@ -604,13 +673,33 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
             processEffects(run, transition.effects)
         }
         run.cleanupFinished = true
+        if (released && run.matched && !run.handoffCancelled) handoff = run
         postMain(run) {
-            invocationBridge.cleanupConfirmed(run.generation, released)
-            if (released) run.host?.stopForegroundAndSelf()
+            invocationBridge.cleanupConfirmed(run.generation, released && !run.handoffCancelled)
+            val newer = current
+            if (released && (newer == null || newer === run || newer.host !== run.host)) {
+                try {
+                    run.ownHostShutdown = true
+                    run.host?.stopForegroundAndSelf()
+                } catch (failure: Throwable) {
+                    run.ownHostShutdown = false
+                    revokeHandoff(run)
+                    throw failure
+                }
+            }
         }
-        if (!run.matched || !released) selections.revoke(run.selection)
+        if (!run.matched || run.handoffCancelled || !released) selections.revoke(run.selection)
         if (released && policy.snapshot.phase == Policy.Phase.OFF) current = null
         run.fatal()?.let { throw it }
+    }
+    private fun revokeHandoff(run: Run, preserve: RouteSelection? = null) {
+        onMain()
+        run.handoffCancelled = true
+        invocationBridge.revoke(run.generation)
+        val newer = current
+        if (preserve !== run.selection &&
+            (newer == null || newer === run || newer.selection !== run.selection)) selections.revoke(run.selection)
+        if (handoff === run) handoff = null
     }
     private fun quarantine(run: Run) {
         run.unknown = true
