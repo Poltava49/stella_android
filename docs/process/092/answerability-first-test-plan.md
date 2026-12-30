@@ -1,12 +1,15 @@
-# P92: одна answerability-first гипотеза · v1.0
+# P92: одна answerability-first гипотеза · v1.1
 
 **DRAFT / NOT ACCEPTED / NO CODE OR RUN GRANT**. Issue #92.
 Независимый тестировщик `route95_test_planner`; проверяемую реализацию не пишет.
 Ветка `test/92-answerability-order`, worktree
 `/Users/trofimchukden/Desktop/projects/samantha-92-answerability-plan-worktree`.
-База `7d754b53142be1283a6ec01a1fee2d9e30f442f2`; нормативная
-[спецификация](answerability-first-spec.md) DRAFT v3.0, тот же commit, SHA-256
-`6ecc0580155e231607d544d829410aa12b939d30a72a58c7a15bd1aec847dd07`.
+Исходная база `7d754b53142be1283a6ec01a1fee2d9e30f442f2`; нормативная
+[спецификация](answerability-first-spec.md) DRAFT v3.0 с literal-delta clarification,
+writer commit `054aa7ec45fd2fc3cb8e71a7cc8ea671fff18402`, SHA-256
+`b43e2299a5955565a9009fdea5357857c097e1a4973858d4d4920fdcb856d8ec`.
+Doc-only clarification перенесена в эту ветку commit
+`7f2e51835cb573a6fec1a2bd3630c09f23939891` (точные S bytes нормативны).
 Прочитаны `AGENTS.md`, `agents/tester/INSTRUCTIONS.md`, `agents/tester/TOOLS.md`,
 `agents/templates/handoff.md`, `agents/templates/test-plan.md` из этой базы.
 Область записи — только этот новый план. S97/P97 и production не меняются.
@@ -91,7 +94,29 @@ path; прохождение только Q7 или длины документ�
 | B17 | Standalone LocalAnswerPolicy input2048 valid supplementary codepoints | 8192 strictUTF8 bytes accepted; wrapper тот же. Это standalone wrapper domain, не поддельный summary payload |
 | B18 | Standalone wrapper input2049 ASCII codepoints; malformed surrogate; markers | Прежний rejection по старому порядку; не требовать изолированного byte8193 при cp<=2048 |
 | B19 | Existing closed parser valid/invalid outputs | Byte-identical parser/oracles: READY1..3/text1..160UTF16/total480/sources1..3 selected ascending, insufficient claims[], grammar/Unicode/Cc/depth/tokens/output4096/errorpriority прежние |
-| B20 | Git/source inventory и все old accepted fixtures | Все прежние fixture bytes неизменны; production diff ограничен accepted constant; prepare/serializer suffix/wrapper/coordinator/native/UI/CI/deadlines не меняются |
+| B20 | Git/source inventory и все old accepted fixtures | Только current-prefix expected bytes/hash в трёх названных тестах могут перейти на exact new548; frozen old548/554 и все payload/parser/semantic/Q7/boundary/negative assertions/counts неизменны; production diff ограничен accepted constant; prepare/serializer suffix/wrapper/coordinator/native/UI/CI/deadlines не меняются |
+
+Единственное исключение B20 после принятия exact S/P и отдельного code grant:
+`WebSearchSummaryIndependentTest.kt`, `WebSearchSummaryPolicyTest.kt` и
+`WebSearchSummaryRecoveryIndependentTest.kt` содержат actual current-prefix literal
+assertions. В них разрешено заменить ТОЛЬКО prefix-dependent expected bytes/hash
+на new548/hash5e3e018ace00c761bf6eb9561c604fe3c74840c3c216802f5478ada7056f2014.
+Независимый diff-review показывает каждую такую замену отдельно; payload suffix,
+wrapper delimiters, escaping, boundaries, expected errors, parser negatives,
+semantic/Q7 oracles и counts не меняются. Нельзя заменить assertion на contains,
+проверять только length вместо bytes/hash, удалить тест либо ослабить expected.
+
+Old-v2 prefix548/hash
+`179c0478d837538ccb022c2fb528104990815943f9338956902e94fdc0fff338`
+и historical prefix554/hash
+`d5d38a172b8b1529768fa2cba5848ab3351683532ea593d81be76a16a2f6fc3f`
+сохраняются как frozen proof baselines, не перезаписываются new-prefix bytes.
+Текущая equality Pnew+D против old548+D даёт delta0; прежний recovery proof против
+historical554+D по-прежнему delta−6. Ни baseline, ни historical FAIL evidence не
+переоцениваются по новому prefix. B03 и universal proof обязаны использовать
+сохранённые независимые old bytes, не скопированный production new548.
+Все остальные test expectations immutable. Этот doc-only commit не меняет ни один
+тест; reviewer должен заново принять уточнённые exact S/P до кода.
 
 Для B11–B15 query valid по старому WebSearchQuery:256UTF16/один word, ASCII, без
 reserved markers. Каждый source в старых cap. Статические длины вычислены отдельно
