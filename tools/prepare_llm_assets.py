@@ -6,9 +6,11 @@ import argparse
 import hashlib
 import os
 import shutil
+import stat
 import tarfile
 import tempfile
 import urllib.request
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import IO
@@ -168,6 +170,66 @@ def owned_directory(path: Path) -> bool:
     )
 
 
+def _bounded_digest(path: Path, expected_size: int) -> str | None:
+    """Read at most the expected byte count plus one; errors are never cache hits."""
+    result = hashlib.sha256()
+    count = 0
+    with path.open("rb") as source:
+        while block := source.read(min(1024 * 1024, expected_size - count + 1)):
+            count += len(block)
+            if count > expected_size:
+                return None
+            result.update(block)
+    return result.hexdigest() if count == expected_size else None
+
+
+def _tree_paths(root: Path) -> Iterator[tuple[Path, os.stat_result]]:
+    """Visit entries without following links; callers may stop at a proven mismatch."""
+    if not stat.S_ISDIR(root.lstat().st_mode):
+        raise ValueError("LLM comparison requires a real directory")
+    pending = [Path()]
+    while pending:
+        relative = pending.pop()
+        with os.scandir(root / relative) as entries:
+            for entry in entries:
+                child = relative / entry.name
+                metadata = (root / child).lstat()
+                if not (
+                    stat.S_ISDIR(metadata.st_mode) or stat.S_ISREG(metadata.st_mode)
+                ):
+                    raise ValueError("Unsafe LLM output entry")
+                yield child, metadata
+                if stat.S_ISDIR(metadata.st_mode):
+                    pending.append(child)
+
+
+def _same_tree(stage: Path, destination: Path) -> bool:
+    """Compare complete verified trees, bounded by stage paths and file sizes."""
+    expected: dict[Path, tuple[int, int, str | None]] = {}
+    for relative, metadata in _tree_paths(stage):
+        regular = stat.S_ISREG(metadata.st_mode)
+        checksum = (
+            _bounded_digest(stage / relative, metadata.st_size) if regular else None
+        )
+        if regular and checksum is None:
+            raise ValueError("LLM stage content changed during comparison")
+        expected[relative] = (stat.S_IFMT(metadata.st_mode), metadata.st_size, checksum)
+    count = 0
+    for relative, metadata in _tree_paths(destination):
+        count += 1
+        if count > len(expected) or relative not in expected:
+            return False
+        kind, size, checksum = expected[relative]
+        if stat.S_IFMT(metadata.st_mode) != kind:
+            return False
+        if stat.S_ISREG(metadata.st_mode) and (
+            metadata.st_size != size
+            or _bounded_digest(destination / relative, size) != checksum
+        ):
+            return False
+    return count == len(expected)
+
+
 def publish(stage: Path, destination: Path) -> None:
     backup = destination.with_name(destination.name + ".previous")
     if backup.exists() or backup.is_symlink():
@@ -179,6 +241,8 @@ def publish(stage: Path, destination: Path) -> None:
     ):
         raise ValueError("Refusing to replace unowned LLM output")
     if destination.exists():
+        if _same_tree(stage, destination):
+            return
         destination.rename(backup)
     try:
         stage.rename(destination)
@@ -197,6 +261,14 @@ def install_file(source: Path, destination: Path, artifact: Artifact) -> None:
         raise ValueError("Refusing to replace symlink LLM fixture")
     if source.resolve() == destination.resolve():
         return
+    if destination.exists():
+        metadata = destination.lstat()
+        if (
+            stat.S_ISREG(metadata.st_mode)
+            and metadata.st_size == artifact.size
+            and _bounded_digest(destination, artifact.size) == artifact.sha256
+        ):
+            return
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
         dir=destination.parent, prefix=".llm-copy-", delete=False
