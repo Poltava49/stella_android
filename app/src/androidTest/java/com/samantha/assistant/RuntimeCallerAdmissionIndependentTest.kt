@@ -2,6 +2,8 @@ package com.samantha.assistant
 
 import android.app.Application
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.samantha.core.ProcessQuarantinePhase
@@ -10,6 +12,7 @@ import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,6 +48,11 @@ class RuntimeCallerAdmissionIndependentTest {
     @Test fun admittedSpeechFactoryReturnsAfterGlobalRequestCleansOwnDriverAndBlocksCachedCallers() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
+        val mainEntered = CountDownLatch(1)
+        val mainRelease = CountDownLatch(1)
+        val mainFinished = CountDownLatch(1)
+        val mainFailure = AtomicReference<Throwable?>()
+        var mainHoldPosted = false
         val driver = Driver()
         val speechFactories = AtomicInteger()
         val fullFactories = AtomicInteger()
@@ -75,11 +83,21 @@ class RuntimeCallerAdmissionIndependentTest {
             llm = coordinator
             val owner = coordinator.subscribe { _, _ -> }
             subscriber = owner
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            instrumentation.runOnMainSync { } // drain subscribe's initial publication before request
+            check(Handler(Looper.getMainLooper()).post {
+                mainEntered.countDown()
+                try { await(mainRelease) }
+                catch (failure: Throwable) { mainFailure.set(failure) }
+                finally { mainFinished.countDown() }
+            })
+            mainHoldPosted = true
+            await(mainEntered)
             val session = checkNotNull(speech.start(SpeechMessage.Saved, 73) { true })
             sessionToken = session.token
             await(entered) // beginUse already succeeded; the worker owns the blocked external call
             assertTrue(AudioRuntime.ownership.owns(session.token))
-            val request = RuntimeAdmission.authority.requestQuarantineUnknown()
+            RuntimeAdmission.authority.requestQuarantineUnknown()
             assertEquals(ProcessQuarantinePhase.REQUESTED, RuntimeAdmission.authority.snapshot.phase)
             assertTrue(AudioRuntime.ownership.owns(session.token))
             assertEquals(0, driver.shutdowns.get())
@@ -105,7 +123,14 @@ class RuntimeCallerAdmissionIndependentTest {
             assertEquals(1, driver.releases.get())
             assertFalse(AudioRuntime.ownership.owns(session.token))
             assertNull(AudioRuntime.ownership.snapshot.owner)
-            assertTrue(RuntimeAdmission.authority.commitQuarantine(request))
+            assertEquals(1L, mainFinished.count)
+            assertEquals(ProcessQuarantinePhase.REQUESTED, RuntimeAdmission.authority.snapshot.phase)
+            // The real main lane, rather than a direct core commit, completes the latch.
+            mainRelease.countDown()
+            await(mainFinished)
+            mainFailure.get()?.let { throw it }
+            RuntimePublicationLane.requested(RuntimeAdmission.authority)
+            instrumentation.runOnMainSync { }
             assertEquals(ProcessQuarantinePhase.COMMITTED, RuntimeAdmission.authority.snapshot.phase)
             assertNull(full.start("Синтетический текст.", 73) { true })
             assertFalse(coordinator.answer(owner, "Синтетический вопрос"))
@@ -123,6 +148,13 @@ class RuntimeCallerAdmissionIndependentTest {
                 }
             }
             release.countDown()
+            mainRelease.countDown()
+            attempt {
+                if (mainHoldPosted) {
+                    await(mainFinished)
+                    mainFailure.get()?.let { throw it }
+                }
+            }
             attempt { sessionToken?.let(speech::cancel) }
             attempt { drainAudio() }
             attempt { drainAudio() }
