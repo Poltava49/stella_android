@@ -1,4 +1,4 @@
-# S83-ASM v0.3: сквозной сценарий Саманты в приложении
+# S83-ASM v0.4: сквозной сценарий Саманты в приложении
 
 **PROPOSED DELTA / NOT ACCEPTED / NO CODE OR RUN GRANT.** Writer/architect:
 policy12_writer, выбор объёма — ROOT. База документа — main
@@ -427,3 +427,67 @@ Controlled factory/catalog очищаются только после own Stop �
 
 Hardware ASM-H, физическое TTS/акустическое качество остаются OPEN. Это только S/P delta,
 не разрешение исполнения A28, native/model запуска или whole MVP acceptance.
+
+## v0.4: additive PCM16 byte read без пятого буфера
+
+Подтверждённый source gap: actual97 CaptureRecorder.read принимает ShortArray, а99 queue
+владеет четырьмя ByteArray3200. Преобразование через дополнительный ShortArray нарушило бы
+managed PCM12800. Это узкий proposed delta до кода, не повышение лимита и не разрешение
+native прогона. Остальные S0.3/38 семейства остаются, P уточняет только A10 и regression scope.
+
+В CaptureBackend.kt добавить только независимый literal interface:
+
+```kotlin
+internal interface Pcm16ByteReader {
+    fun readPcm16(destination: ByteArray, offset: Int, count: Int): Int
+}
+```
+
+CaptureRecorder/RecorderDriver и их legacy read(ShortArray,Int,Int) не меняются.
+AndroidRecorderDriver дополнительно implements Pcm16ByteReader; его byte method на том же
+worker вызывает actual own AudioRecord.read(destination,offset,count,READ_NON_BLOCKING)
+для уже настроенного PCM_16BIT/mono16000 recorder. Никакого ShortArray, ByteBuffer,
+промежуточного ByteArray, unsafe cast, batch decoder или format8bit под видом16bit.
+[Официальный AudioRecord API](https://developer.android.com/reference/android/media/AudioRecord)
+допускает PCM_16BIT в byte-array read, отмечая такой format usage deprecated. Это явный
+совместимый API выбор для данного ограниченного layout, не обещание будущей платформы.
+Native-endian16bit bytes должны соответствовать little-endian decoder: на несовместимом
+ByteOrder.nativeOrder driver отказывает до read, без молчаливой конверсии/нового буфера.
+
+OwnedCaptureRecorder также implements Pcm16ByteReader. Byte path проверяет свой worker,
+state CREATED/not CLOSED, диапазон и driver capability Pcm16ByteReader, затем делегирует
+тому же driver instance. Unsupported legacy driver даёт UnsupportedOperationException,
+без byte native read; caller выполняет ordinary own cleanup. Это не новый requires для
+legacy constructor/Short read и не повод менять их fixtures. Новый byte API проверяет
+0<=offset,0<=count<=3200, оба чётные, границы массива без arithmetic overflow; invalid
+аргументы дают IllegalArgumentException/native0. Wrong thread/state дают прежний
+IllegalStateException/native0; closed recorder не оживает. Count0 допустим и возвращает0
+без native read. Положительный результат — число bytes, а не samples; old Short API
+по-прежнему возвращает samples и сохраняет прежний valid domain.
+
+WakeCaptureAdapter требует capability только нового wake byte path: reserveRecorder
+возвращает actual OwnedCaptureRecorder, либо явно byte-capable controlled recorder.
+Нет fallback к Short path или фиктивного route/recording. Перед read адаптер получает
+ровно собственный CAPTURE slot99.acquireCapture(identity) и вызывает readPcm16 в SAME
+array, offset0/count3200. Вокруг actual read используются actual own audio beginUse /
+finishUse и свежие captureAdmission/fence checks; в PROBE read допустим только для route
+наблюдения, затем немедленный wipe, decoder0. После read проверяются current identity,
+state/permission/route/ownership/fence и число bytes до offer. Только even positive
+count<=3200 может попасть в same queue.offer. Zero не порождает decode; negative/odd/
+oversized result → wipe own array, failure/Stop и own cleanup без truncation/repair.
+
+Отзыв/Stop/access loss внутри read не публикует PCM после возврата: same array wipe и
+адресный releaseCapture ровно один раз после выхода из read. Пока read in-flight, Stop
+не возвращает этот slot в другой owner и не подтверждает physical release; retained
+cleanup/UNKNOWN quarantine по прежним срокам. Throw path тоже сохраняет own cleanup,
+не освобождает чужой owner и не считает native release успешным автоматически.
+
+Managed layout неизменен: максимум четыре собственных3200-byte arrays, никаких PCM
+копий/истории/конвертеров. Platform/native/system allocation этим числом не ограничены.
+Independent A10 проверяет assertSame queue CAPTURE array→Owned reader→actual driver port,
+byte-count границы, PROBE/late loss/odd/error wipe/native-call counts и legacy Short
+regressions. Source audit AndroidRecorderDriver подтверждает byte[] overload, формат,
+потоки и отсутствие дополнительной PCM allocation; это не physical microphone proof.
+Root-only integration scope расширяется CaptureBackend.kt, OwnedCaptureRecorder.kt,
+AndroidRecorderDriver.kt; capture developer меняет только WakeCaptureAdapter.kt после
+точного S/P acceptance. Другой reviewer принимает delta и новые pins до зависимого кода.
