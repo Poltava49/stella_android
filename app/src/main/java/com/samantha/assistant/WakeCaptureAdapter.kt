@@ -41,6 +41,8 @@ internal class WakeCaptureAdapter(
 
     private val context = context.applicationContext
     private val stopping = AtomicBoolean(false)
+    private val stopRequested = AtomicBoolean(false)
+    private class OwnStopCancellation : RuntimeException(null, null, false, false)
     private var started = false
     private var operationDepth = 0
     private var captureSlotOwned = false
@@ -137,7 +139,14 @@ internal class WakeCaptureAdapter(
                     publishCommunication()
                 }
             }
-            if (primary == null && (completion != UseCompletion.CURRENT || !live())) {
+            if (primary == null && completion != UseCompletion.CURRENT) {
+                throw IllegalStateException("Wake audio operation revoked")
+            }
+            // Only a successful, settled own operation may turn explicit Stop into cancellation.
+            // Backend/finish/owner/guard failures never acquire this private type.
+            if (primary == null && stopRequested.get() && !failureNotified &&
+                AudioRuntime.ownership.canExecute(owner)) throw OwnStopCancellation()
+            if (primary == null && !live()) {
                 throw IllegalStateException("Wake audio operation revoked")
             }
         }
@@ -184,11 +193,14 @@ internal class WakeCaptureAdapter(
                 unknownAcquisition = false
             }
             val own = checkNotNull(backend)
-            val outputs = operation { own.communicationOutputs() }
-            val selected = outputs.singleOrNull { it.id == selection.output.id && it.sink }
-                ?: throw IllegalStateException("Selected wake output unavailable")
-            operation { previousMode = own.mode() }
-            check(previousMode == AudioManager.MODE_NORMAL) { "Wake initial audio mode interrupted" }
+            val selected = operation {
+                own.communicationOutputs().singleOrNull { it.id == selection.output.id && it.sink }
+                    ?: throw IllegalStateException("Selected wake output unavailable")
+            }
+            operation {
+                previousMode = own.mode()
+                check(previousMode == AudioManager.MODE_NORMAL) { "Wake initial audio mode interrupted" }
+            }
             operation(stage = WakeOwnModeStage.MODE_SETTING, onCurrent = {
                 publishCommunication(stage = WakeOwnModeStage.MODE_CONFIRMED, modeConfirmed = true)
             }) { modeAttempted = true; own.setMode(AudioManager.MODE_IN_COMMUNICATION) }
@@ -215,11 +227,13 @@ internal class WakeCaptureAdapter(
                     if (live()) scheduleObservation()
                 }
             }
-            check(operation { selectionAttempted = true; own.selectOutput(selected) }) {
-                "Wake output selection denied"
+            operation {
+                selectionAttempted = true
+                check(own.selectOutput(selected)) { "Wake output selection denied" }
             }
-            val minimum = operation { own.minimumBufferBytes() }
-            check(minimum > 0) { "Wake recording buffer unavailable" }
+            val minimum = operation {
+                own.minimumBufferBytes().also { check(it > 0) { "Wake recording buffer unavailable" } }
+            }
             operation {
                 unknownAcquisition = true
                 recorder = own.reserveRecorder()
@@ -229,10 +243,12 @@ internal class WakeCaptureAdapter(
             reader = active as? Pcm16ByteReader
                 ?: throw UnsupportedOperationException("Wake recorder lacks PCM16 byte capability")
             operation { active.construct(maxOf(minimum, 3200)) }
-            check(operation { active.initialized() }) { "Wake recorder not initialized" }
+            operation { check(active.initialized()) { "Wake recorder not initialized" } }
             operation { active.start() }
             publishCommunication(stage = WakeOwnModeStage.PROBING)
             scheduleObservation()
+        } catch (_: OwnStopCancellation) {
+            // requestStop already queued teardown behind this settled audio operation.
         } catch (error: Throwable) { fail(error) }
     }
 
@@ -313,8 +329,11 @@ internal class WakeCaptureAdapter(
                 captureOwned = true
                 captureSlotOwned = true
                 check(buffer.size == 3200) { "Wake PCM slot has invalid capacity" }
-                val count = operation { checkNotNull(reader).readPcm16(buffer, 0, 3200) }
-                check(count in 0..3200 && count % 2 == 0) { "Invalid wake PCM byte count" }
+                val count = operation {
+                    val returned = checkNotNull(reader).readPcm16(buffer, 0, 3200)
+                    check(returned in 0..3200 && returned % 2 == 0) { "Invalid wake PCM byte count" }
+                    returned
+                }
                 observe()
                 val after = checks.captureAdmission(identity)
                 check(live() && after != StreamCaptureAdmission.DENIED) { "Wake capture read became stale" }
@@ -331,6 +350,8 @@ internal class WakeCaptureAdapter(
                         StreamOffer.REJECTED_WIPED -> throw IllegalStateException("Wake PCM queue rejected block")
                     }
                 }
+            } catch (_: OwnStopCancellation) {
+                // The finally block still wipes and releases this exact settled CAPTURE slot.
             } catch (error: Throwable) {
                 // The in-flight read has returned before this lane can settle its CAPTURE slot.
                 fail(error)
@@ -350,6 +371,7 @@ internal class WakeCaptureAdapter(
 
     /** Caller revokes immediately, then audio FIFO orders cleanup behind any held read/acquisition. */
     fun requestStop(onComplete: (Cleanup) -> Unit): Boolean {
+        stopRequested.set(true)
         stopping.set(true)
         revokeCommunication(WakeOwnModeStage.STOPPING)
         fence.revoke()
