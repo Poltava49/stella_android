@@ -661,4 +661,161 @@ class CaptureDelegateIndependentTest {
         assertHeldReadAccessLossWithoutRevocation { it.locked = true }
     }
 
+    /** C09: the wake getter can fail before release while every earlier cleanup also fails. */
+    @Test(timeout = 10000) fun c09CombinedRuntimeFailuresIncludeWakeHeldAndReleasePlacements() {
+        for (wakeFailure in listOf("wake.held", "wake.release")) Fixture().use { f ->
+            f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true
+            f.call {
+                f.delegate.start(10)
+                f.releaseOutcome = CaptureRelease.UNKNOWN
+                f.abandonResult = false
+                for (step in listOf("devices.unregister", "communication.unregister", "clear", "mode.restore", wakeFailure))
+                    f.errors[step] = RuntimeException("synthetic combined cleanup")
+                assertFalse(f.delegate.cleanupAndAcknowledge())
+            }
+            assertRemainingCleanupOrder(f, wakeFailure != "wake.held")
+            assertFalse(f.acks.single().success)
+            assertEquals(73L, f.acks.single().token); assertEquals(71L, f.acks.single().owner)
+            assertSame(f.worker, f.acks.single().thread)
+            assertTrue(f.ownership.snapshot.quarantined)
+            assertFalse(f.ownership.acquire(99, AudioKind.DIAGNOSTIC))
+            f.call { f.delegate.cleanupAndAcknowledge() }
+            assertRemainingCleanupOrder(f, wakeFailure != "wake.held")
+            assertEquals(1, f.acks.size)
+        }
+    }
+
+    /** C10: a late wake Fatal must not replace the first cleanup Fatal. */
+    @Test(timeout = 10000) fun c10CombinedRecorderAndWakeFatalKeepOrderedIdentityAfterAttemptAll() {
+        for (wakeFailure in listOf("wake.held", "wake.release")) Fixture().use { f ->
+            f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true
+            val first = Fatal(); val last = Fatal()
+            var actual: Throwable? = null
+            f.call {
+                f.delegate.start(10)
+                f.errors["recorder.release"] = first
+                f.errors[wakeFailure] = last
+                try { f.delegate.cleanupAndAcknowledge() } catch (error: Throwable) { actual = error }
+            }
+            assertSame(first, actual)
+            assertArrayEquals(arrayOf(last), first.suppressed)
+            assertRemainingCleanupOrder(f, wakeFailure != "wake.held")
+            assertFalse(f.acks.single().success)
+            assertTrue(f.ownership.snapshot.quarantined)
+            f.call { f.delegate.cleanupAndAcknowledge() }
+            assertEquals(1, f.acks.size)
+            assertArrayEquals(arrayOf(last), first.suppressed)
+        }
+    }
+
+    /** C13/C14: combine a primary read Fatal with early cleanup failure and late wake failure. */
+    @Test(timeout = 10000) fun c13ReadFatalWithRuntimeWakeFailurePreservesPrimaryWithoutSuppression() {
+        assertPrimaryReadFatalWithCombinedWakeFailure(false)
+    }
+
+    @Test(timeout = 10000) fun c14ReadFatalWithFatalWakeFailureSuppressesOriginalWakeOnce() {
+        assertPrimaryReadFatalWithCombinedWakeFailure(true)
+    }
+
+    private fun assertPrimaryReadFatalWithCombinedWakeFailure(fatalWake: Boolean) {
+        for (wakeFailure in listOf("wake.held", "wake.release")) Fixture().use { f ->
+            f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true
+            val primary = Fatal()
+            val wakeError: Throwable = if (fatalWake) Fatal() else RuntimeException("synthetic wake cleanup")
+            f.readFailure = primary
+            f.errors["recorder.release"] = RuntimeException("synthetic early cleanup")
+            f.errors[wakeFailure] = wakeError
+            val uncaught = CountDownLatch(1); val actual = AtomicReference<Throwable?>()
+            f.worker.uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, error ->
+                actual.set(error); uncaught.countDown()
+            }
+            f.call { f.delegate.start(10) }
+            await(uncaught); f.worker.join(2000); assertFalse(f.worker.isAlive)
+            assertSame(primary, actual.get())
+            assertArrayEquals(if (fatalWake) arrayOf(wakeError) else emptyArray<Throwable>(), primary.suppressed)
+            assertTrue(checkNotNull(f.readBuffer).all { it == 0.toShort() })
+            assertEquals(0, checkNotNull(f.state.voice).snapshot.sampleCount)
+            assertFalse(f.trace.contains("decode"))
+            assertRemainingCleanupOrder(f, wakeFailure != "wake.held")
+            assertFalse(f.acks.single().success)
+            assertEquals(73L, f.acks.single().token); assertEquals(71L, f.acks.single().owner)
+            assertSame(f.worker, f.acks.single().thread)
+            assertTrue(f.ownership.snapshot.quarantined)
+            assertFalse(f.ownership.acquire(99, AudioKind.DIAGNOSTIC))
+        }
+    }
+
+    /** These assertions concern the production delegate, not Service.onDestroy or OS release. */
+    @Test(timeout = 10000) fun c12ConfirmedDelegateFinishAndRepeatedDestroyCleanupCannotReleaseReplacement() {
+        Fixture().use { old ->
+            old.acquire(); old.armVoice(); old.state.captureResourcesAcquired = true
+            old.call { old.delegate.start(10); old.delegate.finish("synthetic first finish") }
+            assertTrue(old.acks.single().success)
+            assertNull(old.ownership.snapshot.owner)
+            assertRemainingCleanupOrder(old, true)
+            Fixture(99, old.ownership, old.worker).use { next ->
+                next.acquire(); next.armVoice(); next.state.voice = DictationSession(99) { 0L }
+                next.state.captureResourcesAcquired = true
+                next.call { next.delegate.start(10) }
+                val foreignEffects = setOf("reserve", "start", "recorder.release", "devices.unregister",
+                    "communication.unregister", "clear", "mode.restore", "focus.abandon", "wake.held", "wake.release")
+                val nextBefore = next.call { next.trace.filter { it in foreignEffects } }
+                old.call {
+                    old.delegate.finish("synthetic repeated finish")
+                    old.delegate.finishVoiceCapture()
+                    old.state.destroyed = true
+                    old.delegate.cleanupAndAcknowledge()
+                    old.delegate.stopSessionAndPublishStoppedIfRunning()
+                    old.delegate.finish("synthetic after destroy")
+                    old.delegate.cleanupAndAcknowledge()
+                }
+                assertEquals(nextBefore, next.call { next.trace.filter { it in foreignEffects } })
+                assertTrue(next.ownership.canExecute(99))
+                assertEquals(99L, next.ownership.snapshot.owner)
+                assertFalse(next.ownership.snapshot.quarantined)
+                assertTrue(next.acks.isEmpty())
+                assertEquals(1, old.acks.size); assertTrue(old.acks.single().success)
+                assertRemainingCleanupOrder(old, true)
+                assertFalse(old.trace.contains("decode"))
+            }
+        }
+    }
+
+    @Test(timeout = 10000) fun c12UnknownDelegateFinishAndRepeatedDestroyCleanupCannotUpgradeResult() {
+        Fixture().use { f ->
+            f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true
+            f.call {
+                f.delegate.start(10)
+                f.releaseOutcome = CaptureRelease.UNKNOWN
+                f.delegate.finish("synthetic first finish")
+            }
+            val failedAck = f.acks.single()
+            assertFalse(failedAck.success)
+            assertTrue(f.ownership.snapshot.quarantined)
+            assertEquals(71L, f.ownership.snapshot.owner)
+            f.call {
+                f.delegate.finish("synthetic repeated finish")
+                f.delegate.finishVoiceCapture()
+                f.state.destroyed = true
+                f.delegate.cleanupAndAcknowledge()
+                f.delegate.stopSessionAndPublishStoppedIfRunning()
+                f.delegate.finish("synthetic after destroy")
+                f.delegate.cleanupAndAcknowledge()
+            }
+            assertSame(failedAck, f.acks.single())
+            assertRemainingCleanupOrder(f, true)
+            assertTrue(f.ownership.snapshot.quarantined)
+            assertEquals(71L, f.ownership.snapshot.owner)
+            assertFalse(f.ownership.acquire(99, AudioKind.DIAGNOSTIC))
+            assertFalse(f.trace.contains("decode"))
+        }
+    }
+
+    private fun assertRemainingCleanupOrder(f: Fixture, wakeReleaseExpected: Boolean) {
+        val expected = listOf("recorder.release", "devices.unregister", "communication.unregister", "clear",
+            "mode.restore", "focus.abandon", "wake.held") + if (wakeReleaseExpected) listOf("wake.release") else emptyList()
+        val cleanupNames = expected.toSet() + "wake.release"
+        assertEquals(expected, f.trace.filter { it in cleanupNames })
+    }
+
 }
