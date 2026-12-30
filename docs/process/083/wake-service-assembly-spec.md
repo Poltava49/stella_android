@@ -1,4 +1,4 @@
-# S83-ASM v0.1: сквозной сценарий Саманты в приложении
+# S83-ASM v0.2: сквозной сценарий Саманты в приложении
 
 **PROPOSED DELTA / NOT ACCEPTED / NO CODE OR RUN GRANT.** Writer/architect:
 policy12_writer, выбор объёма — ROOT. База документа — main
@@ -178,3 +178,174 @@ fixture не подтверждает акустический/нативный 
 переписывания отчётов. Rollback: Stop и подтверждённый cleanup; при unknown завершение процесса
 для физического снятия sticky state без заявления гарантированного native release, затем
 revert assembly. Нет persisted enabled state, миграций заметок или автоматического rearm.
+
+## v0.2: literal composition и тестовая граница до кода
+
+Promotion — отдельный elapsed limit: 0…3000ms включительно допустимы, >3000ms — отказ. Это сохраняет исходное ≤3s, не меняет S81 phase deadlines now>=deadline и не продлевает startup30000ms. Ack допускается только now<ackDeadline1000ms; возраст свежих facts допускает 0…1000ms включительно.
+
+ROOT делегировал writer выбор этого нового proposed API; он требует отдельного P и
+independent acceptance. Все ниже NEW, кроме явно названных existing типов. Это один
+composition seam, без нового общего framework, authority или второго алгоритма теста.
+
+```kotlin
+internal data class WakeAccessFacts(
+    val observedAtMs: Long,
+    val foreground: WakeServiceSessionPolicy.Foreground,
+    val lock: WakeServiceSessionPolicy.Lock,
+    val screen: WakeServiceSessionPolicy.Screen,
+    val permissions: WakeServiceSessionPolicy.Permissions,
+    val notifications: WakeServiceSessionPolicy.Notifications,
+    val interruption: WakeServiceSessionPolicy.Interruption
+)
+internal interface WakePlatformPort {
+    fun accessFacts(): WakeAccessFacts
+    fun routes(): RouteEnumeration
+    fun startService(requestId: Long)
+}
+internal interface WakeServiceHost {
+    fun promote(stopId: Long)
+    fun stopForegroundAndSelf()
+}
+internal interface WakeModelPort {
+    fun prepare(isCancelled: () -> Boolean): File
+}
+internal interface WakeNavigationPort {
+    fun openVoiceInput(lookupId: Long)
+}
+internal data class WakeLanes(
+    val main: Handler, val control: Handler,
+    val audio: Handler, val decoder: Handler
+)
+internal data class WakeAssemblyPorts(
+    val clock: () -> Long,
+    val platform: WakePlatformPort,
+    val model: WakeModelPort,
+    val capture: CaptureBackendFactory,
+    val native: WakeNativeDriver,
+    val navigation: WakeNavigationPort
+)
+internal enum class WakeEnableResult { REQUESTED, DENIED, BUSY }
+internal class WakeCoordinator(
+    context: Context, lanes: WakeLanes,
+    ports: WakeAssemblyPorts, selections: RouteSelectionAuthority
+) {
+    fun routes(): RouteEnumeration
+    fun select(inputId: Int, outputId: Int): RouteSelectionResult
+    fun enableFromVisibleUi(selection: RouteSelection, consentAccepted: Boolean): WakeEnableResult
+    fun stopFromUi(expectedGeneration: Long)
+    fun serviceStarted(requestId: Long, host: WakeServiceHost)
+    fun serviceStop(stopId: Long, host: WakeServiceHost)
+    fun serviceDestroyed(host: WakeServiceHost)
+    fun tick()
+    fun snapshot(): WakeServiceSessionPolicy.Snapshot
+}
+internal class WakeInvocationBridge(
+    main: Handler, clock: () -> Long,
+    platform: WakePlatformPort, navigation: WakeNavigationPort
+) {
+    fun beginGeneration(generation: Long)
+    fun recordMatch(generation: Long, ceiling: WakeInvocationPolicy.Ceiling)
+    fun cleanupConfirmed(generation: Long, success: Boolean)
+    fun targetResumed(lookupId: Long, target: VoiceInputActivity)
+    fun targetLost(target: VoiceInputActivity)
+    fun revoke(generation: Long)
+    fun tick()
+}
+```
+
+Constructor references immutable; context используется как applicationContext. Clock,
+platform/capture/native/navigation ports не выдают resource grants. Координатор сам
+создаёт81 facts: action/consent только из явного UI entry, resources только из actual
+process gates, headset только из своей current selection и собственных route observations.
+Null/unknown access не подставляется true: platform обязан вернуть missing/non-resumed
+либо бросить; Throwable и ошибочный timestamp fail closed. Route enumerate/select только
+main в OFF; refresh не меняет активную selection. `select` использует собственные owner и
+epoch RouteSelectionAuthority; forged/foreign/stale selection проверяется через isCurrent.
+Конкретные typed rejected reasons берутся из existing SelectionReason, не новые строки.
+
+Все UI/service входы и snapshot читаются main; обработка81 и resource ledger — control.
+Snapshot — последнее immutable значение, без чтения mutable native stage с main.
+REQUESTED означает только принятую постановку admission, не FGS/Ready/согласие системы.
+Control выполняет fresh facts/claim→actual ports.platform.startService непосредственно,
+без post между claim и вызовом. Android implementation startService вызывает настоящий
+startForegroundService; serviceStarted с actual host reference валидирует lookup и
+incarnation до promote. Неверный requestId не вызывает promote/capture; stale host не
+останавливает другой service owner. Host identity сравнивается по reference, stopId
+сопоставляется с той же generation/incarnation. При ошибке любой постановки — revoke,
+UNKNOWN при неизвестном physical outcome, без implicit retry.
+
+`tick()` вызывается только control scheduler; реальные callbacks инициируют control
+наблюдение через coordinator-owned closures, не public Ready/Match setter. Main bridge
+получает только проверенные current coordinator observations, сериализованные на main.
+recordMatch требует своего generation после81 current LISTENING match; он не принимает
+listening Boolean снаружи. ceiling не повышается. Cleanup success задаёт только own
+coordinator после обоих barriers и gates, не Intent/service-host arbitrary success.
+Bridge сам строит FreshFacts, хранит actual069 invocation и single pending lookup.
+Target callback получает только lookup-id, через in-process bridge находит invocation;
+после trusted ack и consume bridge вызывает proposed beginFromWake(originalInvocation).
+Внутри этого entry actual069 authorizeBegin выполняется bridge на том же main и сразу
+в общем capture begin body. Entry никогда не принимает callback `allowed=true`, raw token
+или самостоятельно созданный Invocation. TargetLost отзывает только свою pending identity;
+другой Activity не получает token. Ошибка navigation/clock/ack закрывает попытку.
+
+Production ports: AndroidWakePlatformPort читает actual lifecycle/keyguard/power/permissions/
+notification/call reports и вызывает framework startForegroundService;
+AndroidCaptureBackendFactory остаётся actual97; WakeModelPort делегирует
+ModelAssets(context).prepare; новый VoskWakeNativeDriver оборачивает pinned org.vosk.Model/
+Recognizer в existing WakeNativeDriver handles, без изменения batch VoskOfflineDecoder.
+Sample rate/accept/result/close строго по99; никаких partial/final aliases и native retries.
+WakeListeningService сам реализует WakeServiceHost через настоящий Android Service.
+AndroidWakeNavigationPort делает explicit startActivity собственного non-exported target.
+
+`SamanthaApplication` становится open только для composition; NEW
+`internal open fun createWakeAssemblyPorts(): WakeAssemblyPorts` вызывается один раз при
+создании process wake component. Production body возвращает только Android ports;
+component имеет read-only reference, без set/reset/reinstall метода. Actual ownership
+всегда AudioRuntime.ownership/InferenceRuntime.ownership/RuntimeAdmission.authority,
+не constructor аргументы и не replacement factory. Audio lane ===AudioRuntime.handler;
+main ===mainLooper; остальные две lanes различны между собой и всеми остальными.
+Неверное binding →IllegalArgumentException до ресурсов/постановок. Одно новое application
+не обходит sticky process gates; повтор component запрещён existing application ownership.
+
+Официальная тестовая граница — androidTest-only custom Instrumentation.newApplication,
+создающая подкласс SamanthaApplication с override createWakeAssemblyPorts до первого
+component access. Это обычная composition того же production coordinator, не mutable
+runtime factory hook, Intent mode или test-only trusted result. В actual FGS/UI AC tests
+platform/service/navigation используют real Android реализации; подменяются только внешние
+capture/native/model boundary с маркировкой CONTROLLED. Выдача/отзыв Android permissions,
+lifecycle/Focus/lock guards и service promotion не фабрикуются. Model fake возвращает
+fixture directory, fake native не читает реальную модель. Synthetic coordinator AC tests
+могут внедрять accessFacts/clock и явно считаются только synthetic, не Android/hardware PASS.
+
+Для downstream ASM-06 actual dictation использует существующий
+DictationCoordinator.Decoder.recognize(context, pcm, cancelled): String и process decoder
+port. В отдельном свежем instrumentation процессе existing decoder задаётся один раз до
+первого capture; fake получает фактический CapturedPcm от production path, а не готовую
+proposal. Новая narrow composition декларация `internal open val captureBackendFactory:
+CaptureBackendFactory` в SamanthaApplication сохраняет production default
+AndroidCaptureBackendFactory, разрешая test application выбрать тот же controlled backend
+для actual AudioDiagnosticService. Gate/authority/reset hooks не добавляются.
+
+В VoiceInputActivity используются existing instance searchCoordinatorFactory/speechFactory
+до onCreate через androidTest Application ActivityLifecycleCallbacks.onActivityPreCreated;
+permissionReader и speechHeadsetReader не подменяют реальные guards/выбор UI в actual
+FGS/UI AC tests. Controlled search coordinator/speech driver выполняют callbacks через
+те же production classes, без live provider. Hooks не меняют private view/session state.
+Actual memory сохраняется в test application storage с синтетическим именем заметки и
+проверяется через existing repository; пользовательская память не читается. Нельзя считать
+ASM-06 пройденным prefilled transcript, готовой proposal или test-only begin bypass.
+Native build/runtime grants не следуют из принятия composition API.
+
+
+### Финитный source slicing
+
+[Manifest](wake-assembly-dependencies.json) хранит проверенные Git blob ids/SHA256 и
+исчерпывающие области записи независимых source задач. Это inventory, не разрешение
+импортировать непринятые зависимости. Actual pins фиксируются заново до code grant.
+UI/service, capture adapter, native driver и Invocation bridge не меняют общие файлы
+друг друга. ROOT единолично интегрирует declarations/coordinator/Application/Manifest/
+VoiceInputActivity и additive enum изменения. Tester не пишет implementation.
+Не выполнять full merge86/97/99 в main: их ancestry несёт unrelated92 и старые route
+blobs. В manifest отдельно перечислены differences; stale RouteSelection/Verifier не
+заменяют принятые main95, а WebSearchSummaryPolicy не переносится как wake dependency.
+Shared runtime caller hunks требуют своей source приёмки и exact integrated CI.
