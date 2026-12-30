@@ -1,4 +1,4 @@
-# P83-ASM v0.3: независимый план сквозной сборки
+# P83-ASM v0.4: независимый план сквозной сборки
 
 ## Версия и независимость
 
@@ -8,10 +8,10 @@
 Номер нового assembly issue в составе #83 фиксирует root; этот P не закрывает
 исторические задачи. Независимый reviewer — `/root/stream99_precode_acceptance`.
 
-S: [wake-service-assembly-spec.md](wake-service-assembly-spec.md), S83-ASM v0.3,
-коммит `040e1afc154601386921735f25ca123e07ee5abd`, SHA256
-`e2280ca58a671f1e0daca763dcc4ddc07da26604c09a23643eeb575ccb4b0577`.
-Основа WT —9f411eaa, затем exact writer284f9a90/d5d49b2f/040e1afc; ветка `test/83-wake-service-assembly`.
+S: [wake-service-assembly-spec.md](wake-service-assembly-spec.md), S83-ASM v0.4,
+коммит `bc3906912fad43a067f97332c4d970d784a2f315`, SHA256
+`95cbb99b9bfd699aa389a83a05c2a42fe07da420cb1043dcc325dfecd26eacf7`.
+Основа WT —9f411eaa, затем exact writer284f9a90/d5d49b2f/040e1afc/bc390691; ветка `test/83-wake-service-assembly`.
 Полный коммит P и SHA256 связываются внешним reviewer receipt после коммита;
 самоприёмки или записи journal здесь нет. Изменение S возвращает P на сверку.
 
@@ -85,6 +85,45 @@ cleanup; unknown не выдаёт cleanup success и не снимается au
 Каждый новый процесс стартует с production null defaults. Смена S/P pins и этот
 A28 delta не дают runtime/code grant; остальные37семейств и ASM-H OPEN неизменны.
 
+### Узкая поправка A10 по S0.4: bytes без дополнительного PCM буфера
+
+Literal NEW independent capability в `CaptureBackend.kt`:
+`Pcm16ByteReader.readPcm16(destination: ByteArray, offset: Int, count: Int): Int`.
+Её реализуют actual `OwnedCaptureRecorder` и `AndroidRecorderDriver` дополнительно
+к прежним интерфейсам. `CaptureRecorder`/`RecorderDriver.read(ShortArray,Int,Int)`
+и их old fixtures/valid domain неизменны. Byte count — bytes, Short result — samples.
+Контракт нового byte path не становится requires старого constructor/Short path.
+
+[Dependency manifest](wake-assembly-dependencies.json) exact SHA256
+`a9fa2bb2a774a387c475c42628bee5a1d0f72dddde769146c8bb22b6331058ea`.
+99 production source pin c4e2e101/новые test-only descendants не дают blanket
+acceptance переноса. Новые #99 actual results привязывает root отдельно.
+Этот manifest inventory не code/native/run grant и не разрешение заменить main95
+старым route blob или перенести unrelated92 policy.
+
+Все подслучаи A10.01…11 обязательны и относятся к одному прежнему A10, не новым
+семействам/AC. Вместо конверсии fake driver непосредственно пишет sentinel bytes
+в полученный queue array; проверки не требуют production PCM копии/снимка.
+
+| Подслучай | Действия | Ожидаемый результат |
+| --- | --- | --- |
+| A10.01 | Actual queue.acquireCapture(identity)→adapter→actual OwnedCaptureRecorder→controlled driver с capability; readPcm16 offset0/count3200. | assertSame одна и та же ByteArray reference во всех boundary; own beginUse до actual read, finishUse в finally, потом fresh captureAdmission/fence/permission/route/ownership. Никакого ShortArray/ByteBuffer/intermediate ByteArray/conversion или пятого PCM array. |
+| A10.02 | Created byte-capable Owned recorder: valid ranges (0,0),(0,2),(0,3200),(2,3198); отдельно negative offset/count, odd offset/count, count3202/Int.MAX_VALUE, offsetInt.MAX_VALUE/count2, выход за destination.size. | Count0 возвращает0/native0; valid nonzero делегируются тому же driver. Invalid даёт IllegalArgumentException/native0, без overflow при проверке range. Wrong thread/NOT_STARTED/CONSTRUCTING/CLOSED даёт IllegalStateException/native0; closed не оживает. Сочетания нескольких ошибок не вводят новый precedence oracle. |
+| A10.03 | Legacy RecorderDriver без byte capability; valid nonzero byte call на actual Owned recorder после construct. Затем прежние Short read scenarios. | UnsupportedOperationException/byte native0 и ordinary own cleanup; никакого fallback Short/conversion. Legacy Short assertions/domain/возвращаемые samples не меняются, existing fakes не обязаны implements новый interface. |
+| A10.04 | Byte-capable driver возвращает2/3198/3200 при requested3200; проверить actual offered StreamBlock и decoder input. | ByteCount точно равен returned bytes, не multiplied/divided samples. SAME array queued только при fresh CURRENT, decoder получает этот count; unused tail wiped actual queue, без repair/truncation. |
+| A10.05 | Driver вызван с3200 и возвращает0; отдельно current route-probe PROBE с positive even result. | Zero result и PROBE не создают decode/match. Own array wiped целиком и releaseCapture ровно один раз; аргумент count0/native0 из A10.02 не смешивается с native read/result0. |
+| A10.06 | Driver возвращает negative (-1,-2,Int.MIN_VALUE), odd (1,3199,3201) и oversized even3202/Int.MAX_VALUE; заполнить own array sentinel. | Wipe всего own array, failure/Stop/own cleanup, decoder0. Никакого clamp, округления/ремонта, преобразования samples или публикации stale bytes. Native/driver call count фиксирует одну actual read attempt, не повтор до valid result. |
+| A10.07 | Driver held внутри read; отдельно Stop/fence revoke/permission loss/route change/owner loss/generation change. Затем release read с positive result. | До возврата slot остаётся CAPTURE/in-flight и не переиспользуется другим owner; новый begin не разрешён. После read fresh guard rejects, full-array wipe и адресный releaseCapture ровно один раз после выхода из use. No offer/decode/Ready/match; unknown/stall quarantine по исходным срокам без premature physical ack. |
+| A10.08 | Driver throws RuntimeException/SecurityException/Fatal Error после частичной записи; затем late cleanup acknowledgement. | finishUse и wipe/addressed slot cleanup не пропускаются. Original failure retained/Fatal identity как accepted ledger, own cleanup attempt-all; не release чужого owner и не false success native release. Повторный finally не делает double releaseCapture. |
+| A10.09 | CURRENT valid offer→QUEUED; отдельно PROBE/REJECTED_WIPED/late denial. | QUEUED переводит CAPTURE→PENDING: caller не вызывает releaseCapture на уже PENDING block. При неqueued caller сохраняет CAPTURE до wipe/release1. Для всех ветвей применяются actual queue/fence/owner states, не отдельный тестовый ownership алгоритм. |
+| A10.10 | Source audit actual AndroidRecorderDriver byte overload, PCM_16BIT/mono16000/READ_NON_BLOCKING и ByteOrder.nativeOrder check. | В actual AudioRecord.read передаётся SAME byte[]/offset/count. Не-LE отказывает до read, без тихой конверсии; source proof branch, не искусственная смена системного byte order. PCM16 byte API/deprecation отмечены S; native/system allocation не включается в managed12800 claim. Native mic не запускается этим планом. |
+| A10.11 | Исходные Short read/Owned release/wrong-worker/construction-failure/legacy fakes и полный allocation diff нового byte path/adapter. | Старые interfaces/fixtures/assertions не изменены и не получили новых requires. Только actual queue четыре3200-byte arrays,2pending/1decoding/1capture; no PCM history/persistence. Source и последующий runtime evidence различаются; пропуск legacy regression не PASS. |
+
+P0.4 меняет только A10/связанные pins и этот byte scope; остальные37family rows
+побайтно сохранены из принятого P0.3, A28 full speech также неизменён.
+Independent exact S/P0.4 acceptance требуется до ROOT formal new-issue projection
+и dependent byte implementation. Этот текст не ретроактивный grant и не runtime PASS.
+
 ## Среда и наблюдения
 
 1. Чистые schedule tests: fake monotonic clock и событийные барьеры. Android:
@@ -127,7 +166,7 @@ A28 delta не дают runtime/code grant; остальные37семейств
 | A07 / ASM-02/07 | Inference acquire denied; отдельно inference acquired/audio denied; current REQUESTED и COMMITTED. | No native/decoder; второй отказ подтверждённо освобождает только первый свой lease. Denied не превращается в Long/0. Единая actual authority, чужой lease не очищается. |
 | A08 / ASM-02/03 | Отдельно задержать promotion/model/recognizer/audio route/READY; model missing/invalid и worker construction failure; late Ready после Stop и следующего generation. | STARTING до всех подтверждений; route-probe PCM wipe/decoder0. Только current Started(startEffect); missing/invalid/failure дают Stop/cleanup, не Ready. Late callback inert для нового owner, own cleanup сохраняется. |
 | A09 / ASM-02/04 | Fake clock startup29999/30000/30001; route4999/5000/5001; LISTENING599999/600000/600001; promotion до/на/после3000. Suspension→Tick перед новым действием. | S81 startup/route/LISTENING при now>=deadline запрещают новую работу, Stop/cleanup. Отдельный promotion elapsed0…3000ms inclusive,3001denied; это не extension S81deadline. Нет wall-clock promises при suspension. |
-| A10 / ASM-03 | Valid PCM16 blocks≤3200bytes; несколько blocks, реальные queue/worker и buffer identities. | Четыре own arrays суммарно12800bytes managed:2pending/1decoding/1capture. No history/files; returned buffers wipe, чужой owner не получает поздний buffer. Не native RAM proof. |
+| A10 / ASM-03 | Все A10.01…11: additive Pcm16ByteReader на actual Owned/Android driver, SAME queue CAPTURE array offset0/count3200, beginUse/read/finishUse/fresh gates; returned bytes0/partial/even/negative/odd/oversized, PROBE/late loss/throw, legacy Short regression. | Четыре own arrays12800managed без conversion/пятого буфера. Valid CURRENT QUEUED передаёт ownership без caller releaseCapture; noqueued branches full-array wipe/releaseCapture1 после read. Invalid args/native0, unsupported/native0, wrong worker/state/native0; no truncation/repair/fallback, legacy interfaces/domain unchanged. Source Android byte[] overload/order check и actual controlled read evidence раздельно. |
 | A11 / ASM-03/04 | Decoder held; два pending и следующий block; отдельно odd/oversize/invalid block/read error/access loss. | Сначала revoke fence/PCM, потом Stop. Не drop/coalesce ради продолжения. In-use buffer не переиспользуется до подтверждённого return. Match0/file0. |
 | A12 / ASM-03 | accept=false/partial/EOF; accept=true→result `{"text":"саманта"}`; `{"text":"  САМАНТА  "}`. | Только accept=true→actual result→actual parser→exact trim/lowercase(Locale.ROOT) дают один match при current LISTENING/fresh ownership/fence. Partial/EOF/accept=false не запускают result/match/command. |
 | A13 / ASM-03 | Extra words «саманта найди», empty/missing/non-string text, duplicate keys, invalid JSON/Unicode и старые parser84 limit cases. | Extra words/Rejected не match. Не заменить parser substring/regex/rawJSON equality. Повторный valid result не создаёт вторую команду. Старые parser assertions сохраняются. |
