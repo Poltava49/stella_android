@@ -121,7 +121,7 @@ class CaptureDelegateIndependentTest {
             InstrumentationRegistry.getInstrumentation().targetContext.applicationContext,
             handler, object : CaptureBackendFactory {
                 override fun create(context: Context, worker: Handler): CaptureRouteBackend { event("factory"); assertSame(handler, worker); return backend }
-            }, owner, ownership, session, state, coordinator, host,
+            }, owner, AudioCaptureOwnership(ownership), session, state, coordinator, host,
         )
         fun <T> call(action: () -> T): T {
             val task = FutureTask<T> { action() }; check(handler.post(task))
@@ -545,7 +545,7 @@ class CaptureDelegateIndependentTest {
                     InstrumentationRegistry.getInstrumentation().targetContext.applicationContext,
                     f.handler, object : CaptureBackendFactory {
                         override fun create(context: Context, worker: Handler): CaptureRouteBackend { throw error }
-                    }, f.owner, f.ownership, f.session, CaptureState(), f.coordinator, f.host,
+                    }, f.owner, AudioCaptureOwnership(f.ownership), f.session, CaptureState(), f.coordinator, f.host,
                 )
                 fail("Expected factory failure")
             } catch (actual: Throwable) { assertSame(error, actual) }

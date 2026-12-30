@@ -5,7 +5,6 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
-import com.samantha.core.AudioOwnership
 import com.samantha.core.AudioSession
 import com.samantha.core.UseCompletion
 import com.samantha.core.DictationError
@@ -17,7 +16,7 @@ internal class CaptureDelegate(
     private val worker: Handler,
     factory: CaptureBackendFactory,
     private val owner: Long?,
-    private val ownership: AudioOwnership,
+    private val ownership: CaptureOwnership,
     private val session: AudioSession,
     private val state: CaptureState,
     private val coordinator: CaptureCoordinator,

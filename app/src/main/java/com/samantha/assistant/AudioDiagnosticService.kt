@@ -78,7 +78,7 @@ class AudioDiagnosticService : Service() {
         activeInstance = this
         delegate = CaptureDelegate(applicationContext, handler,
             (application as SamanthaApplication).captureBackendFactory, captureOwner?.owner,
-            ownership, session, state, coordinator, object : CaptureHost {
+            AudioCaptureOwnership(ownership), session, state, coordinator, object : CaptureHost {
                 override fun permissionsGranted() = listOf(Manifest.permission.RECORD_AUDIO,
                     Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
                     .all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }

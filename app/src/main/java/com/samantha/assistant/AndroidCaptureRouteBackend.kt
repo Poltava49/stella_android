@@ -1,7 +1,6 @@
 package com.samantha.assistant
 
 import android.content.Context
-import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
@@ -15,13 +14,15 @@ import java.util.Collections
 
 internal class AndroidCaptureBackendFactory : CaptureBackendFactory {
     override fun create(context: Context, worker: Handler): CaptureRouteBackend =
-        AndroidCaptureRouteBackend(context.applicationContext, worker)
+        AndroidCaptureRouteBackend(context.applicationContext, worker,
+            AndroidCaptureCallbackPlatform(context.applicationContext))
 }
 
 /** Platform handles are local to this instance and are only touched by its worker. */
 internal class AndroidCaptureRouteBackend(
     private val context: Context,
     private val worker: Handler,
+    private val callbackPlatform: CaptureCallbackPlatform = AndroidCaptureCallbackPlatform(context),
 ) : CaptureRouteBackend {
     private val audio: AudioManager
         get() = context.getSystemService(AudioManager::class.java)
@@ -60,23 +61,19 @@ internal class AndroidCaptureRouteBackend(
 
     override fun requestFocus(onChange: (Int) -> Unit): Boolean {
         checkWorker()
-        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-            .setAudioAttributes(AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setOnAudioFocusChangeListener({ change ->
-                checkWorker()
-                onChange(change)
-            }, worker).build()
+        val request = callbackPlatform.createFocusRequest({ change ->
+            checkWorker()
+            onChange(change)
+        }, worker)
         // Publish before the platform call, including a potentially partial failure.
         focus = request
-        return audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        return callbackPlatform.requestFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
 
     override fun abandonFocus(): Boolean {
         checkWorker()
         val request = focus ?: return true
-        val result = audio.abandonAudioFocusRequest(request)
+        val result = callbackPlatform.abandonFocus(request)
         focus = null
         return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
@@ -90,13 +87,13 @@ internal class AndroidCaptureRouteBackend(
             }
         }
         devicesCallback = callback
-        audio.registerAudioDeviceCallback(callback, worker)
+        callbackPlatform.registerDevices(callback, worker)
     }
 
     override fun unregisterDevices() {
         checkWorker()
         val callback = devicesCallback ?: return
-        audio.unregisterAudioDeviceCallback(callback)
+        callbackPlatform.unregisterDevices(callback)
         devicesCallback = null
     }
 
@@ -107,13 +104,13 @@ internal class AndroidCaptureRouteBackend(
             onChanged(device?.let(::capturePort))
         }
         communicationListener = listener
-        audio.addOnCommunicationDeviceChangedListener({ command -> worker.post(command) }, listener)
+        callbackPlatform.registerCommunication({ command -> worker.post(command) }, listener)
     }
 
     override fun unregisterCommunication() {
         checkWorker()
         val listener = communicationListener ?: return
-        audio.removeOnCommunicationDeviceChangedListener(listener)
+        callbackPlatform.unregisterCommunication(listener)
         communicationListener = null
     }
 

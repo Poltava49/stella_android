@@ -2,10 +2,28 @@ package com.samantha.assistant
 
 import android.content.Context
 import android.os.Handler
+import com.samantha.core.AudioOwnership
 import com.samantha.core.CapturedPcm
 import com.samantha.core.DictationError
 import com.samantha.core.DictationSession
+import com.samantha.core.UseAttempt
+import com.samantha.core.UseCompletion
 import java.util.concurrent.atomic.AtomicBoolean
+
+/** Immutable forwarding boundary; it never creates or replaces ownership authority. */
+internal interface CaptureOwnership {
+    fun canExecute(owner: Long): Boolean
+    fun beginUse(owner: Long): UseAttempt?
+    fun finishUse(attempt: UseAttempt): UseCompletion
+    fun completeCleanup(owner: Long, success: Boolean): Boolean
+}
+
+internal class AudioCaptureOwnership(private val ownership: AudioOwnership) : CaptureOwnership {
+    override fun canExecute(owner: Long): Boolean = ownership.canExecute(owner)
+    override fun beginUse(owner: Long): UseAttempt? = ownership.beginUse(owner)
+    override fun finishUse(attempt: UseAttempt): UseCompletion = ownership.finishUse(attempt)
+    override fun completeCleanup(owner: Long, success: Boolean): Boolean = ownership.completeCleanup(owner, success)
+}
 
 internal data class CapturePort(
     val id: Int,
