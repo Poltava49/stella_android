@@ -61,6 +61,15 @@ class AudioDiagnosticService : Service() {
     }
     private val captureOwner = (AudioRuntime.nextOwner() as? OwnerAllocation.Granted)?.let { CaptureOwner(it.owner) }
     private val state = CaptureState()
+    private val coordinator: CaptureCoordinator = object : CaptureCoordinator {
+        override fun find(token: Long) = DictationCoordinator.find(token)
+        override fun reject(token: Long, error: DictationError) = DictationCoordinator.reject(token, error)
+        override fun discard(session: DictationSession) = DictationCoordinator.discard(session)
+        override fun captureCleanupComplete(token: Long, owner: Long, success: Boolean) =
+            DictationCoordinator.captureCleanupComplete(token, owner, success)
+        override fun decode(context: android.content.Context, session: DictationSession,
+            pcm: com.samantha.core.CapturedPcm) = DictationCoordinator.decode(context, session, pcm)
+    }
     private lateinit var delegate: CaptureDelegate
     private val session = AudioSession(SystemClock::elapsedRealtime)
 
@@ -69,15 +78,7 @@ class AudioDiagnosticService : Service() {
         activeInstance = this
         delegate = CaptureDelegate(applicationContext, handler,
             (application as SamanthaApplication).captureBackendFactory, captureOwner?.owner,
-            ownership, session, state, object : CaptureCoordinator {
-                override fun find(token: Long) = DictationCoordinator.find(token)
-                override fun reject(token: Long, error: DictationError) = DictationCoordinator.reject(token, error)
-                override fun discard(session: DictationSession) = DictationCoordinator.discard(session)
-                override fun captureCleanupComplete(token: Long, owner: Long, success: Boolean) =
-                    DictationCoordinator.captureCleanupComplete(token, owner, success)
-                override fun decode(context: android.content.Context, session: DictationSession,
-                    pcm: com.samantha.core.CapturedPcm) = DictationCoordinator.decode(context, session, pcm)
-            }, object : CaptureHost {
+            ownership, session, state, coordinator, object : CaptureHost {
                 override fun permissionsGranted() = listOf(Manifest.permission.RECORD_AUDIO,
                     Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
                     .all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
@@ -227,7 +228,7 @@ class AudioDiagnosticService : Service() {
             delegate.stopSessionAndPublishStoppedIfRunning()
         }
         // A rejected queue cannot prove cleanup, including acquire-to-flag publication races.
-        if (!posted) delegate.acknowledgeCaptureCleanup(false)
+        if (!posted) state.acknowledgeCaptureCleanup(captureOwner?.owner, false, coordinator)
         super.onDestroy()
     }
 

@@ -262,11 +262,7 @@ internal class CaptureDelegate(
 
     /** Idempotent and scoped: repeated onDestroy cleanup never changes a prior result. */
     fun acknowledgeCaptureCleanup(success: Boolean) {
-        val own = owner ?: return
-        val dictation = state.voice ?: return
-        if (!state.captureQueued) return
-        if (!state.captureAcknowledged.compareAndSet(false, true)) return
-        coordinator.captureCleanupComplete(dictation.token, own, success)
+        state.acknowledgeCaptureCleanup(owner, success, coordinator)
     }
 
     fun cleanupAndAcknowledge(): Boolean {

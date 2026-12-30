@@ -86,6 +86,15 @@ internal class CaptureState {
     @Volatile var captureQueued: Boolean = false
     val captureAcknowledged = AtomicBoolean(false)
     @Volatile var captureResourcesAcquired: Boolean = false
+
+    /** The service may acknowledge rejected destruction work before delegate creation. */
+    fun acknowledgeCaptureCleanup(owner: Long?, success: Boolean, coordinator: CaptureCoordinator) {
+        val own = owner ?: return
+        val dictation = voice ?: return
+        if (!captureQueued) return
+        if (!captureAcknowledged.compareAndSet(false, true)) return
+        coordinator.captureCleanupComplete(dictation.token, own, success)
+    }
 }
 
 internal interface CaptureHost {
