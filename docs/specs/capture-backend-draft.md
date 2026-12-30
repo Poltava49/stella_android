@@ -1,6 +1,6 @@
-# Capture backend extraction · S-CAP v1.0
+# #97: Capture backend extraction · S-CAP v1.0
 
-Child issue: номер ещё не назначен. **DRAFT / NOT ACCEPTED / NO CODE GRANT**.
+Child issue: [#97](https://github.com/Poltava49/stella_android/issues/97). **DRAFT / NOT ACCEPTED / NO CODE GRANT**.
 Роль писателя: summary92_ui_developer; архитектор/интегратор: root.
 База proposal `6771b0664e493fdf412b15d524ae73c066d092c4`; source reference
 `98067eeb182371cff26f9a31445b3cb585505d6c`, `AudioDiagnosticService.kt:102–173,299–470`.
