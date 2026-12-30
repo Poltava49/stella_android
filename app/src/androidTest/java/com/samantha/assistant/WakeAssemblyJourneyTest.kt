@@ -246,7 +246,7 @@ class WakeAssemblyJourneyTest {
     }
 
     private fun assertFullSpeechProgress(f: WakeAssemblyFixture) {
-        assertEquals(1, f.fullStartedUtterances.size)
+        until("current utterance started callback receipt", { f.fullStartedUtterances.size == 1 })
         reveal("full_speech_status")
         val expected = context.getString(R.string.full_speech_progress, 1, 1)
         until("actual full speech progress after current utterance callback", {
