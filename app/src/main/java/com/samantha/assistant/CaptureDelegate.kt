@@ -79,6 +79,12 @@ internal class CaptureDelegate(
                     finish("Android отключил микрофон для этой сессии")
                     return
                 }
+                // Access can change while a non-blocking read or route observation is in flight.
+                if (dictation != null && (host.locked() ||
+                        !host.permissionsGranted() || coordinator.find(dictation.token) !== dictation)) {
+                    finish("Диктовка отменена")
+                    return
+                }
                 if (dictation != null && session.state == AudioSession.State.Capturing) {
                     dictation.confirmRoute(dictation.token)
                     dictation.append(dictation.token, samples, count)
