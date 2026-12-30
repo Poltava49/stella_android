@@ -235,7 +235,15 @@ class CaptureDelegateIndependentTest {
             f.call { f.delegate.cleanupAndAcknowledge() }
             assertTrue(checkNotNull(f.readBuffer).all { it == 0.toShort() })
             assertEquals(0, checkNotNull(f.state.voice).snapshot.sampleCount)
-            assertFalse(f.trace.contains("decode")); assertFalse(f.acks.any { it.success })
+            assertFalse(f.trace.contains("decode"))
+            assertEquals(1, f.acks.size)
+            val ack = f.acks.single()
+            assertEquals(73L, ack.token)
+            assertEquals(71L, ack.owner)
+            assertTrue(ack.success)
+            assertSame(f.worker, ack.thread)
+            assertTrue(f.ownership.snapshot.quarantined)
+            assertFalse(f.ownership.acquire(99, AudioKind.DIAGNOSTIC))
         }
     }
     @Test(timeout = 10000) fun c01ThroughC07AndC09RuntimeCleanupFailuresAttemptEveryRemainingResource() {
