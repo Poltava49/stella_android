@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:padding="24dp">
+    <TextView android:id="@+id/wake_title" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:text="@string/wake_title" />
+    <LinearLayout android:id="@+id/wake_card" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="16dp" android:orientation="vertical">
+        <TextView android:id="@+id/wake_explanation" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/wake_explanation" />
+        <TextView android:id="@+id/wake_input_label" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="16dp"
+            android:labelFor="@id/wake_input" android:text="@string/wake_input_label" />
+        <Spinner android:id="@+id/wake_input" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="48dp" />
+        <TextView android:id="@+id/wake_output_label" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:labelFor="@id/wake_output"
+            android:text="@string/wake_output_label" />
+        <Spinner android:id="@+id/wake_output" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="48dp" />
+        <Button android:id="@+id/wake_refresh" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/wake_refresh" />
+        <Button android:id="@+id/wake_permissions" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/wake_permissions" />
+        <TextView android:id="@+id/wake_status" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="16dp"
+            android:accessibilityLiveRegion="polite" android:text="@string/wake_off" />
+        <Button android:id="@+id/wake_start" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/wake_enable" />
+        <Button android:id="@+id/wake_stop" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/wake_stop" />
+    </LinearLayout>
+</LinearLayout>
