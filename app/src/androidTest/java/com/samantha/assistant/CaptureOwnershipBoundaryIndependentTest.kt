@@ -133,16 +133,18 @@ class CaptureOwnershipBoundaryIndependentTest {
                 w.handler, object : CaptureBackendFactory {
                     override fun create(context: Context, worker: Handler): CaptureRouteBackend { assertSame(w.handler, worker); return backend }
                 }, 71L, port, AudioSession { 0L }, state, coordinator, host)
-            val start = FutureTask<Unit> { delegate.start(10) }; assertTrue(w.handler.post(start))
+            val start = FutureTask<Unit> { delegate.start(10) }
+            var primary: Throwable? = null
             try {
-                await(entered); assertEquals(1, trace.count { it == "finish.reserve.CURRENT" })
-                assertTrue(effects.isEmpty()); assertTrue(acks.isEmpty()); assertEquals(1L, release.count)
-                val receipt = own.authority.requestQuarantineUnknown(); trace.add("request")
-                if (committed) { assertTrue(own.authority.commitQuarantine(receipt)); trace.add("commit") }
-                assertFalse(own.canExecute(71)); assertFalse(own.acquire(99, AudioKind.DIAGNOSTIC))
-            } finally { release.countDown() }
-            try { start.get(2, TimeUnit.SECONDS) } catch (error: ExecutionException) { throw checkNotNull(error.cause) }
-            try {
+                assertTrue(w.handler.post(start))
+                try {
+                    await(entered); assertEquals(1, trace.count { it == "finish.reserve.CURRENT" })
+                    assertTrue(effects.isEmpty()); assertTrue(acks.isEmpty()); assertEquals(1L, release.count)
+                    val receipt = own.authority.requestQuarantineUnknown(); trace.add("request")
+                    if (committed) { assertTrue(own.authority.commitQuarantine(receipt)); trace.add("commit") }
+                    assertFalse(own.canExecute(71)); assertFalse(own.acquire(99, AudioKind.DIAGNOSTIC))
+                } finally { release.countDown() }
+                try { start.get(2, TimeUnit.SECONDS) } catch (error: ExecutionException) { throw checkNotNull(error.cause) }
                 assertTrue(effects.isEmpty())
                 assertEquals(listOf("reserve", "finish.reserve.CURRENT", "request") +
                     (if (committed) listOf("commit") else emptyList()) + listOf("construct.denied"),
@@ -150,12 +152,35 @@ class CaptureOwnershipBoundaryIndependentTest {
                 assertEquals(listOf(Triple(73L, 71L, true)), acks)
                 assertTrue(trace.indexOf("cleanup:71:true") >= 0)
                 assertTrue(trace.indexOf("cleanup:71:true") < trace.indexOf("ack"))
-                w.call { assertEquals(CaptureRelease.CONFIRMED, recorder.release()); assertEquals(CaptureRelease.CONFIRMED, recorder.release()); delegate.cleanupAndAcknowledge() }
+                val backendNames = setOf("register.devices", "unregister.devices", "register.communication",
+                    "unregister.communication", "clear", "wake.release", "reserve")
+                fun backendTrace() = trace.filter { it.startsWith("mode:") || it in backendNames }
+                val afterFirstCleanup = backendTrace()
+                val expectedPhase = if (committed) ProcessQuarantinePhase.COMMITTED else ProcessQuarantinePhase.REQUESTED
+                assertEquals(expectedPhase, own.authority.snapshot.phase)
+                w.call {
+                    assertEquals(CaptureRelease.CONFIRMED, recorder.release())
+                    assertEquals(CaptureRelease.CONFIRMED, recorder.release())
+                    delegate.cleanupAndAcknowledge()
+                    delegate.cleanupAndAcknowledge()
+                }
+                assertEquals(afterFirstCleanup, backendTrace())
+                assertEquals(expectedPhase, own.authority.snapshot.phase)
                 assertTrue(effects.isEmpty()); assertEquals(1, acks.size)
                 assertFalse(own.canExecute(71)); assertFalse(own.acquire(99, AudioKind.DIAGNOSTIC)); assertTrue(own.snapshot.quarantined)
                 assertEquals(foreignBefore, foreign.snapshot); assertTrue(foreign.canExecute(99))
                 assertEquals(0, checkNotNull(state.voice).snapshot.sampleCount)
-            } finally { w.call { delegate.cleanupAndAcknowledge() } }
+            } catch (error: Throwable) {
+                primary = error; throw error
+            } finally {
+                release.countDown()
+                try { w.call { delegate.cleanupAndAcknowledge() } }
+                catch (cleanup: Throwable) {
+                    val original = primary
+                    if (original == null) throw cleanup
+                    if (cleanup !== original) original.addSuppressed(cleanup)
+                }
+            }
         }
     }
 }
