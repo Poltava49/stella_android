@@ -1,4 +1,4 @@
-# P83-ASM v0.4: независимый план сквозной сборки
+# P83-ASM v0.5: независимый план сквозной сборки
 
 ## Версия и независимость
 
@@ -8,10 +8,11 @@
 Номер нового assembly issue в составе #83 фиксирует root; этот P не закрывает
 исторические задачи. Независимый reviewer — `/root/stream99_precode_acceptance`.
 
-S: [wake-service-assembly-spec.md](wake-service-assembly-spec.md), S83-ASM v0.4,
-коммит `bc3906912fad43a067f97332c4d970d784a2f315`, SHA256
-`95cbb99b9bfd699aa389a83a05c2a42fe07da420cb1043dcc325dfecd26eacf7`.
-Основа WT —9f411eaa, затем exact writer284f9a90/d5d49b2f/040e1afc/bc390691; ветка `test/83-wake-service-assembly`.
+S: [wake-service-assembly-spec.md](wake-service-assembly-spec.md), S83-ASM v0.5,
+коммит `8c09cc776184e9a6cf4f5a1d672b216f9f793aea`, SHA256
+`b316114f8c19493338647454c5cd4d8219e8e592e5fac8e7e64be8703fff0b85`.
+Основа narrow WT —54eb8d72, exact S0.5 import a965733b/8c09cc77; ветка
+`test/104-assembly-plan-v05`. Предыдущие exact S/P0.4 и их receipts сохранены.
 Полный коммит P и SHA256 связываются внешним reviewer receipt после коммита;
 самоприёмки или записи journal здесь нет. Изменение S возвращает P на сверку.
 
@@ -45,7 +46,7 @@ OEM background guarantees или семантическое качество Qwe
 | Service | `serviceStarted(requestId,host)`, `serviceStop(stopId,host)`, `serviceDestroyed(host)`, `WakeServiceHost.promote/stopForegroundAndSelf` | Actual framework service и reference identity host/incarnation, не supplied success. |
 | Platform | `WakePlatformPort.accessFacts/routes/startService`, `WakeNavigationPort.openVoiceInput` | Actual Android access/startService/navigation; только routes() может быть CONTROLLED_ROUTE decorator. |
 | Model/capture/native | `WakeModelPort.prepare(isCancelled)`, existing `CaptureBackendFactory`, `WakeNativeDriver` | Controlled external boundaries, actual99 queue/ownership/parser. |
-| Bridge | `beginGeneration/recordMatch/cleanupConfirmed/targetResumed/targetLost/revoke/tick`, final `authorizeBegin(invocation,target,begin)` | Actual069 и bridge-owned opaque RouteSelection; AUTHORIZED→тот же selection→guarded begin синхронно. |
+| Bridge | Пятый constructor argument `selections:RouteSelectionAuthority` того же actual immutable instance; `beginGeneration/recordMatch/cleanupConfirmed/targetResumed/targetLost/revoke/tick`, final `authorizeBegin(invocation,target,begin)` | Actual069 и bridge-owned opaque RouteSelection; AUTHORIZED→тот же selection→guarded begin синхронно. |
 | Target | `VoiceInputActivity.beginFromWake(invocation)` → общий guarded capture body с selectedOutputId | Не fake AudioDeviceInfo, не мутация private available; manual spinner path сохранён. |
 | Startup test composition | androidTest `Instrumentation.newApplication` → subclass `SamanthaApplication.createWakeAssemblyPorts()` и readonly `captureBackendFactory` | Override один раз до component access; нет setter/reset/reinstall runtime. |
 | Command/дальнейшие действия | Existing `DictationCoordinator.Decoder.recognize(context,pcm,cancelled)`; Activity instance hooks до onCreate | Decoder один раз до capture в fresh process; получает actual CapturedPcm, не готовую proposal. Permission/lifecycle guards настоящие. |
@@ -53,6 +54,41 @@ OEM background guarantees или семантическое качество Qwe
 Main lane/mainLooper, audio lane===AudioRuntime.handler; control/decoder различны
 между собой/остальными. Не угадывать дополнительных API; несоответствие exact S
 возвращается writer. Test composition не даёт resource authority или hardware proof.
+
+### Узкая поправка A06/A21/A23 по S0.5
+
+Это дополнительные размещения прежних A06/A21/A23, не новые AC или семейства.
+7 software AC, 38 строк A01…A38, A10.01…11 и их отрицательные предикаты/сроки
+сохраняются. Synthetic classification proof отделён от actual Android access/service/
+navigation proof. Own mode не разрешает foreign call/route/access loss и не доказывает
+physical pairing.
+
+| Подслучай прежнего семейства | Действия | Ожидаемый результат |
+| --- | --- | --- |
+| A06.OWN-PENDING | Current actual audio owner; controlled backend удерживает собственный setMode(MODE_IN_COMMUNICATION) после наблюдаемого изменения mode, до normal return. Снять interruption facts/reenter poll в этом промежутке. | OWN_STARTING допускает только setup/probe в bounded current own attempt; no Ready/PCM publication/Match. False foreign-call Stop из одного собственного mode не возникает. Нет собственного current attempt — нет own exemption. |
+| A06.OWN-SUCCESS | Отпустить held собственный setMode normal return, затем fresh full current configuration/focus/route reports. Отдельно заменить generation/owner. | OWN_CONFIRMED требует все прежние fresh guards; normal return сам по себе не Ready. Старая попытка новой generation/чужому owner права не передаёт; physical pairing UNKNOWN. |
+| A06.OWN-FAILURE | Свой setMode меняет mode и throws; отдельно отказ до изменения mode, known IN_CALL, permission/route/call/owner loss внутри held attempt. | Known IN_CALL всегда CALL; loss/failure не замаскированы own mode. No Ready/PCM publication/команда. Retained cleanup/UNKNOWN quarantine по прежним правилам, original errors сохраняются. Marker не превращает failed/lost operation в успех, не очищает чужой owner. |
+| A06.OWN-FOCUS-CONFIG | Собственный setMode confirmed; удержать requestFocus и затем construction/start/route observation по очереди. Для focus проверить true, false, throw и поздний gain после failure. | FOCUS_REQUESTING/CAPTURE_STARTING/PROBING допускают только bounded setup/probe в STARTING. Pending focus не GRANTED; false/throw/loss не оживают от gain. В LISTENING OWN_STARTING запрещён. Control Tick/Stop/access hazards продолжают работать, исходные deadlines не продлены. |
+| A06.OWN-TUPLE | Для MODE_IN_COMMUNICATION по одному изменить positive generation/owner, identity/fence/selection reference, fence.identity, revoked fence, actual owner/kind/canExecute, shared admission CLEAR, authority.isCurrent, current adapter incarnation; отдельно FAILED/STOPPING/null snapshot. | Каждая неверная связь даёт UNKNOWN→AUDIO_INTERRUPTED и отказ новой работе. Никакого current=true из fixture/Intent, подставного ownership authority или private ledger mutation. Late snapshot нельзя привязать к следующей generation; denial не освобождает чужие ресурсы. |
+| A06.OWN-FULL-FRESH | Full CONFIRMED snapshot с modeSetConfirmed/focusGranted=true; recording, positive sessionId, matching own non-silenced configuration/input/routedInput и current enumeration проходят actual SelectedRouteVerifier. Отдельно каждый mismatch/конфликт и begin>end/end>now, age0/1000/1001, deadline-1/deadline/deadline+1. | Только полное current fresh proof даёт OWN_CONFIRMED. Age0/1000 допустимы,1001 и invalid time запрещены; now>=deadline запрещён. Одни mode equality/success/focus не full proof; callback без нового report не освежает timestamp. Ready/PCM/Match дополнительно требуют все прежние guards, physical pairing UNKNOWN. |
+| A06.MODE-DOMAIN | MODE_NORMAL, MODE_IN_CALL с полным own proof, MODE_IN_COMMUNICATION без own context, null/неизвестный mode, mode-reader/clock error. | NORMAL очищает только собственный mode indicator; MODE_IN_CALL всегда KNOWN_CALL→CALL. Foreign communication/null/unknown/error дают UNKNOWN→AUDIO_INTERRUPTED, не CLEAR и не необоснованный CALL. Другие negative facts прежнего A04/A06 сохраняются. |
+| A21.SAME-PORTS-STALE-EPOCH | Actual shared RouteSelectionAuthority выдаёт selection, handoff сохраняет её. Refresh/reselect с теми же numeric INPUT/OUTPUT меняет current epoch/selection; по отдельности проверить actual recordMatch, cleanup issuance, target acknowledgement/consume и final authorizeBegin со старой selection. | isCurrent старого opaque selection=false; begin0 и отказ/отзыв pending identity. Совпадение port IDs/type/address не заменяет authority; новая selection не подставляется в старый handoff. Unchanged-current control сохраняет прежний положительный результат. |
+| A23.FINAL-SNAPSHOT-AGES | После timely target ack при valid TTL: access observedAt0, затем routes() удержать/продвинуть final now до1000/1001. Отдельно уже stale access, немедленный routes и final now; age0, future/rollback/error. Final current authority/freshness проверяются после ВСЕХ потенциально задерживающих boundaries непосредственно перед actual069 authorizeBegin и synchronous guarded begin. | Stale/future access отказывает; now до routes() не заменяет final now, timestamp observedAt не переписывается. Задержка routes() не освежает исходные access facts. Age0/1000 только допустимы при остальных guards,1001 запрещён. Между final authorization и begin нет post/queue/yield; TTL/target ack/deadlines не продлеваются, отрицательные facts не заменяются true. |
+
+Literal additive surface S0.5: `WakeOwnModeStage`, `WakeOwnCommunicationObservation`,
+`WakeOwnModeContext`, `WakeModeClassification`, `WakeModeAccessFacts`,
+`WakeOwnModePlatformPort.accessFacts(current)` и
+`WakeCommunicationModeClassifier.classify(mode,current,nowMs)`; capture constructor
+получает immutable generation и exposes `communicationSnapshot()`. No-arg
+`WakePlatformPort.accessFacts()`/прежний valid domain сохраняются. Classifier tests
+используют actual immutable observations/operation attempts, не копию алгоритма.
+
+Наблюдения: actual begin/capture/native/navigation counters, production snapshot,
+opaque identity/isCurrent actual authority и ordered event trace owner/main lanes.
+Pending setMode управляется controlled backend boundary, не private marker mutation.
+Bridge получает ту же immutable actual authority из production composition, не новый
+экземпляр и не supplied Boolean current=true. Синтетический протокол сохраняет источники
+fresh timestamps; private audio/text не логируется. Missing proof остаётся OPEN.
 
 ### Узкая поправка A28 по S0.3
 
