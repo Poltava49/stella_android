@@ -1,4 +1,5 @@
 """Independent TA05/P15-P18 fixtures; toy success never weakens official CLI pins."""
+
 import gzip
 import hashlib
 import importlib.util
@@ -10,7 +11,8 @@ import unittest
 from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location(
-    "tinyasr_assets_under_test", Path(__file__).resolve().parent / "tools/prepare_tinyasr_assets.py"
+    "tinyasr_assets_under_test",
+    Path(__file__).resolve().parent / "tools/prepare_tinyasr_assets.py",
 )
 assert SPEC is not None and SPEC.loader is not None
 assets = importlib.util.module_from_spec(SPEC)
@@ -25,15 +27,27 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
 
     def manifest(self):
         return {
-            "version": 1, "engineRevision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
-            "apiVersion": 10, "repositoryRevision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+            "version": 1,
+            "engineRevision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+            "apiVersion": 10,
+            "repositoryRevision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
             "files": [
-                {"role": "ASR", "path": "asr.tzf", "compressedBytes": 33400935,
-                 "compressedSha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
-                 "bytes": 17, "sha256": "a" * 64},
-                {"role": "VAD", "path": "vad.onnx", "compressedBytes": 1936861,
-                 "compressedSha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
-                 "bytes": 19, "sha256": "b" * 64},
+                {
+                    "role": "ASR",
+                    "path": "asr.tzf",
+                    "compressedBytes": 33400935,
+                    "compressedSha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+                    "bytes": 17,
+                    "sha256": "a" * 64,
+                },
+                {
+                    "role": "VAD",
+                    "path": "vad.onnx",
+                    "compressedBytes": 1936861,
+                    "compressedSha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+                    "bytes": 19,
+                    "sha256": "b" * 64,
+                },
             ],
         }
 
@@ -42,9 +56,12 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
         source = self.root / "input.gz"
         source.write_bytes(wire)
         return source, {
-            "role": "ASR", "path": "asr.tzf", "compressedBytes": len(wire),
+            "role": "ASR",
+            "path": "asr.tzf",
+            "compressedBytes": len(wire),
             "compressedSha256": hashlib.sha256(wire).hexdigest(),
-            "bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest(),
+            "bytes": len(payload),
+            "sha256": hashlib.sha256(payload).hexdigest(),
         }
 
     def owned(self, name, label):
@@ -66,9 +83,16 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
         self.assertEqual(value, assets.load_manifest(path))
 
     def test_versions_revisions_closed_fields_and_exact_pair(self):
-        for key, value in (("version", True), ("version", 2), ("apiVersion", 9),
-                           ("engineRevision", "0" * 40), ("repositoryRevision", "0" * 40),
-                           ("files", []), ("files", None), ("extra", False)):
+        for key, value in (
+            ("version", True),
+            ("version", 2),
+            ("apiVersion", 9),
+            ("engineRevision", "0" * 40),
+            ("repositoryRevision", "0" * 40),
+            ("files", []),
+            ("files", None),
+            ("extra", False),
+        ):
             manifest = self.manifest()
             manifest[key] = value
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
@@ -78,8 +102,10 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
             del manifest[key]
             with self.subTest(missing=key), self.assertRaises(ValueError):
                 assets.validate_manifest(manifest)
-        for files in ([self.manifest()["files"][0]] * 2,
-                      self.manifest()["files"] + [self.manifest()["files"][0]]):
+        for files in (
+            [self.manifest()["files"][0]] * 2,
+            self.manifest()["files"] + [self.manifest()["files"][0]],
+        ):
             manifest = self.manifest()
             manifest["files"] = files
             with self.assertRaises(ValueError):
@@ -103,11 +129,22 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
         self.assertEqual([], list(self.root.glob(".tinyasr-stage-*")))
 
     def test_payload_layout_counts_hashes_and_role_limits(self):
-        for key, value in (("role", "OTHER"), ("path", "../asr.tzf"), ("path", "/asr.tzf"),
-                           ("path", "sub/asr.tzf"), ("bytes", -1), ("bytes", True),
-                           ("bytes", 1.5), ("bytes", 1 << 63), ("bytes", 256 * 1024 * 1024 + 1),
-                           ("sha256", "A" * 64), ("sha256", "a" * 63), ("sha256", None),
-                           ("compressedBytes", False), ("extra", 0)):
+        for key, value in (
+            ("role", "OTHER"),
+            ("path", "../asr.tzf"),
+            ("path", "/asr.tzf"),
+            ("path", "sub/asr.tzf"),
+            ("bytes", -1),
+            ("bytes", True),
+            ("bytes", 1.5),
+            ("bytes", 1 << 63),
+            ("bytes", 256 * 1024 * 1024 + 1),
+            ("sha256", "A" * 64),
+            ("sha256", "a" * 63),
+            ("sha256", None),
+            ("compressedBytes", False),
+            ("extra", 0),
+        ):
             manifest = self.manifest()
             manifest["files"][0][key] = value
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
@@ -123,10 +160,13 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
     def test_wire_duplicate_keys_nonfinite_and_trailing_data(self):
         valid = json.dumps(self.manifest())
         path = self.root / "manifest.json"
-        for wire in (valid.replace('"version": 1', '"version": 1, "version": 1'),
-                     valid.replace('"role": "ASR"', '"role": "ASR", "role": "ASR"'),
-                     valid.replace('"bytes": 17', '"bytes": NaN'),
-                     valid.replace('"bytes": 17', '"bytes": Infinity'), valid + " {}"):
+        for wire in (
+            valid.replace('"version": 1', '"version": 1, "version": 1'),
+            valid.replace('"role": "ASR"', '"role": "ASR", "role": "ASR"'),
+            valid.replace('"bytes": 17', '"bytes": NaN'),
+            valid.replace('"bytes": 17', '"bytes": Infinity'),
+            valid + " {}",
+        ):
             path.write_text(wire, encoding="utf-8")
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 assets.load_manifest(path)
@@ -140,8 +180,13 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
             destination.unlink()
 
     def test_compressed_raw_sizes_and_hashes_are_all_verified(self):
-        for key, value in (("compressedBytes", 1), ("compressedSha256", "0" * 64),
-                           ("bytes", 1), ("bytes", 100), ("sha256", "0" * 64)):
+        for key, value in (
+            ("compressedBytes", 1),
+            ("compressedSha256", "0" * 64),
+            ("bytes", 1),
+            ("bytes", 100),
+            ("sha256", "0" * 64),
+        ):
             source, entry = self.toy()
             entry[key] = value
             destination = self.root / "bad"
@@ -156,8 +201,15 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
         original = gzip.compress(payload, mtime=0)
         damaged = bytearray(original)
         damaged[-8] ^= 1
-        for index, wire in enumerate((bytes(damaged), original[:-1], original + b"garbage",
-                                      original + gzip.compress(b"second", mtime=0), b"not gzip")):
+        for index, wire in enumerate(
+            (
+                bytes(damaged),
+                original[:-1],
+                original + b"garbage",
+                original + gzip.compress(b"second", mtime=0),
+                b"not gzip",
+            )
+        ):
             source, entry = self.toy(payload, wire)
             with self.subTest(index=index), self.assertRaises(ValueError):
                 assets.extract_gzip(source, self.root / f"bad-{index}", entry)
@@ -242,7 +294,9 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
         self.assertEqual({"sentinel": b"inspect"}, self.contents(backup))
         self.assertFalse(output.exists())
 
-    def test_marker_never_authorizes_unknown_entries_symlinks_nested_data_or_bad_marker(self):
+    def test_marker_never_authorizes_unknown_entries_symlinks_nested_data_or_bad_marker(
+        self,
+    ):
         for kind in ("unknown", "symlink", "directory", "wrong-marker"):
             with self.subTest(kind=kind):
                 stage = self.owned(f"stage-{kind}", b"new")
@@ -293,7 +347,11 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
     def test_second_rename_failure_restores_old_pair_and_original_error(self):
         output, stage = self.owned("current", b"old"), self.owned("stage", b"new")
         old, new = self.contents(output), self.contents(stage)
-        failure, rename, calls = OSError("synthetic publication failure"), Path.rename, []
+        failure, rename, calls = (
+            OSError("synthetic publication failure"),
+            Path.rename,
+            [],
+        )
 
         def fail_second(path, target):
             calls.append((path, Path(target)))
@@ -349,7 +407,9 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
         self.assertEqual(old, self.contents(self.root / "current.previous"))
         self.assertEqual(new, self.contents(stage))
 
-    def test_insufficient_space_refuses_before_staging_or_extract_without_changed_pins(self):
+    def test_insufficient_space_refuses_before_staging_or_extract_without_changed_pins(
+        self,
+    ):
         manifest = self.manifest()
         path = self.root / "manifest.json"
         path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -362,8 +422,12 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
                 stream.truncate(item["compressedBytes"])
             inputs.append(source)
         required = 17 + 19 + 32 * 1024 * 1024
-        with mock.patch.object(assets.shutil, "disk_usage", return_value=SimpleNamespace(free=required - 1)):
-            with mock.patch.object(assets, "extract_gzip", side_effect=AssertionError("space gate bypass")) as extraction:
+        with mock.patch.object(
+            assets.shutil, "disk_usage", return_value=SimpleNamespace(free=required - 1)
+        ):
+            with mock.patch.object(
+                assets, "extract_gzip", side_effect=AssertionError("space gate bypass")
+            ) as extraction:
                 with self.assertRaises(ValueError):
                     assets.prepare_assets(path, *inputs, self.root / "current")
                 extraction.assert_not_called()
