@@ -42,6 +42,10 @@ internal data class CaptureConfiguration(
 
 internal enum class CaptureRelease { CONFIRMED, UNKNOWN }
 
+internal interface Pcm16ByteReader {
+    fun readPcm16(destination: ByteArray, offset: Int, count: Int): Int
+}
+
 internal interface CaptureRecorder {
     fun construct(bufferBytes: Int)
     fun initialized(): Boolean

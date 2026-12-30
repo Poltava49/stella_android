@@ -1,6 +1,6 @@
 package com.samantha.core
 
-enum class InferenceKind { DICTATION, LLM }
+enum class InferenceKind { DICTATION, LLM, VOICE_ACTIVATION }
 class InferenceLease private constructor(val kind: InferenceKind) {
     internal companion object { fun issue(kind: InferenceKind) = InferenceLease(kind) }
 }

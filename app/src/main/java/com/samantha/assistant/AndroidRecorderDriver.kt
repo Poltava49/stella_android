@@ -6,9 +6,10 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
+import java.nio.ByteOrder
 
 /** Raw platform handle ledger; ownership and settlement belong to OwnedCaptureRecorder. */
-internal class AndroidRecorderDriver(private val worker: Handler) : RecorderDriver {
+internal class AndroidRecorderDriver(private val worker: Handler) : RecorderDriver, Pcm16ByteReader {
     private var recorder: AudioRecord? = null
 
     private fun checkWorker() {
@@ -57,6 +58,16 @@ internal class AndroidRecorderDriver(private val worker: Handler) : RecorderDriv
     override fun read(destination: ShortArray, offset: Int, count: Int): Int {
         checkWorker()
         return checkNotNull(recorder).read(destination, offset, count, AudioRecord.READ_NON_BLOCKING)
+    }
+
+    override fun readPcm16(destination: ByteArray, offset: Int, count: Int): Int {
+        checkWorker()
+        val own = checkNotNull(recorder)
+        require(count in 0..3200 && count % 2 == 0 && offset >= 0 && offset % 2 == 0 &&
+            offset <= destination.size && count <= destination.size - offset) { "Invalid PCM16 byte range" }
+        if (count == 0) return 0
+        check(ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN) { "PCM16 requires little-endian bytes" }
+        return own.read(destination, offset, count, AudioRecord.READ_NON_BLOCKING)
     }
 
     override fun routedInput(): CapturePort? {

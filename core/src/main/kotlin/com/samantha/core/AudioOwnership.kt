@@ -1,6 +1,6 @@
 package com.samantha.core
 
-enum class AudioKind { DIAGNOSTIC, DICTATION, SPEECH }
+enum class AudioKind { DIAGNOSTIC, DICTATION, SPEECH, VOICE_ACTIVATION }
 data class AudioOwnershipSnapshot(val owner: Long?, val kind: AudioKind?, val quarantined: Boolean = false)
 
 /** Cleanup authority survives execution quarantine; operation slots never prove settlement. */

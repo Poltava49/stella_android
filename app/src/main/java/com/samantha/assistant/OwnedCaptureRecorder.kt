@@ -7,7 +7,7 @@ import android.os.Looper
 internal class OwnedCaptureRecorder(
     private val worker: Handler,
     private val driver: RecorderDriver,
-) : CaptureRecorder {
+) : CaptureRecorder, Pcm16ByteReader {
     private enum class State { NOT_STARTED, CONSTRUCTING, CREATED, CLOSED }
 
     private var state = State.NOT_STARTED
@@ -49,6 +49,16 @@ internal class OwnedCaptureRecorder(
     override fun read(destination: ShortArray, offset: Int, count: Int): Int {
         checkWorker()
         return driver.read(destination, offset, count)
+    }
+
+    override fun readPcm16(destination: ByteArray, offset: Int, count: Int): Int {
+        checkWorker()
+        check(state == State.CREATED) { "Byte capture requires a constructed recorder" }
+        require(count in 0..3200 && count % 2 == 0 && offset >= 0 && offset % 2 == 0 &&
+            offset <= destination.size && count <= destination.size - offset) { "Invalid PCM16 byte range" }
+        if (count == 0) return 0
+        val reader = driver as? Pcm16ByteReader ?: throw UnsupportedOperationException("PCM16 byte reads unavailable")
+        return reader.readPcm16(destination, offset, count)
     }
 
     override fun routedInput(): CapturePort? {
