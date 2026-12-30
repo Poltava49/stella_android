@@ -52,8 +52,11 @@ class WakeAssemblyTestApplication : SamanthaApplication() {
         val real = actualPlatform
         return WakeAssemblyPorts(
             clock = SystemClock::elapsedRealtime,
-            platform = object : WakePlatformPort {
+            platform = object : WakeOwnModePlatformPort {
                 override fun accessFacts() = real.accessFacts()
+                override fun accessFacts(current: WakeOwnModeContext?) = real.accessFacts(current)
+                // Only routes are CONTROLLED. Backend.mode does not set AudioManager.mode;
+                // actual NORMAL remains a platform fact, not physical own-mode proof.
                 override fun routes() = if (f.catalogAvailable.get()) f.enumeration else RouteEnumeration(emptyList(), emptyList())
                 override fun startService(requestId: Long) { f.serviceStarts.incrementAndGet(); real.startService(requestId) }
             },
