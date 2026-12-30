@@ -518,7 +518,8 @@ internal data class WakeOwnModeContext(
     val identity: StreamIdentity, val fence: StreamFence,
     val selection: RouteSelection, val selections: RouteSelectionAuthority,
     val phase: WakeServiceSessionPolicy.Phase, val deadlineMs: Long,
-    val observation: WakeOwnCommunicationObservation?
+    val observation: WakeOwnCommunicationObservation?,
+    val routeObservation: RouteObservation?
 )
 internal enum class WakeModeClassification {
     NORMAL, OWN_STARTING, OWN_CONFIRMED, KNOWN_CALL, UNKNOWN
@@ -554,9 +555,13 @@ adapter instance/incarnation. Late adapter snapshot не перепривязы�
 generation. Оба tuples: одинаковые positive generation/owner, SAME identity/fence/selection
 refs, fence.identity===identity, не revoked; actual AudioRuntime.ownership owner/kind
 VOICE_ACTIVATION и canExecute; RuntimeAdmission CLEAR; actual selections.isCurrent.
-Никаких Activity/Intent ownMode flags. deadlineMs — уже установленный min(startup deadline,
-route deadline когда начат), без продления. Для own-классификации invalid/backwards clock/now>=deadline,
-failed binding/gates/selection дают UNKNOWN; known IN_CALL приоритет сохраняется.
+Никаких Activity/Intent ownMode flags. deadlineMs берётся из фактической текущей81 phase:
+STARTING — min(existing startup deadline, active route deadline когда тот начат);
+LISTENING — existing nonrenewed81 listening deadline, установленный timely Started81
+на600000ms. Исторические startup/route deadlines не ограничивают LISTENING. Deadline не
+считается заново от observation/poll/lock/возврата UI. STOPPING/OFF/ERROR не дают own proof.
+Для own-классификации invalid/backwards clock/now>=текущий phase deadline либо failed
+binding/gates/selection дают UNKNOWN; known IN_CALL приоритет сохраняется.
 
 ### Классификация и устойчивый bootstrap
 
@@ -578,9 +583,22 @@ Tick, реальные permission/context/call/focus/selection hazards и deadli
 Full OWN_CONFIRMED требует CONFIRMED, modeSetConfirmed/focusGranted=true и actual fresh
 capture: recording=true, positive sessionId, own configuration именно этого sessionId,
 not silenced, её input совпадает с routedInput, без конфликтующего own active configuration.
-Capture begin<=end<=now, возраст end0…1000ms, без invalid timestamp. SelectedRouteVerifier
-по current selection/current enumeration подтверждает оба reported порта; address/type/
-preferredDevice отдельно недостаточны. Callback инициирует actual observe, не подставляет
+Capture begin<=end<=now, возраст end0…1000ms, без invalid timestamp. Literal
+current.routeObservation — immutable actual core RouteObservation, достаточный для
+SelectedRouteVerifier.verify(current.selection,routeObservation,now). Его ports — actual
+RouteEnumeration из ports.platform.routes(), не catalog, собранный из selected/reported
+пары. Coordinator сначала берёт actual capture observation, затем читает routes со
+своими begin/end timestamps; только после всех наблюдений читает final now. В combined
+RouteObservation beginMs — min(actual capture.beginMs,actual routes-read begin), endMs —
+actual routes-read end, без замены старых capture/catalog timestamps на now. Recording/
+configuration/input/output — actual соответствующие capture reports; selection/epoch —
+та же current opaque selection/epoch, проверенная actual selections.isCurrent.
+Null/missing/stale/invalid catalog или verifier UNKNOWN/MISMATCH не дают OWN_CONFIRMED.
+OWN_STARTING может ждать полный report только в своих bounded setup стадиях; phase
+LISTENING или stage CONFIRMED не превращают missing/stale enumeration в setup allowance.
+Core verifier freshness/interval guards и отдельный capture age0…1000 сохраняются;
+age1000/1001 проверяются после routes boundary. Authority private ports не читаются через
+выдуманный getter. Address/type/preferredDevice отдельно недостаточны. Callback инициирует actual observe, не подставляет
 now. В LISTENING OWN_STARTING запрещён. Один setMode success/mode equality/focusGRANTED
 без full snapshot не превращаются в OWN_CONFIRMED. Model preparation/creation допускаются
 лишь своими прежними guards; pending mode не разрешает decoder PCM, READY, RESULT,
@@ -619,3 +637,10 @@ app/src/main/java/com/samantha/assistant/WakeCoordinator.kt как implementatio
 ROOT остаётся sole integrator coordinator и владельцем declarations/Application/Manifest/
 VoiceInputActivity target seam. Helper не меняет эти файлы и не интегрирует себя; canonical
 roles не меняются. Перекрывающий coordinator diff ROOT принимает/интегрирует отдельно.
+
+
+Narrow correction R104-MODE-PHASE-DEADLINE / R104-MODE-ENUMERATION-INPUT: только
+phase-appropriate retained deadline и явный immutable RouteObservation input. P проверяет
+OWN_CONFIRMED/LISTENING после прежних5/30s setup deadlines, до actual listening expiry,
+exact listening expiry±1; missing/stale/current catalog и post-routes clock boundary.
+Остальные reviewed0.5 API, семь AC, 38 семейств и A10 cases не меняются.
