@@ -1,13 +1,13 @@
-# P-CAP: независимый план capture backend · v1.1
+# P-CAP: независимый план capture backend · v1.2
 
 Child issue: [#97](https://github.com/Poltava49/stella_android/issues/97), child86.
 **DRAFT / NOT ACCEPTED / NO CODE GRANT**.
 Тестировщик `route95_test_planner` не пишет проверяемую реализацию. Адресат:
 root и независимый reviewer до кода. Исходный commit S:
 `ac6de6c055f903948d6587ae32031d27b3f28d54`; текущая база после dependent fast-forward
-`bb2076d0ad9160167eead0016bd76703368f58f0` (writer S, перенесена doc-only). Нормативная спецификация
-[S-CAP v1.0](../specs/capture-backend-draft.md), SHA-256
-`0f2c0bfa55a228f88d6ced8c9e3a341291452e78f7afa4aead8593acebba33f6`.
+`8e4205fe662c196a9f603703ffdac0ae7a69c26c` (writer S1.1, перенесена doc-only). Нормативная спецификация
+[S-CAP v1.1](../specs/capture-backend-draft.md), SHA-256
+`a7f6ad55b4965d65308ff0bfae72256b33a5af25cfb44fc9d383f51a4041c86b`.
 S прочитана после исправления G-CAP-01/02/03, host/wake bindings и ack-race question. Этот план ещё
 не является принятым S/P. Производственная reference source:
 `98067eeb182371cff26f9a31445b3cb585505d6c`, `AudioDiagnosticService.kt`.
@@ -88,10 +88,10 @@ Trace сравнивается по обязательному порядку и
 не требует вызова getter, которого прежняя ветка не выполняла. Host snapshot/error,
 handoff и access guards сравниваются с reference source oracle, а не с новой fake моделью.
 
-## Конечный набор: 92 scenario identities до кода
+## Конечный набор: 104 scenario identities до кода
 
 Это число запланированных проверяемых сценариев, не заявленное число выполненных
-JUnit methods. При реализации можно объединять methods, но отчёт перечисляет все92
+JUnit methods. При реализации можно объединять methods, но отчёт перечисляет все104
 идентичностей отдельно. Параметры перечислены замкнуто; скрытого fuzz/unbounded loop нет.
 
 | AC | Идентичности | Число | Доказательство |
@@ -101,7 +101,7 @@ JUnit methods. При реализации можно объединять metho
 | CAP-03 | A01–A07 | 7 | Local S86 gates, deterministic reserve/construct barriers и ledger trace |
 | CAP-04 | R01–R20 | 20 | Same production OwnedCaptureRecorder + controlled instance RecorderDriver |
 | CAP-05 | P01–P08 | 8 | Actual delegate/worker held-read/callback/access traces, wipe/append counters |
-| CAP-06 | C01–C14 | 14 | Attempt-all/exception identity/ack/completeCleanup traces |
+| CAP-06 | C01–C14, K01–K12 | 26 | Attempt-all/exception identity/ack/completeCleanup traces |
 | CAP-07 | S01–S05 | 5 | Diff/source/API/policy inventory и незакрытые parent статусы |
 
 ## CAP-01: legacy source-equivalence и literal adapter
@@ -301,8 +301,9 @@ factory:CaptureBackendFactory,owner:Long?,ownership:AudioOwnership,session:Audio
 state:CaptureState,coordinator:CaptureCoordinator,host:CaptureHost)`.
 Переданы ТЕ ЖЕ owner/session/ownership/worker instances, application context; нет
 нового owner/session/lease в constructor. Один shared CaptureState на incarnation:
-volatile destroyed/handedOff/voice/captureQueued/captureAcknowledged/
-captureResourcesAcquired. Дублирующие копии service/delegate — FAIL.
+volatile destroyed/handedOff/voice/captureQueued/captureResourcesAcquired.
+Единственный val captureAcknowledged:AtomicBoolean(false) создаётся до acquisitions
+в том же CaptureState; narrow delta S1.1 ниже. Дублирующие копии — FAIL.
 
 | Binding Sbb2076d0 | Exact source980 mapping / independent assertion |
 | --- | --- |
@@ -315,7 +316,7 @@ captureResourcesAcquired. Дублирующие копии service/delegate —
 | Coordinator captureCleanupComplete(token:Long,owner:Long,success:Boolean):Boolean | Те же адресованные параметры и return/throw; ACK oracle не подменяется Boolean stub |
 | Coordinator decode(context:Context,session:DictationSession,pcm:CapturedPcm) | Только прежний handoff той же state.voice/PCM; no fake new session |
 | Delegate start(Int), finish(String), finishVoiceCapture(), cleanupAndAcknowledge():Boolean | Worker-only, прежние operation/poll/cleanup/finish ветки и primary composition |
-| Delegate acknowledgeCaptureCleanup(Boolean) | Прежний main либо worker caller, captureQueued/acknowledged volatile gate, owner/token unchanged; noCAS/новая очередь запрещены |
+| Delegate acknowledgeCaptureCleanup(Boolean) | Прежний main либо worker caller, owner/voice/queued predicates прежние, AtomicBoolean CAS claim только по narrow S1.1, callback без новой очереди |
 | Delegate stopSessionAndPublishStoppedIfRunning() | session.stop, затем «Остановлено» только при snapshotRunning, как прежний onDestroy |
 | Delegate clearSamples() | Только wipe своего массива; main допустим лишь прежней owner==null ветке без capture |
 
@@ -334,22 +335,73 @@ release RuntimeException и Fatal как фиксированные подслу
 facade опубликован до acquire; throw не обнуляет ledger,
 cleanup всё равно проверяет/освобождает свой wake, без OS wake-effect claim.
 
-**G-CAP-04 — OPEN/BLOCKED для независимой приёмки:** legacy volatile ack check/set
-вызывается с main и worker. C12 включает последовательные повторы, main-before-worker,
-worker-before-main и два одновременных addressed вызова с barrier до invocation.
-Все используют SAME production acknowledgeCaptureCleanup, без test-only hooks.
-PASS конечных schedules не доказывает отсутствия всех race interleavings. Reviewer
-должен прочитать exact check/set и исследовать возможный schedule между ними;
-сам barrier до invocation не считается принудительным попаданием в это окно.
-Если получен double-ACK — сохранить exact schedule/source counterexample, остановить
-зависимую приёмку и передать root отдельное решение. Нельзя добавлять requires
-serialized callers, менять oracle ack-once, вводить CAS/lock/order/queue перенос
-«заодно» или скрывать неизвестный исход. Исходная потенциальная race не объявлена
-доказанным дефектом либо исправленной одним extraction.
+## G04: narrow CAS delta, отдельная обязательная проверка
+
+**G-CAP-04 — OPEN до независимого принятия exact S1.1/P1.2.** Старый review
+`97-f588` needs_revision и контрактный M/W counterexample сохраняются. Новая версия
+не объявляет наблюдённый legacy/ASR defect и не переоценивает старое решение PASS.
+Исключение из source-equivalence относится ТОЛЬКО к claim одной попытки ACK в новом
+concurrent main/worker API; serialized outcomes, captured owner/token, прочие flags,
+ошибки/guards/deadlines не меняются. Нельзя требовать serialized callers от пользователя.
+
+Нормативный алгоритм S1.1 проверяется до кода и source review после кода буквально:
+
+```kotlin
+val own = owner ?: return
+val dictation = state.voice ?: return
+if (!state.captureQueued) return
+if (!state.captureAcknowledged.compareAndSet(false, true)) return
+coordinator.captureCleanupComplete(dictation.token, own, success)
+```
+
+CAS claim — попытка forwarding, НЕ cleanup success/resource release/permission.
+Coordinator вызывается winner ровно один раз вне CAS и ownership monitor на потоке
+winner; captured own/dictation references не resolve заново. False winner не
+повышается проигравшим true. RuntimeException/Fatal сохраняют reference identity;
+AtomicBoolean после throw остаётся true, reset/retry запрещены. Новый session требует
+свежий CaptureState/AtomicBoolean, а не переиспользование claim.
+
+K01–K08: четыре буквальные пары `(successM,successW)` — `(true,true)`, `(true,false)`,
+`(false,true)`, `(false,false)` — каждая с двумя порядками winner M и winner W.
+Порядок identities: K01/K02 первая пара M/W, K03/K04 вторая, K05/K06 третья,
+K07/K08 четвёртая. До invocation оба callers удерживаются latches, то есть до CAS.
+Контроллер выпускает назначенного winner; actual coordinator callback фиксирует
+вход и удерживается latch. Затем выпускается другой caller. Нет pause внутри CAS,
+reflection или test hook. Это даёт перекрытие двух вызовов и подтверждённый winner,
+не требует probabilistic scheduling или sleeps. Callback winner finally освобождается.
+Exact trace каждого: `[(O,T,successWinner)]`, thread=winner, loser callback0,
+AtomicBoolean=true, повторные main/worker вызовы callback0. Existing worker operations
+и local gates не блокируются monitor coordinator; отдельный controller gate call
+подтверждает callback вне authority monitor. Эти конечные traces + source CAS proof
+не выдаются за перебор всех OS interleavings.
+
+K09: winner coordinator бросает заранее созданный RuntimeException r1. Тот же r1
+выходит caller, claim остаётся true; loser и повтор winner не вызывают callback.
+K10: то же для Fatal f1, без wrapper/self-suppression/reset/retry; finally теста
+освобождает все barriers, не маскируя original failure.
+K11: owner=null, voice=null, queued=false — три замкнутых independent подслучая
+на свежих state. Каждый даёт callback0/claim=false; при последующем восстановлении
+только прежних допустимых predicates первый валидный вызов claim=true/forward1.
+Owner constructor null не подменяется synthetic owner: для этого подслучая новый
+валидный вызов выполняется на новом delegate/state с реальным local owner.
+K12: winner success=false при существующем UNKNOWN/quarantine; loser success=true
+не вызывает второй ACK, не меняет cleanup outcome и не отпускает новый owner.
+Coordinator controlled callback меняет state.voice после приёма arguments; trace
+всё равно содержит captured T/O, не новый token. Никакого decode/reacquire/CCtrue
+только из факта CAS не происходит.
+
+Source proof K01–K12: единственный final AtomicBoolean до acquisitions, все writes
+только false→true compareAndSet, нет set(false)/getAndSet/reset, нет нового gate monitor,
+coordinator после успешного CAS и вне monitor, predicate/captured refs точные. Actual
+controlled tests используют SAME production acknowledgeCaptureCleanup, не fake CAS.
+G04 закрывается только независимым review точных обновлённых S/P; реализация и её
+finite schedule/source evidence принимаются отдельно на exact candidate. Контрпример
+после реализации блокирует зависимую приёмку, не меняет oracle и не оправдывает
+дальнейшую побочную правку lifecycle. До review code authorization запрещена.
 
 Runtime-команд здесь не выполнялось; ни один
 fixture не засчитан пройденным. После кода root назначает exact candidate и bounded
-grants; тестировщик записывает92 scenario outcomes, команды/exit/log/artifact hashes,
+grants; тестировщик записывает104 scenario outcomes, команды/exit/log/artifact hashes,
 source map, XML unique ids/failures/errors/skips, coverage counters и actual CI SHA.
 Full mandatory checks выполняются по действующему проектному контракту без изменения
 CI; skipped/unknown обязательный fixture остаётся OPEN. Изменение candidate или
