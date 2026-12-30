@@ -269,9 +269,14 @@ internal class WakeCaptureAdapter(
         check(config?.input == null || input == null || config.input == input) {
             "Wake capture configuration route conflict"
         }
-        check(configurations.none { it.sessionId == sessionId && it != config }) {
-            "Wake capture active configuration conflict"
-        }
+        val ownConfigurations = configurations.filter { it.sessionId == sessionId }
+        check(ownConfigurations.all { reported ->
+            !reported.silenced && (config == null || reported == config) &&
+                (reported.input == null || (reported.input.source &&
+                    reported.input.id == selection.input.id &&
+                    (input == null || reported.input == input))) &&
+                reported == ownConfigurations.first()
+        }) { "Wake capture active configuration conflict" }
         val full = recording && sessionId > 0 && config != null && config.input != null &&
             input != null && config.input == input && output != null
         check(full || communication?.stage != WakeOwnModeStage.CONFIRMED) {
