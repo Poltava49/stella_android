@@ -1,11 +1,18 @@
-# #97: Capture backend extraction · S-CAP v1.1
+# #97: Capture backend extraction · S-CAP v1.2
 
 Child issue: [#97](https://github.com/Poltava49/stella_android/issues/97). **DRAFT / NOT ACCEPTED / NO CODE GRANT**.
-Роль писателя: summary92_ui_developer; архитектор/интегратор: root.
+Роль писателя v1.2: wake83_contract; архитектор/интегратор: root.
 База proposal `6771b0664e493fdf412b15d524ae73c066d092c4`; source reference
 `98067eeb182371cff26f9a31445b3cb585505d6c`, `AudioDiagnosticService.kt:102–173,299–470`.
 Прочитаны writer INSTRUCTIONS/TOOLS и handoff template. Точные S/P и независимое
 принятие обязательны до кода. Этот документ не меняет S85A/P95 и S86.
+S1.2 source baseline `8a57b1a22b5755be5ed0a320980a645b47c9979b`; отдельный план и
+независимое принятие новой версии обязательны до зависимого compatibility fix.
+Основание — переданное ROOT actual CI evidence
+`CENTRAL97-bac23237-ci52705970589-ui-first-audit.json`: два отказа UI run404,
+P01 oracle и legacy ServiceCleanupFailureTest NoSuchFieldException voice.
+Writer не запускал CI; это ссылка на исходное evidence, не новый PASS.
+P01 относится к отдельно reviewed narrow plan; S1.2 его не переопределяет.
 
 ## Цель и исключения
 
@@ -135,6 +142,7 @@ class CaptureState {
     @Volatile var captureQueued: Boolean = false
     val captureAcknowledged: AtomicBoolean = AtomicBoolean(false)
     @Volatile var captureResourcesAcquired: Boolean = false
+    fun acknowledgeCaptureCleanup(owner: Long?, success: Boolean, coordinator: CaptureCoordinator): Unit
 }
 interface CaptureWakeLock {
     fun acquire(timeoutMillis: Long)
@@ -172,7 +180,10 @@ class CaptureDelegate(
 }
 ```
 
-Service создаёт ровно один CaptureState и delegate на incarnation. owner — уже
+Service создаёт ровно один CaptureState и delegate на incarnation.
+S1.2: Service также владеет ровно одним immutable per-instance CaptureCoordinator,
+созданным при construction до onCreate, без platform effects. onCreate передаёт
+delegate именно этот reference; новый coordinator в onCreate не создаётся. owner — уже
 полученный captureOwner?.owner, ownership — тот же AudioRuntime.ownership, session —
 тот же существующий AudioSession; constructor не получает новый owner/lease и не
 создаёт session. Переданный worker — прежний AudioRuntime.handler, context — application
@@ -199,7 +210,8 @@ worker-only. Последний метод вызывает session.stop, зат
 собственный PCM массив нулями; допускается main только в прежней ветке owner==null,
 где не было worker capture. acknowledgeCaptureCleanup допускается с main или worker;
 owner/voice/captureQueued predicates и captured owner/token references сохраняются.
-Единственная узкая delta v1.1 — AtomicBoolean/CAS claim попытки ACK, определённый ниже;
+Единственная намеренная семантическая delta относительно legacy baseline — AtomicBoolean/CAS
+claim попытки ACK v1.1, определённый ниже; S1.2 уточняет совместимый lifecycle binding;
 переноса coordinator callback на другую очередь или дополнительного gate monitor нет.
 
 Independent tests создают этот же production delegate с controlled factory и
@@ -216,7 +228,8 @@ globals/новый manifest runner нет.
 | session, ownership, handler | Тот же instance reference передан constructor; не создаётся второй lifecycle/resource owner. |
 | recorder/headset/previousMode/focus/callback flags/wakeLock/samples/poll | Delegate own ledger; backend хранит только свои platform handles/request/callback objects. |
 | devicesCallback/communicationListener | Backend wrapper передаёт событие delegate на том же worker; прежние destroyed/session/headset проверки остаются delegate. |
-| operation/start/poll/cleanup/cleanupAndAcknowledge/acknowledgeCaptureCleanup/finish/finishVoiceCapture | Delegate, прежний порядок/условия/primary propagation; terminal host calls через точные методы выше. |
+| operation/start/poll/cleanup/cleanupAndAcknowledge/finish/finishVoiceCapture | Delegate, прежний порядок/условия/primary propagation; terminal host calls через точные методы выше. |
+| acknowledgeCaptureCleanup | Единственный алгоритм в CaptureState; delegate forwarding и service rejected-destroy-post вызывают тот же helper с тем же coordinator reference. |
 | permissions/Keyguard/PowerManager/snapshot/stopForeground/stopSelf | CaptureHost forwarding на исходный service/system operation, без policy changes. |
 | find/reject/discard/captureCleanupComplete/decode из вынесенных методов | CaptureCoordinator forwarding на прежний singleton; сама DictationSession остаётся тем же state.voice. |
 | onDestroy | Service синхронно state.destroyed=true и activeInstance clear; прежний cancel той же voice при !handedOff; post delegate cleanup+session stop; rejected post ack(false); super порядок прежний. |
@@ -227,8 +240,9 @@ find identity, acquire и locked проверки; acquired flag пишется 
 Не moving dispatcher/FGS на worker и не delaying foreground promotion behind cleanup.
 Static cancelDictation/finishDictation сохраняют post, activeInstance/destroyed/token
 checks и вызовы на той же state.voice; finishCapture остаётся перед finishVoiceCapture.
-Service исключительные ветки и очередь rejected post используют delegate ack без
-изменения predicates. Наличие owner==null не создаёт synthetic delegate owner.
+Service исключительные ветки и rejected post сохраняют predicates. Только
+onDestroy rejected-post fallback в S1.2 вызывает state helper напрямую; остальные
+ветви сохраняют текущий delegate forwarding. Наличие owner==null не создаёт synthetic delegate owner.
 Это точная extraction boundary, не новая cancellation/publication semantics.
 
 Все backend/recorder методы, включая reserve/cleanup, worker-only: проверка
@@ -365,3 +379,85 @@ Claim означает одну попытку forwarding, а не cleanup succe
 AtomicBoolean, только false→true CAS, отсутствие set(false)/reset и coordinator
 вне monitor. Это конечные controlled schedules + source composition, не доказательство
 всех OS/native schedules. Остальная CAP06 cleanup/ack identity oracle не ослабляется.
+
+### Узкое уточнение S-CAP1.2: ACK до onCreate и legacy fixture binding
+
+Source counterexample: legacy ServiceCleanupFailureTest создаёт production
+AudioDiagnosticService конструктором, без onCreate. После extraction три поля
+voice/captureQueued/captureResourcesAcquired перемещены в единственный CaptureState;
+старый lookup voice бросает NoSuchFieldException. Простая миграция lookup недостаточна:
+после quit worker post отвергается, а onDestroy обращается к lateinit delegate, который
+в этом construction-only сценарии ещё не инициализирован. Это несовместимость binding,
+не основание ослабить fail-closed oracle, восстановить дубли flags или изменить бюджет.
+
+Literal reusable API принадлежит CaptureState:
+
+```kotlin
+fun acknowledgeCaptureCleanup(owner: Long?, success: Boolean, coordinator: CaptureCoordinator): Unit {
+    val own = owner ?: return
+    val dictation = voice ?: return
+    if (!captureQueued) return
+    if (!captureAcknowledged.compareAndSet(false, true)) return
+    coordinator.captureCleanupComplete(dictation.token, own, success)
+}
+```
+
+Delegate сохраняет сигнатуру `fun acknowledgeCaptureCleanup(success: Boolean)` и
+буквально forwards `state.acknowledgeCaptureCleanup(owner, success, coordinator)`.
+Другой ACK алгоритм, дублирующий Boolean, monitor, queue, reset или повторный lookup token запрещён.
+Helper может вызываться main или worker, coordinator forward выполняется на том же
+caller thread вне CAS/любого ownership gate. Unit не объявляет success: coordinator
+Boolean игнорируется ровно как прежде, Throwable пробрасывается тем же объектом;
+CAS остаётся claimed после throw, retry нет. Missing owner/voice/queued не делает CAS.
+Все v1.1 race schedules/once/Fatal/identity обязательства сохраняются.
+
+В Service поле `private val coordinator: CaptureCoordinator` — immutable instance
+forwarder прежнего DictationCoordinator, созданный до onCreate. Его constructor только
+сохраняет forwarding implementation: без platform calls, leases/acquisition, callback,
+публикации, post или нового session. Каждый метод forwarding сохраняет прежние
+аргументы, Boolean, return, Throwable identity и caller thread. В onCreate этот же
+coordinator передаётся CaptureDelegate; factory/host/state/session bindings прежние.
+Нет mutable global, factory/provider hook, root replacement или reflective injection.
+
+Только ветка `onDestroy` при `handler.post` == false меняет вызов на:
+
+```kotlin
+state.acknowledgeCaptureCleanup(captureOwner?.owner, false, coordinator)
+```
+
+Она не читает lateinit delegate. destroyed/activeInstance, прежний cancel voice,
+posted lambda cleanup+session stop, owner==null branch и super.onDestroy порядок
+остаются текущими. Уточнение не создаёт общего обещания, что все методы/все ветви
+construction-only Service допустимы; это прежний конкретный rejected-post owner case.
+Не ловить UninitializedPropertyAccessException и не превращать её в успех. Не добавлять
+второй ACK путь с другими predicates и не использовать captureResourcesAcquired как
+основание true: acquisition→flag publication race по-прежнему требует false/quarantine.
+
+Узкое исключение к L08 из отдельного P разрешает будущему разработчику изменить только
+binding в existing `ServiceCleanupFailureTest.rejectedDestroyCleanupCannotAcknowledgeAnUnobservedAudioAcquisition`:
+
+- Сохранить существующий private captureOwner/owner reflection без изменений.
+- Вместо трёх удалённых service field lookups получить один actual private Service
+  `state` через `AudioDiagnosticService::class.java.getDeclaredField("state")` и cast
+  в production `CaptureState`. Это lookup состояния, не нового composition root.
+- Вместо voiceField.set/queuedField.setBoolean писать только `state.voice = session`
+  и `state.captureQueued = true`; вместо acquiredField.getBoolean(service) читать
+  `state.captureResourcesAcquired` в том же прежнем assertFalse. Изменение bytes внутри
+  этого assertion разрешено только для указанного выражения доступа к полю.
+- Остальные assertions, их порядок/messages/oracles, ownership/DictationCoordinator
+  production root, service construction и service.onDestroy, ресурсы, quit/post rejection,
+  try/finally cleanup и бюджеты сохранить byte-identical. Не вызывать onCreate, не
+  вводить fake root/delegate, не удалять или игнорировать тест. Прочие legacy fixture
+  bytes остаются под исходным L08 без исключения.
+
+Отдельный тестировщик в P1.2 задаёт exact whitelist diff L08, проверку одинакового
+coordinator reference, helper forwarding/CAS trace и construction-only production
+Service rejected-post path. Ожидается прежний fail-closed oracle: inference quarantine
+и busy, audio ownership сохраняется, новый reserve запрещён. Это ожидание, не результат.
+CAP01/CAP06 и старые legacy serialized outcomes не ослабляются. Atomic claim v1.1
+остаётся единственной намеренной семантической delta; S1.2 не меняет access, permission,
+resource budgets, capture format, deadlines, UI или runtime authority.
+
+Этап S1.2 — SPEC_ONLY DRAFT. Изменён только этот документ, без кода/fixtures/плана,
+build/runtime/network/CI. После S нужен отдельный P и независимое exact S/P review до
+зависимого кода. Откат — revert этого изменения документа; старое evidence сохраняется.
