@@ -1,4 +1,4 @@
-# #97: Capture backend extraction · S-CAP v1.0
+# #97: Capture backend extraction · S-CAP v1.1
 
 Child issue: [#97](https://github.com/Poltava49/stella_android/issues/97). **DRAFT / NOT ACCEPTED / NO CODE GRANT**.
 Роль писателя: summary92_ui_developer; архитектор/интегратор: root.
@@ -133,7 +133,7 @@ class CaptureState {
     @Volatile var handedOff: Boolean = false
     @Volatile var voice: DictationSession? = null
     @Volatile var captureQueued: Boolean = false
-    @Volatile var captureAcknowledged: Boolean = false
+    val captureAcknowledged: AtomicBoolean = AtomicBoolean(false)
     @Volatile var captureResourcesAcquired: Boolean = false
 }
 interface CaptureWakeLock {
@@ -197,9 +197,10 @@ start/finish/finishVoiceCapture/cleanupAndAcknowledge/stopSessionAndPublishStopp
 worker-only. Последний метод вызывает session.stop, затем публикует «Остановлено»
 только если snapshotRunning, как source onDestroy. clearSamples только заполняет
 собственный PCM массив нулями; допускается main только в прежней ветке owner==null,
-где не было worker capture. acknowledgeCaptureCleanup сохраняет прежний вызов с main
-или worker, volatile gate captureQueued/captureAcknowledged и те же owner/token.
-Не вводить новый CAS/lock/order или перенос ack на другую очередь при extraction.
+где не было worker capture. acknowledgeCaptureCleanup допускается с main или worker;
+owner/voice/captureQueued predicates и captured owner/token references сохраняются.
+Единственная узкая delta v1.1 — AtomicBoolean/CAS claim попытки ACK, определённый ниже;
+переноса coordinator callback на другую очередь или дополнительного gate monitor нет.
 
 Independent tests создают этот же production delegate с controlled factory и
 local ownership/admission, state/session/host/coordinator instances. Это проверка
@@ -210,7 +211,8 @@ globals/новый manifest runner нет.
 | Source980 поле/метод | Владелец после extraction / binding |
 | --- | --- |
 | captureOwner, dispatcher, notificationId, activeInstance, intent parsing/onStartCommand/onBind | Service; allocation/promotion/enqueue/STOP dispatch порядок прежний. |
-| destroyed/handedOff/voice/captureQueued/captureAcknowledged/captureResourcesAcquired | Единственный CaptureState; все прежние reads/writes перепривязаны к нему, volatile сохранён, дублирующих service/delegate копий нет. |
+| destroyed/handedOff/voice/captureQueued/captureResourcesAcquired | Единственный CaptureState; прежние volatile reads/writes сохранены, дублирующих service/delegate копий нет. |
+| captureAcknowledged | Единственный val AtomicBoolean(false) в CaptureState, до любых resource acquisitions; CAS claim по delta v1.1 ниже. |
 | session, ownership, handler | Тот же instance reference передан constructor; не создаётся второй lifecycle/resource owner. |
 | recorder/headset/previousMode/focus/callback flags/wakeLock/samples/poll | Delegate own ledger; backend хранит только свои platform handles/request/callback objects. |
 | devicesCallback/communicationListener | Backend wrapper передаёт событие delegate на том же worker; прежние destroyed/session/headset проверки остаются delegate. |
@@ -320,13 +322,46 @@ persistent данных и смены старых intent keys. До реали�
 S и независимый P. Последующее S85B изменение требует своего принятого UX/S/P и
 отдельных input observations/gating; включать его «заодно» запрещено.
 
-### Вопрос reviewer: legacy ack schedules
+### Узкая delta S-CAP1.1: один ACK attempt при concurrent API
 
-Прежний volatile captureAcknowledged check/set вызывается с main и worker. Extraction
-сохраняет его, не вводит CAS и не доказывает отсутствия любой legacy race. CAP06
-ack-once остаётся обязательным oracle: reviewer/tester должны сверить exact source
-и реальные контролируемые schedules. Нельзя усиливать requires сериализацией callers
-или ослаблять oracle ради extraction. Если schedule даёт двойной ack, сохранить
-контрпример и остановить зависимую приёмку; потенциальный legacy дефект не исправлять
-заодно в S97 без отдельного принятого решения. Это открытый вопрос проверки, а не
-утверждение о доказанной ошибке или разрешение изменить старый протокол.
+G04 — контрактный counterexample нового разрешённого main/worker API и CAP06 ≤1
+forwarded ACK. Это не наблюдённый штатный legacy/ASR runtime defect. Решение v1.0 и
+review needs_revision сохраняются как история; эта версия не переоценивает их PASS.
+Исключение из требования literal legacy refactor относится только к claim попытки ACK;
+старые serialized outcomes и остальные volatile flags/snapshots/throwable identity
+не меняются. Запрещены stronger requires «caller обязан сериализовать ACK» и
+ослабление CAP06 once oracle.
+
+Контрпример v1.0: owner O, одна voice S/token T, queued=true, acknowledged=false.
+Main читает acknowledged=false; worker читает false; main записывает true и forward
+(O,T,successM); worker записывает true и forward (O,T,successW). Два forwarded ACK
+допустимы volatile check/set, хотя новый API/план требуют не более одного. Из этого
+не следует, что schedule реально наблюдался в старом приложении.
+
+CaptureState создаёт ровно один val AtomicBoolean(false) до любых acquisitions.
+Точный алгоритм acknowledge (owner — constructor reference того же incarnation):
+
+```kotlin
+val own = owner ?: return
+val dictation = state.voice ?: return
+if (!state.captureQueued) return
+if (!state.captureAcknowledged.compareAndSet(false, true)) return
+coordinator.captureCleanupComplete(dictation.token, own, success)
+```
+
+Owner/voice/queued проверяются до CAS, captured references используются до конца
+вызова без повторного resolve/смены token. Только winner CAS вызывает coordinator;
+вызов выполняется вне CAS и любого authority/ownership gate monitor на потоке winner.
+Claim означает одну попытку forwarding, а не cleanup success, publication permission
+или resource release. success argument winner передаётся буквально; проигравший не
+повышает false до true и не перезаписывает результат. Если coordinator бросил,
+исходный Throwable сохраняется, acknowledged остаётся true, retry/reset запрещены.
+Новая session не переиспользует этот CaptureState/AtomicBoolean.
+
+Обязательства P97: детерминированные два вызова M/W с барьерами до CAS, оба порядка
+победителя, forwarded trace ровно [(O,T,successWinner)] и никакого второй попытки;
+оба success values/combination, coordinator RuntimeException/Fatal и repeated call
+после ошибки, missing owner/voice/queued без claim. Source proof: единственный
+AtomicBoolean, только false→true CAS, отсутствие set(false)/reset и coordinator
+вне monitor. Это конечные controlled schedules + source composition, не доказательство
+всех OS/native schedules. Остальная CAP06 cleanup/ack identity oracle не ослабляется.
