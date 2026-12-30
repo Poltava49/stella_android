@@ -434,17 +434,26 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
     }
     private fun scheduleHandoffTick(generation: Long, limit: Long) {
         val posted = lanes.main.postDelayed({
-            invocationBridge.tick()
-            val next = current
-            if ((next == null || next.generation == generation) && now() < limit)
-                scheduleHandoffTick(generation, limit)
+            try {
+                invocationBridge.tick()
+                val next = current
+                if ((next == null || next.generation == generation) && now() < limit)
+                    scheduleHandoffTick(generation, limit)
+            } catch (failure: Throwable) {
+                invocationBridge.revoke(generation)
+                RuntimeAdmission.requestQuarantineUnknown()
+                if (failure is Error) throw failure
+            }
         }, 250)
         if (!posted) RuntimeAdmission.requestQuarantineUnknown()
     }
     private fun scheduleHeartbeat(run: Run) {
         val posted = try { lanes.control.postDelayed({
             if (current === run && !run.cleanupFinished) {
-                try { heartbeat() } catch (failure: Throwable) { failFromAny(run, failure) }
+                try { heartbeat() } catch (failure: Throwable) {
+                    if (failure is Error && run.cleanupStarted) { quarantine(run); throw failure }
+                    failFromAny(run, failure)
+                }
                 if (current === run && !run.cleanupFinished) scheduleHeartbeat(run)
             }
         }, 250) } catch (failure: Throwable) { run.remember(failure); false }
