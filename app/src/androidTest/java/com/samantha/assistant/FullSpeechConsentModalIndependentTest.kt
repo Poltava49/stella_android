@@ -34,6 +34,7 @@ import androidx.test.uiautomator.UiDevice
 import com.samantha.core.AudioKind
 import com.samantha.core.DictationSession
 import com.samantha.core.MemoryNote
+import com.samantha.core.OwnerAllocation
 import com.samantha.core.SpeechMessage
 import java.io.File
 import java.security.MessageDigest
@@ -806,7 +807,7 @@ class FullSpeechConsentModalIndependentTest {
         Fixture().use { fixture ->
             local(fixture).use { scenario ->
                 val modal = open(scenario)
-                val foreignOwner = AudioRuntime.nextOwner()
+                val foreignOwner = (AudioRuntime.nextOwner() as? OwnerAllocation.Granted)?.owner ?: error("Unexpected Denied in audio owner test fixture")
                 assertTrue(AudioRuntime.ownership.acquire(foreignOwner, AudioKind.DIAGNOSTIC))
                 try {
                     scenario.onActivity { modal.negative.performClick() }

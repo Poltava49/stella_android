@@ -3,6 +3,7 @@ package com.samantha.assistant
 import android.os.Looper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.samantha.core.AudioKind
+import com.samantha.core.OwnerAllocation
 import com.samantha.core.SpeechError
 import com.samantha.core.SpeechMessage
 import com.samantha.core.SpeechPhase
@@ -30,7 +31,7 @@ class SpeechCoordinatorTest {
     @Test
     fun captureAndDiagnosticBusyRejectSpeechWithoutFactoryOrForeignRelease() {
         for (kind in listOf(AudioKind.DIAGNOSTIC, AudioKind.DICTATION)) {
-            val foreign = AudioRuntime.nextOwner()
+            val foreign = (AudioRuntime.nextOwner() as? OwnerAllocation.Granted)?.owner ?: error("Unexpected Denied in audio owner test fixture")
             assertTrue(AudioRuntime.ownership.acquire(foreign, kind))
             val factories = AtomicInteger()
             val coordinator = SpeechCoordinator({ factories.incrementAndGet(); FakeDriver() })
@@ -50,7 +51,7 @@ class SpeechCoordinatorTest {
 
     @Test
     fun captureFailedCleanupKeepsSpeechRejected() {
-        val capture = AudioRuntime.nextOwner()
+        val capture = (AudioRuntime.nextOwner() as? OwnerAllocation.Granted)?.owner ?: error("Unexpected Denied in audio owner test fixture")
         assertTrue(AudioRuntime.ownership.acquire(capture, AudioKind.DICTATION))
         assertFalse(AudioRuntime.ownership.completeCleanup(capture, false))
         assertTrue(AudioRuntime.ownership.snapshot.quarantined)

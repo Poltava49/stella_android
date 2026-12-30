@@ -15,6 +15,7 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.*
 import com.samantha.core.*
+import com.samantha.core.OwnerAllocation
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
@@ -247,7 +248,7 @@ class UnifiedVoiceIndependentTest {
             lateinit var host: VoiceInputActivity; scenario.onActivity { host = it }
             val review = propose(host, "Запомни: $NOTE")
             val reservation = checkNotNull(DictationCoordinator.reserve { _, _ -> error("No capture") })
-            val owner = AudioRuntime.nextOwner()
+            val owner = (AudioRuntime.nextOwner() as? OwnerAllocation.Granted)?.owner ?: error("Unexpected Denied in audio owner test fixture")
             try {
                 click(host, R.id.voice_route_question); memory(host); textIs(host, R.id.voice_command_argument, NOTE)
                 assertTrue(DictationCoordinator.captureEnqueued(reservation, owner)); DictationCoordinator.cancel(reservation)
@@ -263,7 +264,7 @@ class UnifiedVoiceIndependentTest {
                 finally { assertTrue(InferenceRuntime.ownership.complete(lease, true)) }
             }
             for (kind in AudioKind.values()) {
-                val token = AudioRuntime.nextOwner(); assertTrue(AudioRuntime.ownership.acquire(token, kind))
+                val token = (AudioRuntime.nextOwner() as? OwnerAllocation.Granted)?.owner ?: error("Unexpected Denied in audio owner test fixture"); assertTrue(AudioRuntime.ownership.acquire(token, kind))
                 try { click(host, R.id.voice_route_question); memory(host); textIs(host, R.id.voice_command_argument, NOTE) }
                 finally { assertTrue(AudioRuntime.ownership.completeCleanup(token, true)) }
             }
@@ -319,7 +320,7 @@ class UnifiedVoiceIndependentTest {
     @Test fun audioQuarantineRejectsRouteWithoutForceReleaseOrGateReplacement() {
         fixture().use { f -> ActivityScenario.launch(VoiceInputActivity::class.java).use { scenario ->
             lateinit var host: VoiceInputActivity; scenario.onActivity { host = it }
-            val owner = AudioRuntime.nextOwner(); assertTrue(AudioRuntime.ownership.acquire(owner, AudioKind.DIAGNOSTIC))
+            val owner = (AudioRuntime.nextOwner() as? OwnerAllocation.Granted)?.owner ?: error("Unexpected Denied in audio owner test fixture"); assertTrue(AudioRuntime.ownership.acquire(owner, AudioKind.DIAGNOSTIC))
             assertFalse(AudioRuntime.ownership.completeCleanup(owner, false))
             click(host, R.id.voice_route_question); memory(host)
             assertTrue(AudioRuntime.ownership.snapshot.quarantined); assertTrue(AudioRuntime.ownership.owns(owner))
