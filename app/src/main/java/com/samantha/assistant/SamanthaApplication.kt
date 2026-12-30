@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.ComponentCallbacks2
 
 class SamanthaApplication : Application() {
+    internal val captureBackendFactory: CaptureBackendFactory = AndroidCaptureBackendFactory()
+
     override fun onTrimMemory(level: Int) {
         val memoryObservation = MemoryResourceProbe.applicationTrim(level)
         VoiceAdmissionTrace.mark(VoiceAdmissionTrace.capture(), VoiceAdmissionEvent.CALLBACK,
