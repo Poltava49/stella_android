@@ -36,6 +36,7 @@ class CaptureDelegateIndependentTest {
         val session = AudioSession { 0L }
         val trace = Collections.synchronizedList(mutableListOf<String>())
         val acks = Collections.synchronizedList(mutableListOf<Ack>())
+        val snapshots = Collections.synchronizedList(mutableListOf<AudioDiagnosticService.Snapshot>())
         val errors = Collections.synchronizedMap(mutableMapOf<String, Throwable>())
         val blocked = mutableListOf<CountDownLatch>()
         var eventAction: ((String) -> Unit)? = null
@@ -102,7 +103,7 @@ class CaptureDelegateIndependentTest {
             override fun permissionsGranted() = permissions
             override fun locked() = locked
             override fun newWakeLock(): CaptureWakeLock { event("wake.new"); return wake }
-            override fun publish(snapshot: AudioDiagnosticService.Snapshot) { event("publish") }
+            override fun publish(snapshot: AudioDiagnosticService.Snapshot) { snapshots.add(snapshot); event("publish") }
             override fun snapshotRunning() = false
             override fun stopForegroundAndSelf() { event("stopForegroundAndSelf") }
             override fun stopSelf() { event("stopSelf") }
@@ -574,6 +575,63 @@ class CaptureDelegateIndependentTest {
             assertFalse(f.acks.single().success); assertTrue(f.ownership.snapshot.quarantined)
             assertFalse(f.trace.contains("decode"))
         }
+    }
+
+    /** P05 after-read placement: local access changes while the same admitted read is held. */
+    private fun assertHeldReadAccessLossWithoutRevocation(loseAccess: (Fixture) -> Unit) {
+        Fixture().use { f ->
+            f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true
+            val entered = CountDownLatch(1); val release = CountDownLatch(1)
+            f.readEntered = entered; f.readReturn = release; f.readCount = 1600; f.blocked.add(release)
+            f.call { f.delegate.start(10) }
+            var publishedBeforeLoss = 0
+            // Queue this sentinel before releasing read, so later delayed polls cannot overtake it.
+            val observed = FutureTask<Unit> {
+                assertEquals("P05: access lost during read must prevent stale append", 0,
+                    checkNotNull(f.state.voice).snapshot.sampleCount)
+                assertFalse(f.trace.contains("decode"))
+                assertTrue("P05: no level delivery after access loss",
+                    f.snapshots.drop(publishedBeforeLoss).all { it.level == 0 })
+                assertTrue(checkNotNull(f.readBuffer).all { it == 0.toShort() })
+                for (step in listOf("recorder.release", "devices.unregister", "communication.unregister", "clear", "mode.restore", "focus.abandon", "wake.held", "wake.release"))
+                    assertEquals(step, 1, f.trace.count { it == step })
+                assertEquals(1, f.acks.size)
+                val ack = f.acks.single()
+                assertEquals(73L, ack.token); assertEquals(71L, ack.owner)
+                assertTrue(ack.success); assertSame(f.worker, ack.thread)
+                assertNull(f.ownership.snapshot.owner)
+                assertFalse(f.ownership.snapshot.quarantined)
+                assertEquals(1, f.trace.count { it == "read" })
+                f.delegate.cleanupAndAcknowledge()
+                assertEquals(1, f.acks.size)
+                assertEquals(1, f.trace.count { it == "recorder.release" })
+            }
+            try {
+                await(entered)
+                publishedBeforeLoss = f.snapshots.size
+                assertEquals(0, checkNotNull(f.state.voice).snapshot.sampleCount)
+                assertTrue(f.ownership.canExecute(71))
+                assertFalse(f.ownership.snapshot.quarantined)
+                assertTrue(f.acks.isEmpty()); assertFalse(f.trace.contains("recorder.release"))
+                // The controlled read has filled this array and is now blocked on release.
+                // Use a nonzero measurable level, so a leaked level delivery cannot round to zero.
+                checkNotNull(f.readBuffer).fill(16384.toShort())
+                loseAccess(f)
+                assertTrue(f.ownership.canExecute(71))
+                assertFalse(f.ownership.snapshot.quarantined)
+                assertTrue(f.handler.post(observed))
+            } finally { release.countDown() }
+            try { observed.get(2, TimeUnit.SECONDS) }
+            catch (e: ExecutionException) { throw checkNotNull(e.cause) }
+        }
+    }
+
+    @Test(timeout = 10000) fun p05PermissionLostDuringHeldReadWithoutRevokeCannotAppendOrDeliverLevel() {
+        assertHeldReadAccessLossWithoutRevocation { it.permissions = false }
+    }
+
+    @Test(timeout = 10000) fun p05LockedDuringHeldReadWithoutRevokeCannotAppendOrDeliverLevel() {
+        assertHeldReadAccessLossWithoutRevocation { it.locked = true }
     }
 
 }
