@@ -123,14 +123,101 @@ state/start/poll/operation/cleanup переносятся в этот delegate �
 UI/FGS/notification/lifecycle bridge остаётся service. Разрешено только перемещение
 необходимого capture orchestration, не общий redesign coordinator.
 
-Delegate constructor принимает factory, context и существующий AudioRuntime.handler;
-остальные host callbacks/ownership dependencies передаются instance references той же
-service incarnation. Точные callback signatures переноса фиксирует precode P/source
-handoff; они не являются новыми внешними API или способом создать authority.
-Independent tests создают тот же production delegate с controlled factory и свежими
-local ownership/admission instances. Это проверка delegate+actual worker, а не
-Activity/Service lifecycle proof. Реальный Service всегда использует production root;
-подмены root через Intent, reflection, instrumentation globals/новый manifest runner нет.
+Delegate получает следующие literal instance bindings. Типы internal; они не
+являются новыми внешними API или способом создать authority. Production adapter
+CaptureCoordinator forwarding использует тот же DictationCoordinator, не новую сессию.
+
+```kotlin
+class CaptureState {
+    @Volatile var destroyed: Boolean = false
+    @Volatile var handedOff: Boolean = false
+    @Volatile var voice: DictationSession? = null
+    @Volatile var captureQueued: Boolean = false
+    @Volatile var captureAcknowledged: Boolean = false
+    @Volatile var captureResourcesAcquired: Boolean = false
+}
+interface CaptureHost {
+    fun permissionsGranted(): Boolean
+    fun locked(): Boolean
+    fun newWakeLock(): PowerManager.WakeLock
+    fun publish(snapshot: AudioDiagnosticService.Snapshot)
+    fun snapshotRunning(): Boolean
+    fun stopForegroundAndSelf()
+    fun stopSelf()
+}
+interface CaptureCoordinator {
+    fun find(token: Long): DictationSession?
+    fun reject(token: Long, error: DictationError)
+    fun discard(session: DictationSession)
+    fun captureCleanupComplete(token: Long, owner: Long, success: Boolean): Boolean
+    fun decode(context: Context, session: DictationSession, pcm: CapturedPcm)
+}
+class CaptureDelegate(
+    context: Context, worker: Handler, factory: CaptureBackendFactory,
+    owner: Long?, ownership: AudioOwnership, session: AudioSession,
+    state: CaptureState, coordinator: CaptureCoordinator, host: CaptureHost
+) {
+    fun start(deviceId: Int)
+    fun finish(message: String)
+    fun finishVoiceCapture()
+    fun acknowledgeCaptureCleanup(success: Boolean)
+    fun cleanupAndAcknowledge(): Boolean
+    fun stopSessionAndPublishStoppedIfRunning()
+    fun clearSamples()
+}
+```
+
+Service создаёт ровно один CaptureState и delegate на incarnation. owner — уже
+полученный captureOwner?.owner, ownership — тот же AudioRuntime.ownership, session —
+тот же существующий AudioSession; constructor не получает новый owner/lease и не
+создаёт session. Переданный worker — прежний AudioRuntime.handler, context — application
+context. CaptureDelegate хранит references, не копии этих объектов. Coordinator
+forwarder не меняет tokens/Boolean/result/throwables и не вызывает callbacks сам.
+
+permissionsGranted читает прежние RECORD_AUDIO/BLUETOOTH_CONNECT/POST_NOTIFICATIONS
+на момент вызова; locked читает прежний KeyguardManager.isDeviceLocked. newWakeLock
+только создаёт PARTIAL_WAKE_LOCK с прежним tag; acquire610000ms выполняется отдельной
+operation delegate с публикацией wakeLock в его ledger до finishUse. publish записывает
+тот же volatile companion snapshot непосредственно, без main post/новой очереди;
+snapshotRunning читает snapshot.running. stopForegroundAndSelf выполняет в порядке
+stopForeground(STOP_FOREGROUND_REMOVE), stopSelf; stopSelf — только прежний service
+вызов. Host методы не добавляют guards, не глотают ошибки и не создают новую authority.
+
+start/finish/finishVoiceCapture/cleanupAndAcknowledge/stopSessionAndPublishStoppedIfRunning
+worker-only. Последний метод вызывает session.stop, затем публикует «Остановлено»
+только если snapshotRunning, как source onDestroy. clearSamples только заполняет
+собственный PCM массив нулями; допускается main только в прежней ветке owner==null,
+где не было worker capture. acknowledgeCaptureCleanup сохраняет прежний вызов с main
+или worker, volatile gate captureQueued/captureAcknowledged и те же owner/token.
+Не вводить новый CAS/lock/order или перенос ack на другую очередь при extraction.
+
+Independent tests создают этот же production delegate с controlled factory и
+local ownership/admission, state/session/host/coordinator instances. Это проверка
+delegate+actual worker, а не Activity/Service lifecycle proof. Реальный Service всегда
+использует production root; подмены root через Intent, reflection, instrumentation
+globals/новый manifest runner нет.
+
+| Source980 поле/метод | Владелец после extraction / binding |
+| --- | --- |
+| captureOwner, dispatcher, notificationId, activeInstance, intent parsing/onStartCommand/onBind | Service; allocation/promotion/enqueue/STOP dispatch порядок прежний. |
+| destroyed/handedOff/voice/captureQueued/captureAcknowledged/captureResourcesAcquired | Единственный CaptureState; все прежние reads/writes перепривязаны к нему, volatile сохранён, дублирующих service/delegate копий нет. |
+| session, ownership, handler | Тот же instance reference передан constructor; не создаётся второй lifecycle/resource owner. |
+| recorder/headset/previousMode/focus/callback flags/wakeLock/samples/poll | Delegate own ledger; backend хранит только свои platform handles/request/callback objects. |
+| devicesCallback/communicationListener | Backend wrapper передаёт событие delegate на том же worker; прежние destroyed/session/headset проверки остаются delegate. |
+| operation/start/poll/cleanup/cleanupAndAcknowledge/acknowledgeCaptureCleanup/finish/finishVoiceCapture | Delegate, прежний порядок/условия/primary propagation; terminal host calls через точные методы выше. |
+| permissions/Keyguard/PowerManager/snapshot/stopForeground/stopSelf | CaptureHost forwarding на исходный service/system operation, без policy changes. |
+| find/reject/discard/captureCleanupComplete/decode из вынесенных методов | CaptureCoordinator forwarding на прежний singleton; сама DictationSession остаётся тем же state.voice. |
+| onDestroy | Service синхронно state.destroyed=true и activeInstance clear; прежний cancel той же voice при !handedOff; post delegate cleanup+session stop; rejected post ack(false); super порядок прежний. |
+
+Service onStartCommand по-прежнему ассоциирует voice/request/owner и captureEnqueued
+до enqueue, теперь записывая те же флаги в state. Worker lambda сохраняет destroyed,
+find identity, acquire и locked проверки; acquired flag пишется до delegate.start.
+Не moving dispatcher/FGS на worker и не delaying foreground promotion behind cleanup.
+Static cancelDictation/finishDictation сохраняют post, activeInstance/destroyed/token
+checks и вызовы на той же state.voice; finishCapture остаётся перед finishVoiceCapture.
+Service исключительные ветки и очередь rejected post используют delegate ack без
+изменения predicates. Наличие owner==null не создаёт synthetic delegate owner.
+Это точная extraction boundary, не новая cancellation/publication semantics.
 
 Все backend/recorder методы, включая reserve/cleanup, worker-only: проверка
 Looper.myLooper===worker.looper до действия; violation IllegalStateException, ноль
