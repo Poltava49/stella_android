@@ -693,8 +693,10 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
             invocationBridge.cleanupConfirmed(run.generation, released && !run.handoffCancelled)
             // Core069 issued its own unchanged TTL above. This conservative scheduler bound is
             // sampled after issuance/navigation, so it cannot revoke an otherwise valid token early.
-            if (released && run.matched && !run.handoffCancelled && handoff === run)
-                scheduleHandoffTick(run.generation, deadline(now(), 5000))
+            if (released && run.matched && !run.handoffCancelled && handoff === run) {
+                try { scheduleHandoffTick(run.generation, deadline(now(), 5000)) }
+                catch (failure: Throwable) { schedulerHandoffFailure(run.generation, failure) }
+            }
             val newer = current
             if (released && (newer == null || newer === run || newer.host !== run.host)) {
                 try {
