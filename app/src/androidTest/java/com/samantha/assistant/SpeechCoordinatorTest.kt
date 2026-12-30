@@ -1,5 +1,6 @@
 package com.samantha.assistant
 
+import com.samantha.core.OwnerAllocation
 import android.os.Looper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.samantha.core.AudioKind
@@ -30,7 +31,7 @@ class SpeechCoordinatorTest {
     @Test
     fun captureAndDiagnosticBusyRejectSpeechWithoutFactoryOrForeignRelease() {
         for (kind in listOf(AudioKind.DIAGNOSTIC, AudioKind.DICTATION)) {
-            val foreign = AudioRuntime.nextOwner()
+            val foreign = (AudioRuntime.nextOwner() as OwnerAllocation.Granted).owner
             assertTrue(AudioRuntime.ownership.acquire(foreign, kind))
             val factories = AtomicInteger()
             val coordinator = SpeechCoordinator({ factories.incrementAndGet(); FakeDriver() })
@@ -50,7 +51,7 @@ class SpeechCoordinatorTest {
 
     @Test
     fun captureFailedCleanupKeepsSpeechRejected() {
-        val capture = AudioRuntime.nextOwner()
+        val capture = (AudioRuntime.nextOwner() as OwnerAllocation.Granted).owner
         assertTrue(AudioRuntime.ownership.acquire(capture, AudioKind.DICTATION))
         assertFalse(AudioRuntime.ownership.completeCleanup(capture, false))
         assertTrue(AudioRuntime.ownership.snapshot.quarantined)

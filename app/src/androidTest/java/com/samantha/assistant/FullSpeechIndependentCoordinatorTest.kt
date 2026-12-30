@@ -1,5 +1,6 @@
 package com.samantha.assistant
 
+import com.samantha.core.OwnerAllocation
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.samantha.core.FullSpeechError
@@ -175,7 +176,7 @@ class FullSpeechIndependentCoordinatorTest {
         val factories = java.util.concurrent.atomic.AtomicInteger()
         val c = FullSpeechCoordinator({ factories.incrementAndGet(); Driver() })
         for (kind in com.samantha.core.AudioKind.values()) {
-            val token = AudioRuntime.nextOwner()
+            val token = (AudioRuntime.nextOwner() as OwnerAllocation.Granted).owner
             assertTrue(AudioRuntime.ownership.acquire(token, kind))
             try {
                 assertNull(c.start("private", 49) { true })

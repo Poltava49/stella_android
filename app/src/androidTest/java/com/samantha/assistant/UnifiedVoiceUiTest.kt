@@ -1,5 +1,6 @@
 package com.samantha.assistant
 
+import com.samantha.core.OwnerAllocation
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -189,7 +190,7 @@ class UnifiedVoiceUiTest {
             val gate = InferenceRuntime.ownership
             val inference = checkNotNull(gate.acquire(InferenceKind.DICTATION))
             try { denied() } finally { assertTrue(gate.complete(inference, true)) }
-            val audio = AudioRuntime.nextOwner()
+            val audio = (AudioRuntime.nextOwner() as OwnerAllocation.Granted).owner
             assertTrue(AudioRuntime.ownership.acquire(audio, AudioKind.DIAGNOSTIC))
             try { denied() } finally { assertTrue(AudioRuntime.ownership.completeCleanup(audio, true)) }
             scenario.onActivity { activity ->
@@ -202,7 +203,7 @@ class UnifiedVoiceUiTest {
 
     @Test fun pendingCaptureCleanupRequiresAcknowledgementBeforeFreshSwitch() {
         val source = checkNotNull(DictationCoordinator.reserve { _, _ -> error("No capture") })
-        val audioOwner = AudioRuntime.nextOwner()
+        val audioOwner = (AudioRuntime.nextOwner() as OwnerAllocation.Granted).owner
         assertTrue(DictationCoordinator.captureEnqueued(source, audioOwner))
         try {
             DictationCoordinator.cancel(source)

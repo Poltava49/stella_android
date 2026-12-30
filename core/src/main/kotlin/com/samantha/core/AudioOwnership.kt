@@ -3,37 +3,56 @@ package com.samantha.core
 enum class AudioKind { DIAGNOSTIC, DICTATION, SPEECH }
 data class AudioOwnershipSnapshot(val owner: Long?, val kind: AudioKind?, val quarantined: Boolean = false)
 
-/** The platform owner must clean up audio before releasing its lease. */
-class AudioOwnership {
+/** Cleanup authority survives execution quarantine; operation slots never prove settlement. */
+class AudioOwnership(val authority: RuntimeAdmissionAuthority = RuntimeAdmissionAuthority()) {
     private var current = AudioOwnershipSnapshot(null, null)
+    private var attempt: UseAttempt? = null
+    private var receipt: PublicationReceipt? = null
 
     val snapshot: AudioOwnershipSnapshot
-        @Synchronized get() = current
+        get() = synchronized(authority.monitor) { current.copy(quarantined = current.quarantined || !authority.isClear()) }
 
-    @Synchronized
-    fun acquire(owner: Long, kind: AudioKind): Boolean {
-        if (current.owner != null) return false
-        current = AudioOwnershipSnapshot(owner, kind)
-        return true
+    fun acquire(owner: Long, kind: AudioKind): Boolean = synchronized(authority.monitor) {
+        if (current.owner != null || current.quarantined || !authority.isClear()) false
+        else { current = AudioOwnershipSnapshot(owner, kind); receipt = null; true }
     }
 
-    @Synchronized
-    fun owns(owner: Long): Boolean = current.owner == owner
+    fun owns(owner: Long): Boolean = synchronized(authority.monitor) { current.owner == owner }
 
-    @Synchronized
-    fun completeCleanup(owner: Long, success: Boolean): Boolean {
-        if (current.owner != owner || current.quarantined) return false
-        if (!success) {
-            current = current.copy(quarantined = true)
-            return false
+    fun canExecute(owner: Long): Boolean = synchronized(authority.monitor) { executable(owner) }
+
+    private fun executable(owner: Long) = current.owner == owner && !current.quarantined && authority.isClear()
+
+    fun beginUse(owner: Long): UseAttempt? = synchronized(authority.monitor) {
+        if (!executable(owner) || attempt != null) null
+        else UseAttempt.issue().also { attempt = it }
+    }
+
+    fun finishUse(value: UseAttempt): UseCompletion = synchronized(authority.monitor) {
+        if (attempt !== value) UseCompletion.IGNORED
+        else {
+            attempt = null
+            if (!current.quarantined && authority.isClear()) UseCompletion.CURRENT else UseCompletion.REVOKED
         }
-        return release(owner)
     }
 
-    @Synchronized
-    fun release(owner: Long): Boolean {
-        if (current.owner != owner || current.quarantined) return false
-        current = AudioOwnershipSnapshot(null, null)
-        return true
+    fun publication(owner: Long): PublicationReceipt? = synchronized(authority.monitor) {
+        if (!executable(owner)) null
+        else {
+            val existing = receipt
+            if (existing == null) PublicationReceipt.issue(authority).also { receipt = it }
+            else existing.takeIf { it.phase == PublicationReceipt.Phase.OPEN }
+        }
+    }
+
+    fun completeCleanup(owner: Long, success: Boolean): Boolean = synchronized(authority.monitor) {
+        if (current.owner != owner || current.quarantined) false
+        else if (!success) { current = current.copy(quarantined = true); false }
+        else release(owner)
+    }
+
+    fun release(owner: Long): Boolean = synchronized(authority.monitor) {
+        if (current.owner != owner || current.quarantined || attempt != null) false
+        else { current = AudioOwnershipSnapshot(null, null); receipt = null; true }
     }
 }
