@@ -1,5 +1,6 @@
 package com.samantha.assistant
 
+import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -14,6 +15,9 @@ internal class AndroidRecorderDriver(private val worker: Handler) : RecorderDriv
         check(Looper.myLooper() === worker.looper) { "Recorder driver requires its worker" }
     }
 
+    // The delegate checks runtime permission before acquisition; its SecurityException path
+    // handles revocation during construction. Lint cannot follow that instance-port boundary.
+    @SuppressLint("MissingPermission")
     override fun construct(bufferBytes: Int) {
         checkWorker()
         // Store build's raw result immediately, before returning or allocating any wrapper.
