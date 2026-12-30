@@ -12,6 +12,7 @@ import android.widget.Spinner
 import android.widget.TextView
 import com.samantha.core.RouteFamily
 import com.samantha.core.RoutePort
+import com.samantha.core.RouteSelection
 import com.samantha.core.RouteSelectionResult
 import com.samantha.core.WakeServiceSessionPolicy
 
@@ -28,6 +29,7 @@ class WakeListeningActivity : Activity() {
     private var inputs: List<RoutePort> = emptyList()
     private var outputs: List<RoutePort> = emptyList()
     private var consent: AlertDialog? = null
+    private var confirmedSelection: RouteSelection? = null
     private var resumed = false
     private var admissionMessage: Int? = null
     private val update = object : Runnable {
@@ -77,6 +79,7 @@ class WakeListeningActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        confirmedSelection = null
         main.removeCallbacks(update)
         consent?.dismiss()
         consent = null
@@ -135,24 +138,38 @@ class WakeListeningActivity : Activity() {
             .setMessage(R.string.wake_consent)
             .setNegativeButton(R.string.wake_cancel, null)
             .setPositiveButton(R.string.wake_enable) { _, _ ->
-                // No restored consent or Intent token replaces fresh coordinator facts.
-                if (resumed) {
-                    val result = coordinator.enableFromVisibleUi(selected.selection, consentAccepted = true)
-                    admissionMessage = when (result) {
-                        WakeEnableResult.REQUESTED -> R.string.wake_requesting
-                        WakeEnableResult.DENIED -> R.string.wake_denied
-                        WakeEnableResult.BUSY -> R.string.wake_busy
-                    }
-                    render()
-                }
+                // A modal dialog still owns focus here. Submit only after our own focus returns.
+                if (resumed) confirmedSelection = selected.selection
             }
             .create().also { dialog ->
-                dialog.setOnDismissListener { consent = null }
+                dialog.setOnDismissListener {
+                    consent = null
+                    submitConfirmedSelection()
+                }
                 dialog.show()
             }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) submitConfirmedSelection()
+    }
+
+    private fun submitConfirmedSelection() {
+        if (!resumed || !hasWindowFocus() || consent != null) return
+        val selection = confirmedSelection ?: return
+        confirmedSelection = null // Exactly one attempt; denied admission never retries on focus events.
+        val result = coordinator.enableFromVisibleUi(selection, consentAccepted = true)
+        admissionMessage = when (result) {
+            WakeEnableResult.REQUESTED -> R.string.wake_requesting
+            WakeEnableResult.DENIED -> R.string.wake_denied
+            WakeEnableResult.BUSY -> R.string.wake_busy
+        }
+        render()
+    }
+
     private fun stopCurrent() {
+        confirmedSelection = null
         consent?.dismiss()
         consent = null
         coordinator.snapshot().generation?.let { coordinator.stopFromUi(it) }
