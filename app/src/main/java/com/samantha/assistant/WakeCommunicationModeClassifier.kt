@@ -36,7 +36,8 @@ internal object WakeCommunicationModeClassifier {
                 WakeOwnModeStage.CAPTURE_STARTING, WakeOwnModeStage.PROBING -> o.modeSetConfirmed && o.focusGranted
                 else -> false
             }
-            if (starting) return WakeModeClassification.OWN_STARTING
+            if (starting) return if (currentBindings(c)) WakeModeClassification.OWN_STARTING
+                else WakeModeClassification.UNKNOWN
         }
         if (o.stage != WakeOwnModeStage.CONFIRMED || !o.modeSetConfirmed || !o.focusGranted)
             return WakeModeClassification.UNKNOWN
@@ -57,10 +58,12 @@ internal object WakeCommunicationModeClassifier {
         if (SelectedRouteVerifier.verify(c.selection, route, nowMs).status != RouteStatus.REPORTED_ROUTE_CONSISTENT)
             return WakeModeClassification.UNKNOWN
         // A revocation racing the report reads cannot become an own-mode proof.
-        return if (!c.fence.revoked && c.selections.isCurrent(c.selection) &&
-            !RuntimeAdmission.isQuarantined() && AudioRuntime.ownership.canExecute(c.owner))
-            WakeModeClassification.OWN_CONFIRMED else WakeModeClassification.UNKNOWN
+        return if (currentBindings(c)) WakeModeClassification.OWN_CONFIRMED else WakeModeClassification.UNKNOWN
     }
+
+    private fun currentBindings(c: WakeOwnModeContext): Boolean = !c.fence.revoked &&
+        c.selections.isCurrent(c.selection) && !RuntimeAdmission.isQuarantined() &&
+        AudioRuntime.ownership.canExecute(c.owner)
 
     private fun CapturePort.route(role: RouteRole): RoutePort? {
         if ((role == RouteRole.INPUT && !source) || (role == RouteRole.OUTPUT && !sink)) return null
