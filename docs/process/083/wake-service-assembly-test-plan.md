@@ -1,4 +1,4 @@
-# P83-ASM v0.2: независимый план сквозной сборки
+# P83-ASM v0.3: независимый план сквозной сборки
 
 ## Версия и независимость
 
@@ -8,10 +8,10 @@
 Номер нового assembly issue в составе #83 фиксирует root; этот P не закрывает
 исторические задачи. Независимый reviewer — `/root/stream99_precode_acceptance`.
 
-S: [wake-service-assembly-spec.md](wake-service-assembly-spec.md), S83-ASM v0.2,
-коммит `d5d49b2fa50d65b7ec3d02eaa3c322b83dd5b41c`, SHA256
-`7d5ee58ebfcbdad8b58e2b30cbf01268d020d33dd0b1b3c07f20d2a04a8b5b9b`.
-Основа WT —9f411eaa, затем импорт exact writer284f9a90/d5d49b2f; ветка `test/83-wake-service-assembly`.
+S: [wake-service-assembly-spec.md](wake-service-assembly-spec.md), S83-ASM v0.3,
+коммит `040e1afc154601386921735f25ca123e07ee5abd`, SHA256
+`e2280ca58a671f1e0daca763dcc4ddc07da26604c09a23643eeb575ccb4b0577`.
+Основа WT —9f411eaa, затем exact writer284f9a90/d5d49b2f/040e1afc; ветка `test/83-wake-service-assembly`.
 Полный коммит P и SHA256 связываются внешним reviewer receipt после коммита;
 самоприёмки или записи journal здесь нет. Изменение S возвращает P на сверку.
 
@@ -54,13 +54,36 @@ Main lane/mainLooper, audio lane===AudioRuntime.handler; control/decoder раз�
 между собой/остальными. Не угадывать дополнительных API; несоответствие exact S
 возвращается writer. Test composition не даёт resource authority или hardware proof.
 
-Для A28 конкретная existing full-speech seam — `FullSpeechEnvironment.factory`
-и `headsetReader`, не `VoiceInputActivity.speechFactory` (последняя обслуживает
-только generic status speech). Нужен controlled device catalog/driver при
-реальных permissions/unlocked и actual UI selection/consent. Это уточнение
-области existing seams передано writer: exact S0.2 явно не фиксирует full-speech
-catalog composition. До подтверждения S/reviewer A28 остаётся OPEN, не разрешено
-фабриковать guard=true или выдавать generic status за full-note/search чтение.
+### Узкая поправка A28 по S0.3
+
+R83-ASM06-FULL-SPEECH-COMPOSITION проверяется через actual
+`FullSpeechControls` → `FullSpeechConfirmation` → `FullSpeechCoordinator`.
+Literal existing fields в `FullSpeechEnvironment`:
+`factory: ((Activity) -> SpeechDriver)?` и
+`headsetReader: ((Activity) -> List<FullSpeechHeadset>)?`;
+`FullSpeechHeadset(id: Int,label: String,bluetooth: Boolean)`.
+Это существующие volatile seams, не новые production объявления.
+
+В свежем instrumentation процессе до Activity установить только controlled
+factory и immutable catalog≤128. Catalog содержит OUTPUT явно выбранного
+CONTROLLED_ROUTE fixture; пометка CONTROLLED_CATALOG обязательна. Factory spy
+проверяет actual Activity identity и переданный драйверу deviceId против real UI
+selection. `permissionReader`/`unlockedReader` остаются null, actual permissions,
+Keyguard/resumed/focused/current source generation и shared gates не подменяются.
+
+После реального command result/заметки пройти `full_speech_headsets` → Read →
+actual confirmation. До confirm, после Cancel и held старого button factory/speak0.
+Fresh confirm читает ровно текущую разрешённую note/search fragment один раз;
+retired catalog/no device, потеря permission/lock/source или sticky quarantine
+дают отказ до начала либо cancellation после начала по старому контракту.
+Проверить controlled driver callback → actual UI status/Stop/own lease cleanup.
+Не direct coordinator.start, не private selected/source/consent/view mutation.
+Generic `VoiceInputActivity.speechFactory`/status не full-note/search evidence.
+
+Fixture восстанавливает только свои factory/catalog после own Stop и quiescent
+cleanup; unknown не выдаёт cleanup success и не снимается authority reset.
+Каждый новый процесс стартует с production null defaults. Смена S/P pins и этот
+A28 delta не дают runtime/code grant; остальные37семейств и ASM-H OPEN неизменны.
 
 ## Среда и наблюдения
 
@@ -122,7 +145,7 @@ catalog composition. До подтверждения S/reviewer A28 остаёт
 | A25 / ASM-06 | Wake→команда «Запомни: Проверить фильтр Саманты»→real parser/review→confirm/double tap/duplicate result. | До confirm repository unchanged, HTTP/LLM/TTS0; после одна actual note исходного text/ID. Unknown/Invalid не сохраняют; storage failure не saved. Нет seed repository/fake review. |
 | A26 / ASM-06 | Новая явная wake сессия после cleanup→«Моя память: фильтр Саманты»→отдельный confirm→actual Memory экран→та же note. | Результат из actual A25 repository, поиск не меняет storage; сеть0. При lock private text не доступен/не озвучивается. После unlock старый consent не восстанавливается. Используется actual принятый CommandParser, без нового alias. |
 | A27 / ASM-06 | Новая wake→«найди в интернете Синтетический запрос»→production import→draft edit→review→confirm. Controlled transport отдаёт synthetic source. | До confirm requests0, после1 с текущей правкой. Source/URL/snippet доступны прежними controls. Wake/command consent не HTTP consent. Key/network/quota/malformed/cancel/stale cases78 сохраняются; live provider0. |
-| A28 / ASM-06 | Для результата поиска и note отдельно headset→read→cancel, затем новый read→fresh speech confirm→Stop; old consent button retained. | Factory/speak0 до confirm и после cancel/old button. Затем один speak exact текущего разрешённого текста через existing controls/ownership. Search consent не speech consent; no-speaker fallback. Stop own cleanup либо explicit unknown/quarantine. |
+| A28 / ASM-06 | Startup controlled FullSpeechEnvironment.factory/headsetReader по S0.3; actual command→подтверждённый result/note→full_speech_headsets→Read→Cancel, затем fresh confirm→controlled driver callback→UI Stop. Проверить held button, retired catalog/deviceId, permission/lock/source loss и sticky quarantine. | Factory/speak0 до confirm и после cancel/old button. Один speak exact current text через actual FullSpeechControls/Confirmation/Coordinator/shared guards; deviceId равен UI selection. Permission/unlocked readers null; catalog≤128 CONTROLLED_CATALOG согласован с OUTPUT CONTROLLED_ROUTE. Retired device denied; own Stop/quiescent cleanup прежде restoration, unknown не reset. Generic status не A28, hardware OPEN. |
 | A29 / ASM-06/07 | В listening/command capture/review/search running/speech отдельно реальный UI/notification Stop и Back; затем retained callbacks. | Revoke identity/fence/private actions прежде cleanup. Нет late write/HTTP/speech/navigation. Back на consent отменяет панель, не подтверждает. Старые manual Back/Modal тесты применимы только к exact unchanged code. |
 | A30 / ASM-06/07 | Permission/route/call loss, Activity/service destruction, low-memory/deadline на каждой lane; recreation. | Revoke до новых действий, attempt-all и sticky quarantine при unknown. Нет persisted enabled/request/Invocation/PCM/consent/rearm. Реальный call/headset путь hardware OPEN; controlled loss доказывает software реакции. |
 | A31 / ASM-07 | Exact source inventory: manual/diagnostic/wake capture, ASR, localLLM/model operations, summary, generic/full speech, publication. | Единая actual RuntimeAdmission.authority/shared actual ownership; REQUESTED/COMMITTED no-new-work, own cleanup сохраняется. Нет alternate gate/allocator/stronger old requires. Checked generation/lookup exhaustion fail closed по source+existing pure proof, без MAX seeds. Source proof не runtime PASS всех физических schedules. |
