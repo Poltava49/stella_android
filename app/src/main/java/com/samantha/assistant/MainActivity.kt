@@ -62,6 +62,12 @@ class MainActivity : Activity() {
             UiStyle.button(this)
             setOnClickListener { startActivity(Intent(this@MainActivity, VoiceInputActivity::class.java)) }
         })
+        layout.addView(Button(this).apply {
+            id = R.id.open_wake_button
+            setText(R.string.wake_entry_title)
+            UiStyle.button(this)
+            setOnClickListener { startActivity(Intent(this@MainActivity, WakeListeningActivity::class.java)) }
+        })
         status = UiStyle.text(TextView(this).apply { id = R.id.status_text }, 14f, Palette.MUTED)
         devices = Spinner(this).apply {
             minimumHeight = UiStyle.dp(context, 48)

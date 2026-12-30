@@ -32,6 +32,8 @@
         <activity android:name=".MemoryActivity" android:enableOnBackInvokedCallback="true" android:exported="false" />
         <activity android:name=".WebSearchActivity" android:enableOnBackInvokedCallback="false" android:exported="false" />
         <activity android:name=".WebSearchSettingsActivity" android:enableOnBackInvokedCallback="false" android:exported="false" />
+        <activity android:name=".WakeListeningActivity" android:enableOnBackInvokedCallback="false" android:exported="false" />
+        <service android:name=".WakeListeningService" android:exported="false" android:foregroundServiceType="microphone" />
         <service android:name=".AudioDiagnosticService" android:exported="false" android:foregroundServiceType="microphone" />
     </application>
 </manifest>
