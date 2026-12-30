@@ -21,7 +21,7 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="tinyasr-independent-")
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
 
     def manifest(self):
         return {
