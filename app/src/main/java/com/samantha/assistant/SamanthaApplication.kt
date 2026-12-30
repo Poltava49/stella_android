@@ -32,21 +32,36 @@ open class SamanthaApplication : Application() {
     internal val wakeCoordinator: WakeCoordinator by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         check(Looper.myLooper() === Looper.getMainLooper()) { "Wake component requires main" }
         synchronized(componentMonitor) {
-            check(componentApplication == null) { "Wake component already belongs to this process" }
-            val control = HandlerThread("samantha-wake-control").apply { start() }
-            val decoder = HandlerThread("samantha-wake-decoder").apply { start() }
+            check(componentApplication == null) { "Wake component cannot be recreated in this process" }
+            // Retain the attempt before allocation. Failed lazy initializers cannot retry resources.
+            componentApplication = this
+            var control: HandlerThread? = null
+            var decoder: HandlerThread? = null
             try {
+                val ownControl = HandlerThread("samantha-wake-control")
+                control = ownControl
+                ownControl.start()
+                val ownDecoder = HandlerThread("samantha-wake-decoder")
+                decoder = ownDecoder
+                ownDecoder.start()
                 WakeCoordinator(this,
-                    WakeLanes(Handler(Looper.getMainLooper()), Handler(control.looper),
-                        AudioRuntime.handler, Handler(decoder.looper)),
-                    createWakeAssemblyPorts(), RouteSelectionAuthority()).also {
-                    componentApplication = this
-                    createdWake = it
-                }
+                    WakeLanes(Handler(Looper.getMainLooper()), Handler(ownControl.looper),
+                        AudioRuntime.handler, Handler(ownDecoder.looper)),
+                    createWakeAssemblyPorts(), RouteSelectionAuthority()).also { createdWake = it }
             } catch (failure: Throwable) {
-                control.quitSafely()
-                decoder.quitSafely()
-                throw failure
+                componentStartupFailure = failure
+                listOf(control, decoder).forEachIndexed { index, thread ->
+                    try { thread?.quitSafely() }
+                    catch (cleanup: Throwable) { componentCleanupFailures[index] = cleanup }
+                }
+                val primary = if (failure is Error) failure
+                    else componentCleanupFailures.firstOrNull { it is Error } ?: failure
+                (listOf(failure) + componentCleanupFailures.toList()).forEach { other ->
+                    if (other != null && other !== primary) {
+                        try { primary.addSuppressed(other) } catch (_: Throwable) { /* Original slots remain retained. */ }
+                    }
+                }
+                throw primary
             }
         }
     }
@@ -54,6 +69,8 @@ open class SamanthaApplication : Application() {
     private companion object {
         val componentMonitor = Any()
         var componentApplication: SamanthaApplication? = null
+        var componentStartupFailure: Throwable? = null
+        val componentCleanupFailures = arrayOfNulls<Throwable>(2)
     }
 
     private fun stopWakeForMemory() {
