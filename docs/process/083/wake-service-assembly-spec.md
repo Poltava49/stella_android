@@ -244,10 +244,12 @@ internal class WakeInvocationBridge(
     platform: WakePlatformPort, navigation: WakeNavigationPort
 ) {
     fun beginGeneration(generation: Long)
-    fun recordMatch(generation: Long, ceiling: WakeInvocationPolicy.Ceiling)
+    fun recordMatch(generation: Long, ceiling: WakeInvocationPolicy.Ceiling, selection: RouteSelection)
     fun cleanupConfirmed(generation: Long, success: Boolean)
     fun targetResumed(lookupId: Long, target: VoiceInputActivity)
     fun targetLost(target: VoiceInputActivity)
+    fun authorizeBegin(invocation: WakeInvocationPolicy.Invocation, target: VoiceInputActivity,
+        begin: (RouteSelection) -> Unit): Boolean
     fun revoke(generation: Long)
     fun tick()
 }
@@ -311,8 +313,12 @@ main ===mainLooper; остальные две lanes различны между 
 создающая подкласс SamanthaApplication с override createWakeAssemblyPorts до первого
 component access. Это обычная composition того же production coordinator, не mutable
 runtime factory hook, Intent mode или test-only trusted result. В actual FGS/UI AC tests
-platform/service/navigation используют real Android реализации; подменяются только внешние
-capture/native/model boundary с маркировкой CONTROLLED. Выдача/отзыв Android permissions,
+accessFacts/startService/navigation и service promotion используют real Android реализации.
+Допускается immutable androidTest decorator WakePlatformPort: accessFacts/startService
+делегируются actual Android port, только routes() возвращает controlled enumeration,
+согласованную с controlled capture backend. Результат явно маркируется CONTROLLED_ROUTE,
+а не реальным headset/hardware PASS. Также подменяются внешние capture/native/model boundary
+с маркировкой CONTROLLED. Выдача/отзыв Android permissions,
 lifecycle/Focus/lock guards и service promotion не фабрикуются. Model fake возвращает
 fixture directory, fake native не читает реальную модель. Synthetic coordinator AC tests
 могут внедрять accessFacts/clock и явно считаются только synthetic, не Android/hardware PASS.
@@ -349,3 +355,30 @@ VoiceInputActivity и additive enum изменения. Tester не пишет i
 blobs. В manifest отдельно перечислены differences; stale RouteSelection/Verifier не
 заменяют принятые main95, а WebSearchSummaryPolicy не переносится как wake dependency.
 Shared runtime caller hunks требуют своей source приёмки и exact integrated CI.
+
+
+### Проверяемый target без зависимости от наличия гарнитуры в эмуляторе
+
+recordMatch получает от own coordinator ту же actual current RouteSelection и сохраняет
+её только в одном pending handoff record с generation/Invocation/lookup. Пока идёт valid
+match cleanup/handoff, selection reference сохраняется; native/audio leases при этом
+полностью освобождаются. Любой иной Stop, stale enumeration, expiry или revoke делает
+handoff inert и закрывает pending selection. Reference не превращается в право записи:
+на target ещё обязательны fresh availability/access/route и actual shared guards.
+
+`authorizeBegin(invocation,target,begin)` — единственный final-gate bridge entry для
+proposed VoiceInputActivity.beginFromWake. Он main-only, проверяет actual own target,
+current invocation/selection и fresh Android guards; вызывает actual069 authorizeBegin.
+Только AUTHORIZED синхронно вызывает begin с той же opaque selection без post/yield;
+callback возвращается в общий production capture begin body. false/exception не выдаёт
+повторную попытку. Identity/facts нельзя подменить callback-returned allowed Boolean.
+
+Target extraction общего begin body допускает selectedOutputId из проверенной opaque
+selection bridge вместо legacy spinner AudioDeviceInfo. Legacy manual begin остаётся
+со старым spinner и теми же guards; его valid domain не сужается. Для wake entry fresh
+selected ports проверяются через тот же immutable composition platform.routes и
+selection authority, затем existing capture service получает выбранный output id через
+обычный in-process registered dictation session. Intent id не даёт authority. Production
+routes читаются из реального Android; только явно CONTROLLED_ROUTE fixture подаёт
+синтетические порты. Не нужны reflection, fake AudioDeviceInfo или изменение private
+VoiceInputActivity.available. Такой adapter не означает physical pairing и не снимает ASM-H.
