@@ -75,8 +75,7 @@ open class SamanthaApplication : Application() {
 
     private fun stopWakeForMemory() {
         val coordinator = createdWake ?: return
-        val generation = coordinator.snapshot().generation ?: return
-        coordinator.stopFromUi(generation)
+        coordinator.stopForMemory()
     }
 
     override fun onTrimMemory(level: Int) {
