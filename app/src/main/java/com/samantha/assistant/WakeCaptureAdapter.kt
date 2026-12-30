@@ -278,7 +278,8 @@ internal class WakeCaptureAdapter(
                 reported == ownConfigurations.first()
         }) { "Wake capture active configuration conflict" }
         val full = recording && sessionId > 0 && config != null && config.input != null &&
-            input != null && config.input == input && output != null
+            input != null && config.input == input && output != null &&
+            ownConfigurations.size == 1 && ownConfigurations.single() == config
         check(full || communication?.stage != WakeOwnModeStage.CONFIRMED) {
             "Wake confirmed capture report lost"
         }
