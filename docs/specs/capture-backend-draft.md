@@ -41,6 +41,20 @@ interface CaptureRecorder {
     fun ownConfiguration(): CaptureConfiguration?
     fun release(): CaptureRelease
 }
+interface RecorderDriver {
+    fun construct(bufferBytes: Int)
+    fun hasHandle(): Boolean
+    fun initialized(): Boolean
+    fun sessionId(): Int
+    fun recording(): Boolean
+    fun start()
+    fun read(destination: ShortArray, offset: Int, count: Int): Int
+    fun routedInput(): CapturePort?
+    fun ownConfiguration(): CaptureConfiguration?
+    fun stop()
+    fun release()
+}
+class OwnedCaptureRecorder(worker: Handler, driver: RecorderDriver) : CaptureRecorder
 interface CaptureRouteBackend {
     fun communicationOutputs(): List<CapturePort>
     fun communicationOutput(): CapturePort?
@@ -62,6 +76,19 @@ interface CaptureBackendFactory {
     fun create(context: Context, worker: Handler): CaptureRouteBackend
 }
 ```
+
+`OwnedCaptureRecorder` — production facade, одинаковая в приложении и CAP04 tests.
+reserve выделяет facade и instance driver до любых platform audio resources; controlled
+тесты подставляют только RecorderDriver, не fake CaptureRecorder вместо facade.
+AndroidRecorderDriver.construct выполняет build и немедленно сохраняет raw handle в
+своём worker-local ledger до return/callback/дальнейшей allocation. После build нет
+создания handle wrappers. hasHandle читает только этот ledger, без platform I/O.
+Driver не имеет authority/lease и не является вторым владельцем: принадлежит facade.
+Facade отмечает CONSTRUCTING до driver.construct и CREATED только после успешного
+возврата. Driver не управляет authority state. Construct throw сохраняет исходный
+Throwable identity и sticky UNKNOWN. При driver.hasHandle()==true cleanup всё равно
+пытается stop/release собственного handle; false не превращает UNKNOWN в zero proof.
+Factory injection/composition root прежние, mutable global hooks не добавляются.
 
 Factory/create/reserve не получают AudioRecord/focus/route/listener/mode/wake lock.
 Factory только связывает context/worker и локальный ledger. IOException/error не
@@ -131,12 +158,12 @@ instance до platform call; service flags остаются conservative до п
 | Состояние / действие | Следующее состояние и обязательный исход |
 | --- | --- |
 | NOT_STARTED / construct | До build отметить CONSTRUCTING, выполнить build ровно один раз. |
-| CONSTRUCTING / build вернул handle | Немедленно записать его в facade до любых callbacks/return; CREATED, даже при уже отозванном service owner. |
+| CONSTRUCTING / driver.construct вернул | Raw handle уже сохранён внутри driver; facade отмечает CREATED, даже при уже отозванном service owner. |
 | CONSTRUCTING / build бросил | Сохранить UNKNOWN resource outcome, пробросить тот же Throwable; facade остаётся в service ledger. |
 | CREATED/CONSTRUCTING/закрыта / повторный construct | IllegalStateException без нового acquisition; прежний ledger сохранён. |
 | NOT_STARTED / release | Закрыть, sticky CONFIRMED: platform resource не создавался. |
 | CREATED / release | Закрыть, attempt recording check/stop, затем release своего handle независимо от stop failure; outcome по правилам ниже. |
-| CONSTRUCTING без handle / release | Закрыть, sticky UNKNOWN, не подтверждать нулевые ресурсы. |
+| CONSTRUCTING после throw / release | Закрыть со sticky UNKNOWN; при driver.hasHandle true попытаться own stop/release, при false не заявлять zero resources. |
 | Закрыта / release | Тот же outcome, без повторных platform effects. |
 
 Construct/release на одном worker не выполняются одновременно. Held construct может
@@ -151,11 +178,15 @@ identity, перед пробросом фиксируется UNKNOWN; remainin
 attempt-all. В норме при подтверждённом release возвращается CONFIRMED. Закрытое
 UNKNOWN не повышается до CONFIRMED. Никаких exception wrapper allocation после Fatal.
 Service cleanup преобразует reservation UNKNOWN в released=false, старую sticky
-quarantine и captureCleanupComplete(false), включая случай construct бросил.
+quarantine и captureCleanupComplete(false), включая случай construct бросил. Это
+верно и после успешной очистки handle, обнаруженного после construct throw:
+исходный UNKNOWN не повышается до CONFIRMED.
 
 У остальных действий cleanup те же адресованные собственные unregister/clear/mode/
-abandon/wake release; один отказ не пропускает остальные. Primary Throwable identity
-сохраняется, вторичные suppressed с защитой self-suppression. Backend.release не
+abandon/wake release; один отказ не пропускает остальные. Правило source980 сохраняется: RuntimeException cleanup помечает released=false,
+но не пробрасывается автоматически и не добавляется suppressed к outer primary.
+Только Fatal cleanup участвует в прежней primary/suppressed композиции с защитой
+self-suppression; исходный construct Throwable сохраняет identity. Backend.release не
 освобождает shared lease; service completeCleanup и acknowledgement остаются прежними
 idempotent операциями. Cleanup не требует нового beginUse, запрещённого quarantine.
 
@@ -174,9 +205,9 @@ Mode/clear route/callback registration order и poll100ms, route5s/session10min 
 | CAP-01 | Production adapter literal legacy mapping и old oracles неизменны: source comparison + existing controlled legacy tests; нет новых INPUT requires/auto-selection. |
 | CAP-02 | Factory instance injection и actual worker: wrong-thread zero effects, два delegates не делят backend/ledger, stale callbacks не меняют новый owner; ни global hooks, ни Intent provider. |
 | CAP-03 | Reserve-before-construct: deterministic barriers revoke после reserve/до construct/во время held construct; denied beginUse ноль effects, returned late handle остаётся в ledger, construct replay ноль acquisitions. |
-| CAP-04 | Полная reservation transition table: NOT_STARTED confirm, construct RuntimeException/Fatal identity, unknown without handle, CREATED stop/release failures и idempotent sticky outcome; native resource behavior отдельно не доказан fake. |
+| CAP-04 | Та же production OwnedCaptureRecorder с controlled RecorderDriver: полная transition table, NOT_STARTED confirm, construct RuntimeException/Fatal identity, throw с/без сохранённого handle, attempt-all own stop/release, sticky UNKNOWN и replay без acquisition. Проверяется facade, а Android mapping/native effects отдельно source/hardware, не fake PASS. |
 | CAP-05 | Held read/late callback/cancel: actual production delegate+local S86 gates, PCM wipe/no stale append, cleanup не освобождает чужой owner; REQUESTED/COMMITTED не обходятся новым port. |
-| CAP-06 | Cleanup attempt-all/primary/suppressed/Fatal, own completeCleanup и ack once, UNKNOWN→quarantine/ackfalse; каждый resource failure отдельно и их комбинация. |
+| CAP-06 | Cleanup attempt-all, RuntimeException→released=false без rethrow/suppressed, только Fatal primary/suppressed как source980, own completeCleanup и ack once, UNKNOWN→quarantine/ackfalse; каждый failure отдельно и комбинации. |
 | CAP-07 | Проверка границ scope: unchanged old APIs/UI/permissions/CI/provider/models; ни #85B, ни S83/physical claim, software/hardware evidence раздельно. |
 
 Fake seam делает исполнимыми controlled acquisition/held-read/callback/cleanup tests
