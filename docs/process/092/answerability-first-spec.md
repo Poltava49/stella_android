@@ -102,3 +102,15 @@ unchanged serializer/wrapper/guards, semantic completeness/conflict/commands/neg
 только instruction constant после code review; возвращается известный старый FAIL,
 не готовность продукта. Старые evidence не удаляются и не переоцениваются по новому
 oracle. Документ сам не меняет formal journal и не выдаёт разрешений.
+
+## Единственное исключение для prefix-dependent test expectations
+
+При отдельно принятой реализации literal delta разрешено заменить только expected
+prefix-dependent bytes/hash в `WebSearchSummaryIndependentTest.kt`,
+`WebSearchSummaryPolicyTest.kt` и `WebSearchSummaryRecoveryIndependentTest.kt` на
+точный принятый новый548prefix выше. Это явное исключение из сохранения старых
+literal expectations, а не изменение semantic oracle. Прежний548prefix и исторический
+554prefix сохраняются как frozen baselines для universal-domain proof. Payloads,
+parser/semantic fixtures, Q7 input bytes, boundary/negative assertions и counts
+не ослабляются, не удаляются и не подгоняются. Остальные test expectations неизменны.
+Этот документ сам не разрешает править code/tests до принятия exact S/P и code grant.
