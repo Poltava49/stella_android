@@ -136,10 +136,15 @@ class CaptureState {
     @Volatile var captureAcknowledged: Boolean = false
     @Volatile var captureResourcesAcquired: Boolean = false
 }
+interface CaptureWakeLock {
+    fun acquire(timeoutMillis: Long)
+    fun isHeld(): Boolean
+    fun release()
+}
 interface CaptureHost {
     fun permissionsGranted(): Boolean
     fun locked(): Boolean
-    fun newWakeLock(): PowerManager.WakeLock
+    fun newWakeLock(): CaptureWakeLock
     fun publish(snapshot: AudioDiagnosticService.Snapshot)
     fun snapshotRunning(): Boolean
     fun stopForegroundAndSelf()
@@ -176,8 +181,13 @@ forwarder не меняет tokens/Boolean/result/throwables и не вызыв�
 
 permissionsGranted читает прежние RECORD_AUDIO/BLUETOOTH_CONNECT/POST_NOTIFICATIONS
 на момент вызова; locked читает прежний KeyguardManager.isDeviceLocked. newWakeLock
-только создаёт PARTIAL_WAKE_LOCK с прежним tag; acquire610000ms выполняется отдельной
-operation delegate с публикацией wakeLock в его ledger до finishUse. publish записывает
+возвращает instance CaptureWakeLock facade для прежнего PARTIAL_WAKE_LOCK/tag.
+Production instance adapter буквально делегирует acquire/isHeld/release прежнему
+Android WakeLock; controlled tests используют instance без platform wake effects,
+reflection или global hooks. Facade сохраняется в delegate ledger до acquire;
+acquire610000ms выполняется отдельной operation на том же worker с публикацией
+ledger до finishUse. Production mapping подтверждается source audit, а controlled
+acquire/isHeld/release failures — CAP06 tests; fake не доказывает OS wake effects. publish записывает
 тот же volatile companion snapshot непосредственно, без main post/новой очереди;
 snapshotRunning читает snapshot.running. stopForegroundAndSelf выполняет в порядке
 stopForeground(STOP_FOREGROUND_REMOVE), stopSelf; stopSelf — только прежний service
@@ -309,3 +319,14 @@ Fake seam делает исполнимыми controlled acquisition/held-read/c
 persistent данных и смены старых intent keys. До реализации reviewer принимает эту
 S и независимый P. Последующее S85B изменение требует своего принятого UX/S/P и
 отдельных input observations/gating; включать его «заодно» запрещено.
+
+### Вопрос reviewer: legacy ack schedules
+
+Прежний volatile captureAcknowledged check/set вызывается с main и worker. Extraction
+сохраняет его, не вводит CAS и не доказывает отсутствия любой legacy race. CAP06
+ack-once остаётся обязательным oracle: reviewer/tester должны сверить exact source
+и реальные контролируемые schedules. Нельзя усиливать requires сериализацией callers
+или ослаблять oracle ради extraction. Если schedule даёт двойной ack, сохранить
+контрпример и остановить зависимую приёмку; потенциальный legacy дефект не исправлять
+заодно в S97 без отдельного принятого решения. Это открытый вопрос проверки, а не
+утверждение о доказанной ошибке или разрешение изменить старый протокол.
