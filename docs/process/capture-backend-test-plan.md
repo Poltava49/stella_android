@@ -1,4 +1,4 @@
-# P-CAP: независимый план capture backend · v1.2
+# P-CAP: независимый план capture backend · v1.2 · S1.2 lifecycle binding
 
 Child issue: [#97](https://github.com/Poltava49/stella_android/issues/97), child86.
 **DRAFT / NOT ACCEPTED / NO CODE GRANT**.
@@ -6,8 +6,8 @@ Child issue: [#97](https://github.com/Poltava49/stella_android/issues/97), child
 root и независимый reviewer до кода. Исходный commit S:
 `ac6de6c055f903948d6587ae32031d27b3f28d54`; текущая база после dependent fast-forward
 `8e4205fe662c196a9f603703ffdac0ae7a69c26c` (writer S1.1, перенесена doc-only). Нормативная спецификация
-[S-CAP v1.1](../specs/capture-backend-draft.md), SHA-256
-`a7f6ad55b4965d65308ff0bfae72256b33a5af25cfb44fc9d383f51a4041c86b`.
+[S-CAP v1.2](../specs/capture-backend-draft.md), SHA-256
+`781fc53111c734e53c165d8b914b8479c3ecf563853ed9aff6eaff3994a8fb93`.
 S прочитана после исправления G-CAP-01/02/03, host/wake bindings и ack-race question. Этот план ещё
 не является принятым S/P. Производственная reference source:
 `98067eeb182371cff26f9a31445b3cb585505d6c`, `AudioDiagnosticService.kt`.
@@ -137,7 +137,8 @@ L07: source980 poll100ms, route5000ms inclusive, session600000ms, wake610000ms,
 Не добавлять sleeps для проверки этих констант; старые clock fixtures не переписывать.
 
 L08: все preexisting legacy test/fixture bytes сравнить с source980 Git blobs;
-любая правка oracle — блокер. Production изменения допускаются только в принятой
+исключения ограничены точным whitelist S1.2 lifecycle binding и отдельно принятым
+P01 correction plan, указанными ниже. Другие правки oracle — блокер. Production изменения допускаются только в принятой
 extraction/root-wiring области; для перемещённого service кода требуется semantic
 source-equivalence map, а не ложное заявление, что изменённый файл byte-identical.
 Запуск неизменённых положительных/отрицательных legacy controlled tests на exact
@@ -303,7 +304,8 @@ state:CaptureState,coordinator:CaptureCoordinator,host:CaptureHost)`.
 нового owner/session/lease в constructor. Один shared CaptureState на incarnation:
 volatile destroyed/handedOff/voice/captureQueued/captureResourcesAcquired.
 Единственный val captureAcknowledged:AtomicBoolean(false) создаётся до acquisitions
-в том же CaptureState; narrow delta S1.1 ниже. Дублирующие копии — FAIL.
+в том же CaptureState; narrow delta S1.1 ниже. S1.2 переносит один ACK алгоритм в
+CaptureState; delegate и rejected-post Service используют тот же helper/coordinator. Дублирующие копии — FAIL.
 
 | Binding Sbb2076d0 | Exact source980 mapping / independent assertion |
 | --- | --- |
@@ -316,7 +318,7 @@ volatile destroyed/handedOff/voice/captureQueued/captureResourcesAcquired.
 | Coordinator captureCleanupComplete(token:Long,owner:Long,success:Boolean):Boolean | Те же адресованные параметры и return/throw; ACK oracle не подменяется Boolean stub |
 | Coordinator decode(context:Context,session:DictationSession,pcm:CapturedPcm) | Только прежний handoff той же state.voice/PCM; no fake new session |
 | Delegate start(Int), finish(String), finishVoiceCapture(), cleanupAndAcknowledge():Boolean | Worker-only, прежние operation/poll/cleanup/finish ветки и primary composition |
-| Delegate acknowledgeCaptureCleanup(Boolean) | Прежний main либо worker caller, owner/voice/queued predicates прежние, AtomicBoolean CAS claim только по narrow S1.1, callback без новой очереди |
+| Delegate acknowledgeCaptureCleanup(Boolean) | Прямой вызов state.acknowledgeCaptureCleanup(owner, success, coordinator); прежний main/worker caller, predicates и CAS; без новой очереди |
 | Delegate stopSessionAndPublishStoppedIfRunning() | session.stop, затем «Остановлено» только при snapshotRunning, как прежний onDestroy |
 | Delegate clearSamples() | Только wipe своего массива; main допустим лишь прежней owner==null ветке без capture |
 
@@ -324,7 +326,8 @@ Service сохраняет captureOwner/dispatcher/notificationId/activeInstance
 FGS enqueue/STOP dispatch. Delegate владеет recorder/headset/previousMode/focus/
 callback flags/wake/samples/poll. Backend хранит platform handle/request/callback
 objects, не authority. onDestroy синхронно state.destroyed=true/activeInstance clear,
-прежний cancel при !handedOff, post cleanup+sessionstop; rejected post ACKfalse,
+прежний cancel при !handedOff, post cleanup+sessionstop; rejected post ACKfalse через
+state helper без обращения к lateinit delegate,
 super order прежний. Static cancel/finish сохраняют post, instance/token checks,
 finishCapture перед finishVoiceCapture. I01/I02/I05, A01–A07, P08, C01–C14 и L08
 проверяют эти exact bindings, не произвольный fake delegate.
@@ -337,7 +340,7 @@ cleanup всё равно проверяет/освобождает свой wak
 
 ## G04: narrow CAS delta, отдельная обязательная проверка
 
-**G-CAP-04 — OPEN до независимого принятия exact S1.1/P1.2.** Старый review
+**G-CAP-04 — OPEN до независимого принятия exact S1.2/P1.2.** Старый review
 `97-f588` needs_revision и контрактный M/W counterexample сохраняются. Новая версия
 не объявляет наблюдённый legacy/ASR defect и не переоценивает старое решение PASS.
 Исключение из source-equivalence относится ТОЛЬКО к claim одной попытки ACK в новом
@@ -348,11 +351,17 @@ concurrent main/worker API; serialized outcomes, captured owner/token, проч�
 
 ```kotlin
 val own = owner ?: return
-val dictation = state.voice ?: return
-if (!state.captureQueued) return
-if (!state.captureAcknowledged.compareAndSet(false, true)) return
+val dictation = voice ?: return
+if (!captureQueued) return
+if (!captureAcknowledged.compareAndSet(false, true)) return
 coordinator.captureCleanupComplete(dictation.token, own, success)
 ```
+
+В S1.2 этот алгоритм исполняет CaptureState.acknowledgeCaptureCleanup(owner,
+success, coordinator), где voice/captureQueued/captureAcknowledged — поля того же
+state. Delegate сохраняет сигнатуру и напрямую forwards в helper; алгоритм не
+дублируется. Проверки K01–K12 относятся к тому же production helper через delegate
+и отдельно к helper, без дополнительного набора scenario identities.
 
 CAS claim — попытка forwarding, НЕ cleanup success/resource release/permission.
 Coordinator вызывается winner ровно один раз вне CAS и ownership monitor на потоке
@@ -407,3 +416,91 @@ Full mandatory checks выполняются по действующему пр�
 CI; skipped/unknown обязательный fixture остаётся OPEN. Изменение candidate или
 существенного S/P требует обновления evidence и независимого принятия.
 Откат: revert отдельного документа; production extraction имеет собственный revert.
+
+
+## S1.2: точный whitelist lifecycle binding в тех же104 сценариях
+
+Версия для независимого review до зависимого кода. Исходный commit этого обновления
+плана: `a6c82a4978442a4114aba7b7f3c0db1c43c6edc1`.
+Tester `capture97_coverage` прочитал текущие tester INSTRUCTIONS/TOOLS и буквальный
+S1.2. Его SHA-256 указан в начале плана. Это обновление не принимает само себя.
+Таблица104 scenario identities, их количество, все отрицательные oracle и статусы
+аппаратных/parent критериев сохраняются. Следующие проверки — подслучаи существующих
+L08/I01/I02/I06/CAP-06/C08/C12/K01–K12/S01–S05, а не новые identities.
+
+### L08: замкнутый whitelist ServiceCleanupFailureTest
+
+Разрешён только mechanical binding в existing методе
+`ServiceCleanupFailureTest.rejectedDestroyCleanupCannotAcknowledgeAnUnobservedAudioAcquisition`.
+При отдельном grant после принятия exact S1.2/P1.2 сравнить Git blobs и разрешить
+исключительно следующие текстовые замены:
+
+1. Три lookup voice/captureQueued/captureResourcesAcquired заменить одним:
+   `val stateField = AudioDiagnosticService::class.java.getDeclaredField("state").apply { isAccessible = true }`
+   и чтением `val state = stateField.get(service) as CaptureState`.
+2. `voiceField.set(service, session)` заменить `state.voice = session`.
+3. `queuedField.setBoolean(service, true)` заменить `state.captureQueued = true`.
+4. В прежнем assertion заменить только выражение чтения:
+   `assertFalse(acquiredField.getBoolean(service))` →
+   `assertFalse(state.captureResourcesAcquired)`.
+
+Не менять captureOwner/owner reflection, service construction, production
+AudioRuntime/DictationCoordinator/InferenceRuntime root, reserve/captureEnqueued,
+ownership acquire, quit/post rejection и вызов service.onDestroy. Все assertions,
+их сообщения, порядок и значения остаются прежними; для пункта4 исключение касается
+только прямого выражения доступа. Все comments, ресурсы, try/finally cleanup,
+completeCleanup/cancelActive/captureCleanupComplete/resetForTests и бюджеты сохранить
+побайтово. Не вызывать onCreate, не создавать fake delegate/root, не добавлять hooks,
+не убирать/игнорировать тест. Прочие legacy fixture bytes неизменны, кроме отдельно
+принятой точечной P01 коррекции ниже. Такой whitelist не разрешает reflection в новых
+composition roots; он сохраняет прежний legacy case с перемещёнными полями.
+
+### Обязательные evidence внутри прежних критериев
+
+- L08/CAP-06/C12: existing construction-only Service case после quit отвергает post.
+  При owner!=null Service.onDestroy вызывает state helper с false и immutable
+  coordinator, без onCreate/инициализированного delegate. Не допускаются
+  NoSuchFieldException/UninitializedPropertyAccessException, catch-and-success,
+  новый watchdog или вывод success из captureResourcesAcquired=false.
+  Прежние assertions требуют inference quarantine+busy, сохранённый audio owner и
+  отказ нового reserve. Ни AudioRecord/native, ни actual audio resources не нужны.
+  Очерёдность destroyed/activeInstance/cancel/posted cleanup+session stop/super и
+  owner==null branch проверяется source-equivalence отдельно и не расширяется.
+- I01/I02/S02: source inventory подтверждает ровно один immutable per-Service
+  coordinator, созданный до onCreate. В onCreate в delegate передан именно этот
+  reference; rejected-post fallback использует его же. Constructor только сохраняет
+  forwarder: platform calls/acquire/leases/session creation/post/callback/publish0.
+  Default production AndroidCaptureBackendFactory и application instance property
+  не меняются. Никакого Intent/provider/global/test-only factory injection.
+- I06/C08/K01–K12: source proof единственного CAS в CaptureState и прямого delegate
+  forwarding. Отдельные controlled-instance helper traces сохраняют missing
+  owner/voice/queued guards, captured token/owner, literal success и caller thread,
+  единичный ACK, sticky claim после RuntimeException/Fatal, reference identity,
+  отсутствие reset/retry/monitor/очереди. Coordinator Boolean игнорируется ровно
+  как прежде; true/false return не превращается в ресурсный success. Все finite
+  main/worker winner schedules K01–K08 и независимый gate probe остаются обязательны.
+  Fake coordinator — только instance dependency для helper, не подмена проверяемого
+  алгоритма; actual Service legacy case сохраняет настоящий production coordinator.
+- S01–S05: diff/API/source map показывает отсутствие новых requires, изменений
+  authority/permissions/format/deadlines/CI. Software fixture evidence, source audit
+  и platform/native/hardware NOT_RUN отражаются раздельно. Непроверенные подслучаи
+  остаются OPEN; helper unit/source proof не выдаётся за Service lifecycle PASS.
+
+### Отдельно принятая точечная коррекция P01
+
+Единственное разрешение на старый oracle относится к плану
+`docs/process/097/capture-oracle-correction-plan.md`, commit
+`69b11ce5cfb4e092339124c1b4f57114a5bc634d`, SHA-256
+`0740da330b141f1bc4a12d86335ad73af9d8f3f4ad98a0b86b6a6c58ff67c39e`.
+Он принят отдельно и не является blanket-разрешением редактировать старые tests.
+После settlement confirmed cleanup P01 проверяет ACKtrue ровно один раз для token73/
+owner71 на worker, сохранение глобального REQUESTED/quarantine и отказ нового owner.
+Сам запрос quarantine не доказывает cleanup success: до settlement ACKtrue запрещён.
+UNKNOWN/локально failed cleanup сохраняет ACKfalse и sticky quarantine. P01 wipe,
+sampleCount0, append/decode/level запреты неизменны. P02 и другие oracle не меняются.
+
+Для реализации этого обновления требуются независимое принятие exact S1.2/P1.2 и
+отдельное разрешение root. Этот docs-only этап не меняет production/test code/S,
+не запускает build/runtime/ADB/native/model/network/CI. Проверки: pins, diff whitelist
+документа и git diff --check. Фактические legacy/helper результаты пока NOT_RUN;
+принятие candidate, все104 runtime outcomes и parent/hardware остаются OPEN.
