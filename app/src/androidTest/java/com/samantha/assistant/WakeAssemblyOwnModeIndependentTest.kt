@@ -70,7 +70,8 @@ class WakeAssemblyOwnModeIndependentTest {
     }
 
     @Test(timeout = 15000)
-    fun fullCaptureRequiresActualCurrentCatalogAndAllReports(): Unit = Fixture().use { f ->
+    fun fullCaptureRequiresActualCurrentCatalogAndAllReports() {
+        Fixture().use { f ->
         f.full()
         val current = f.current(); val own = checkNotNull(current.observation)
         val capture = checkNotNull(own.capture); val config = checkNotNull(capture.configuration)
@@ -95,6 +96,30 @@ class WakeAssemblyOwnModeIndependentTest {
             assertEquals(WakeModeClassification.UNKNOWN, f.classify(bad.copy(phase = Phase.LISTENING)))
         }
         assertEquals(0, f.queue.offers.get()) // checks explicitly PROBE; no decoder publication proof claimed
+            // Missing report AFTER a confirmed report is a loss, never a return to bootstrap.
+            f.backend.configurationPresent = false
+            f.backend.readRelease.countDown()
+            await(f.failed)
+            assertTrue(f.fence.revoked)
+            assertEquals(WakeModeClassification.UNKNOWN, f.classify())
+        }
+        Fixture(ownReport = false).use { f ->
+            // Single active own session cannot turn an initially missing own report into a conflict.
+            f.full()
+            val snapshot = f.own()
+            assertEquals(WakeOwnModeStage.PROBING, snapshot.stage)
+            assertNull(checkNotNull(snapshot.capture).configuration)
+            assertEquals(1, checkNotNull(snapshot.capture).activeConfigurations.size)
+            assertEquals(WakeModeClassification.OWN_STARTING, f.classify())
+            assertEquals(0, f.queue.offers.get())
+        }
+        Fixture(ownReport = false, conflicting = true).use { f ->
+            f.start(); await(f.failed)
+            assertTrue(f.fence.revoked)
+            assertEquals(WakeModeClassification.UNKNOWN, f.classify())
+            assertEquals(0, f.backend.recorder.readCalls.get())
+            assertEquals(0, f.queue.offers.get())
+        }
     }
 
     @Test(timeout = 15000)
@@ -166,7 +191,7 @@ class WakeAssemblyOwnModeIndependentTest {
     }
 
     private class Fixture(holdMode: Boolean = false, holdFocus: Boolean = false,
-        listeningAt: Long? = null, failure: String? = null) : AutoCloseable {
+        listeningAt: Long? = null, failure: String? = null, ownReport: Boolean = true, conflicting: Boolean = false) : AutoCloseable {
         val now = AtomicLong(0)
         val policy = WakeServiceSessionPolicy { now.get() }
         val identity = StreamIdentity.issue()
@@ -178,7 +203,7 @@ class WakeAssemblyOwnModeIndependentTest {
         val catalog = RouteEnumeration(listOf(RoutePort(11, RouteRole.INPUT, RouteFamily.WIRED_HEADSET)),
             listOf(RoutePort(12, RouteRole.OUTPUT, RouteFamily.WIRED_HEADSET)))
         val selection: RouteSelection
-        val backend = Backend(holdMode, holdFocus, failure)
+        val backend = Backend(holdMode, holdFocus, failure, ownReport, conflicting)
         val queue = Queue()
         val failed = CountDownLatch(1)
         private val controlThread = HandlerThread("own-mode-test-control").apply { start() }
@@ -246,7 +271,8 @@ class WakeAssemblyOwnModeIndependentTest {
         }
     }
 
-    private class Backend(holdMode: Boolean, holdFocus: Boolean, private val failure: String?) : CaptureRouteBackend {
+    private class Backend(holdMode: Boolean, holdFocus: Boolean, private val failure: String?, ownReport: Boolean, private val conflicting: Boolean) : CaptureRouteBackend {
+        @Volatile var configurationPresent = ownReport
         val input = CapturePort(11, AudioDeviceInfo.TYPE_WIRED_HEADSET, true, false, "controlled", "input")
         val output = CapturePort(12, AudioDeviceInfo.TYPE_WIRED_HEADSET, false, true, "controlled", "output")
         val modeEntered = CountDownLatch(1)
@@ -274,7 +300,8 @@ class WakeAssemblyOwnModeIndependentTest {
         override fun abandonFocus() = true
         override fun communicationOutputs() = listOf(output)
         override fun communicationOutput() = output
-        override fun activeConfigurations() = listOf(CaptureConfiguration(77, input, false))
+        override fun activeConfigurations() = if (conflicting) listOf(CaptureConfiguration(77, input, false),
+            CaptureConfiguration(77, output, true)) else listOf(CaptureConfiguration(77, input, false))
         override fun registerDevices(onRemoved: (List<Int>) -> Unit) = Unit
         override fun unregisterDevices() = Unit
         override fun registerCommunication(onChanged: (CapturePort?) -> Unit) = Unit
@@ -296,7 +323,7 @@ class WakeAssemblyOwnModeIndependentTest {
             readCalls.incrementAndGet(); backend.readEntered.countDown(); await(backend.readRelease); return 0
         }
         override fun routedInput() = backend.input
-        override fun ownConfiguration() = CaptureConfiguration(77, backend.input, false)
+        override fun ownConfiguration(): CaptureConfiguration? = if (backend.configurationPresent) CaptureConfiguration(77, backend.input, false) else null
         override fun release() = CaptureRelease.CONFIRMED
     }
     private class Queue : WakeStreamQueue {
