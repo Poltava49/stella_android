@@ -103,6 +103,7 @@ internal class WakeAssemblyFixture {
     }
     val fullFactories = AtomicInteger()
     val fullSpeaks = CopyOnWriteArrayList<String>()
+    val fullStartedUtterances = CopyOnWriteArrayList<String>()
     val fullDeviceIds = CopyOnWriteArrayList<Int>()
     val fullFactoryActivities = CopyOnWriteArrayList<android.app.Activity>()
     val fullReleases = AtomicInteger()
@@ -119,12 +120,22 @@ internal class WakeAssemblyFixture {
     private val fullFactory: (android.app.Activity) -> SpeechDriver = { activity ->
         fullFactories.incrementAndGet(); fullFactoryActivities.add(activity)
         object : SpeechDriver {
-            override fun initialize(listener: SpeechDriver.Listener) = listener.onInitialized(null)
+            private lateinit var listener: SpeechDriver.Listener
+            override fun initialize(listener: SpeechDriver.Listener) {
+                this.listener = listener
+                listener.onInitialized(null)
+            }
             override fun configureRoute(deviceId: Int): Boolean { fullDeviceIds.add(deviceId); return deviceId == OUTPUT }
             override fun routeMatches() = catalogAvailable.get()
             override fun maxTextLength() = 512
             override fun speak(message: SpeechMessage, utteranceId: String): Boolean = error("Generic status is not full-read evidence")
-            override fun speakText(chunk: String, utteranceId: String): Boolean { fullSpeaks.add(chunk); return true }
+            override fun speakText(chunk: String, utteranceId: String): Boolean {
+                check(utteranceId.isNotEmpty())
+                fullSpeaks.add(chunk)
+                fullStartedUtterances.add(utteranceId)
+                listener.onStarted(utteranceId)
+                return true
+            }
             override fun stop() = true
             override fun shutdown() = true
             override fun releaseRoute(): Boolean { fullReleases.incrementAndGet(); return true }

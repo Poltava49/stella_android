@@ -146,7 +146,7 @@ class WakeAssemblyJourneyTest {
         if (primary == null) cleanupFailure?.let { throw it }
     }
 
-    @Test fun realFgsWakeCleanupCommandSaveAndExplicitFullNoteSpeechAreOneJourney() {
+    @Test(timeout = 120_000L) fun realFgsWakeCleanupCommandSaveAndExplicitFullNoteSpeechAreOneJourney() {
         val f = app().wakeFixture
         val repository = AndroidMemoryStorage(context).repository()
         assertTrue("Disposable test storage must begin empty", repository.all().isEmpty())
@@ -175,6 +175,7 @@ class WakeAssemblyJourneyTest {
             assertEquals(0, f.fullFactories.get())
             click("full_speech_read"); click("full_speech_consent_confirm")
             until("explicit full note speech", { f.fullSpeaks.size == 1 })
+            assertFullSpeechProgress(f)
             assertEquals(listOf(note.text), f.fullSpeaks.toList())
             assertEquals(listOf(WakeAssemblyFixture.OUTPUT), f.fullDeviceIds.toList())
             assertSame(current(MemoryActivity::class.java), f.fullFactoryActivities.single())
@@ -186,7 +187,7 @@ class WakeAssemblyJourneyTest {
         finally { stopAndRestore(scenario, primary) }
     }
 
-    @Test fun realWakeCommandSearchRequiresNetworkReviewAndFreshFullSourceSpeechConsent() {
+    @Test(timeout = 120_000L) fun realWakeCommandSearchRequiresNetworkReviewAndFreshFullSourceSpeechConsent() {
         val f = app().wakeFixture
         f.command = "найди в интернете Синтетический запрос104"
         val repository = AndroidMemoryStorage(context).repository()
@@ -210,6 +211,7 @@ class WakeAssemblyJourneyTest {
             assertEquals(0, f.fullFactories.get()); assertTrue(f.fullSpeaks.isEmpty())
             click("full_speech_read"); click("full_speech_consent_confirm")
             until("explicit full source speech", { f.fullSpeaks.size == 1 })
+            assertFullSpeechProgress(f)
             assertEquals(listOf("Фрагмент источника 1. example.com. Источник104. Синтетический фрагмент104"), f.fullSpeaks.toList())
             assertEquals(listOf(WakeAssemblyFixture.OUTPUT), f.fullDeviceIds.toList())
             assertSame(current(VoiceInputActivity::class.java), f.fullFactoryActivities.single())
@@ -220,7 +222,7 @@ class WakeAssemblyJourneyTest {
         finally { stopAndRestore(scenario, primary) }
     }
 
-    @Test fun actualStartConsentCancelAndStopNeverNavigateOrDecodeCommand() {
+    @Test(timeout = 120_000L) fun actualStartConsentCancelAndStopNeverNavigateOrDecodeCommand() {
         val f = app().wakeFixture
         var scenario: ActivityScenario<HomeActivity>? = null
         var primary: Throwable? = null
@@ -241,6 +243,15 @@ class WakeAssemblyJourneyTest {
             assertEquals(ProcessQuarantinePhase.CLEAR, RuntimeAdmission.authority.snapshot.phase)
         } catch (failure: Throwable) { primary = failure; throw failure }
         finally { stopAndRestore(scenario, primary) }
+    }
+
+    private fun assertFullSpeechProgress(f: WakeAssemblyFixture) {
+        assertEquals(1, f.fullStartedUtterances.size)
+        reveal("full_speech_status")
+        val expected = context.getString(R.string.full_speech_progress, 1, 1)
+        until("actual full speech progress after current utterance callback", {
+            device.hasObject(By.res(context.packageName, "full_speech_status").text(expected))
+        })
     }
 
     @android.annotation.SuppressLint("DiscouragedApi") // Fixed UI test IDs, no product lookup or state mutation.
