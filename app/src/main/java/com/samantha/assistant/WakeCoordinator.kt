@@ -56,6 +56,7 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
         @Volatile var matched = false
         @Volatile var handoffCancelled = false
         @Volatile var ownHostShutdown = false
+        val emergencyIssued = java.util.concurrent.atomic.AtomicBoolean(false)
         private val monitor = Any()
         private val failures = ArrayList<Throwable>()
         fun remember(failure: Throwable) = synchronized(monitor) {
@@ -232,8 +233,14 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
             scheduleHeartbeat(run)
         } catch (failure: Throwable) {
             val run = current
-            if (run != null) failFromAny(run, failure)
-            else if (failure is Error) { RuntimeAdmission.requestQuarantineUnknown(); throw failure }
+            if (run != null) {
+                if (failure is Error) {
+                    try { failFromAny(run, failure) }
+                    catch (secondary: Throwable) { run.remember(secondary) }
+                    finally { emergencyCleanup(run) }
+                    throw failure
+                } else failFromAny(run, failure)
+            } else if (failure is Error) { RuntimeAdmission.requestQuarantineUnknown(); throw failure }
         } finally { requestPending = false }
     }
     private fun acquire(run: Run) {
@@ -464,11 +471,9 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
         val ceiling = if (facts.facts.foreground == Policy.Foreground.RESUMED &&
             facts.facts.lock == Policy.Lock.UNLOCKED && facts.facts.screen == Policy.Screen.INTERACTIVE)
             WakeInvocationPolicy.Ceiling.FOREGROUND_AUTO_CAPTURE else WakeInvocationPolicy.Ceiling.NOTIFICATION_ONLY
-        val handoffDeadline = deadline(facts.observedNow, 10000)
         postMain(run) {
             if (!run.handoffCancelled && selections.isCurrent(run.selection)) {
                 invocationBridge.recordMatch(run.generation, ceiling, run.selection)
-                scheduleHandoffTick(run.generation, handoffDeadline)
             } else invocationBridge.revoke(run.generation)
         }
         stop(run, Policy.Event.Match(run.start.session))
@@ -521,10 +526,20 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
             }
         }, 250) } catch (problem: Throwable) { run.remember(problem); failure = problem; false }
         if (!posted) {
-            quarantine(run)
-            if (Looper.myLooper() === lanes.control.looper) stop(run, Policy.Event.Stop(run.start.session))
-            else emergencyCleanup(run)
+            var secondary: Throwable? = null
+            try {
+                quarantine(run)
+                if (Looper.myLooper() === lanes.control.looper) stop(run, Policy.Event.Stop(run.start.session))
+            } catch (problem: Throwable) {
+                run.remember(problem)
+                secondary = problem
+            } finally {
+                // Policy/clock may fail before producing Stop. Resource-lane attempts must not
+                // depend on that descriptor, and a secondary failure must not mask dispatch Error.
+                emergencyCleanup(run)
+            }
             if (failure is Error) throw failure
+            if (secondary is Error) throw secondary
         }
     }
     private fun heartbeat() {
@@ -676,6 +691,10 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
         if (released && run.matched && !run.handoffCancelled) handoff = run
         postMain(run) {
             invocationBridge.cleanupConfirmed(run.generation, released && !run.handoffCancelled)
+            // Core069 issued its own unchanged TTL above. This conservative scheduler bound is
+            // sampled after issuance/navigation, so it cannot revoke an otherwise valid token early.
+            if (released && run.matched && !run.handoffCancelled && handoff === run)
+                scheduleHandoffTick(run.generation, deadline(now(), 5000))
             val newer = current
             if (released && (newer == null || newer === run || newer.host !== run.host)) {
                 try {
@@ -716,6 +735,7 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
     }
     /** Rejected control dispatch cannot claim release; still attempt both independent resource lanes. */
     private fun emergencyCleanup(run: Run) {
+        if (!run.emergencyIssued.compareAndSet(false, true)) return
         run.fence.revoke()
         try { run.capture?.requestStop { /* No control ACK is fabricated. */ } }
         catch (failure: Throwable) { run.remember(failure) }
