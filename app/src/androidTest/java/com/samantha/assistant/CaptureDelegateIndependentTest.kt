@@ -194,6 +194,33 @@ class CaptureDelegateIndependentTest {
             }
         }
     }
+    @Test(timeout = 10000) fun k11MissingOwnerRecoversOnlyThroughFreshValidDelegateAndState() {
+        for (success in listOf(true, false)) Fixture(owner = null).use { missing ->
+            missing.armVoice()
+            missing.call { missing.delegate.acknowledgeCaptureCleanup(success) }
+            assertFalse(missing.state.captureAcknowledged.get())
+            assertTrue(missing.acks.isEmpty())
+            Fixture(71, missing.ownership, missing.worker).use { valid ->
+                assertNotSame(missing.delegate, valid.delegate)
+                assertNotSame(missing.state, valid.state)
+                assertNull(missing.owner)
+                assertEquals(71L, valid.owner)
+                valid.armVoice()
+                valid.call { valid.delegate.acknowledgeCaptureCleanup(success) }
+                assertTrue(valid.state.captureAcknowledged.get())
+                val ack = valid.acks.single()
+                assertEquals(73L, ack.token); assertEquals(71L, ack.owner)
+                assertEquals(success, ack.success); assertSame(valid.worker, ack.thread)
+                valid.call { valid.delegate.acknowledgeCaptureCleanup(!success) }
+                missing.call { missing.delegate.acknowledgeCaptureCleanup(!success) }
+                assertEquals(1, valid.acks.size)
+                assertFalse(missing.state.captureAcknowledged.get())
+                assertTrue(missing.acks.isEmpty())
+                assertFalse(missing.trace.contains("decode")); assertFalse(valid.trace.contains("decode"))
+                assertFalse(missing.trace.contains("reserve")); assertFalse(valid.trace.contains("reserve"))
+            }
+        }
+    }
     @Test(timeout = 10000) fun k12AckClaimIsNotResourceReleaseAndKeepsCapturedIdentity() {
         Fixture().use { f ->
             f.armVoice(); f.acquire(); assertFalse(f.ownership.completeCleanup(71, false))
