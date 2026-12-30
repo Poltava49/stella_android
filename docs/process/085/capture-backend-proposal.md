@@ -25,7 +25,9 @@ data class CapturePort(val id: Int, val type: Int, val source: Boolean,
     val sink: Boolean, val address: String, val label: String)
 data class CaptureConfiguration(val sessionId: Int, val input: CapturePort?,
     val silenced: Boolean)
+enum class CaptureRelease { CONFIRMED, UNKNOWN }
 interface CaptureRecorder {
+    fun construct(bufferBytes: Int)
     fun initialized(): Boolean
     fun sessionId(): Int
     fun recording(): Boolean
@@ -35,7 +37,7 @@ interface CaptureRecorder {
     fun routedInput(): CapturePort?
     fun ownConfiguration(): CaptureConfiguration?
     fun stop()
-    fun release()
+    fun release(): CaptureRelease
 }
 interface CaptureRouteBackend {
     fun communicationOutputs(): List<CapturePort>
@@ -53,7 +55,7 @@ interface CaptureRouteBackend {
     fun selectOutput(output: CapturePort): Boolean
     fun clearOutput()
     fun minimumBufferBytes(): Int
-    fun createRecorder(bufferBytes: Int): CaptureRecorder
+    fun reserveRecorder(): CaptureRecorder
 }
 interface CaptureBackendFactory {
     fun create(context: Context, worker: Handler): CaptureRouteBackend
@@ -84,19 +86,38 @@ worker и не читает recorder. Массив PCM принадлежит se
 Каждый новый backend instance принадлежит ровно одному capture incarnation.
 Вызовы acquisition/read/observation остаются внутри нынешнего `operation`:
 `beginUse → действие + ledger publication → finishUse`. Backend method не делает
-beginUse сам. `createRecorder` возвращает handle, который service присваивает recorder
-**внутри** action до finishUse; после revoked completion handle остаётся для cleanup.
+beginUse сам. `reserveRecorder` выделяет только facade без AudioRecord/аудиоресурса; service
+присваивает её recorder **внутри** action до finishUse. Затем отдельная operation
+вызывает facade.construct(bufferBytes). После revoked completion facade остаётся в
+service ledger для cleanup; construct после отказа нового beginUse не вызывается.
 Mode/focus/route/listener flags предварительно публикуются по прежней conservative
 схеме перед потенциальным частичным платформенным действием. requestFocus хранит
 сам request в instance ledger до платформенного вызова, чтобы abandon мог очистить
 также неизвестный/частичный исход. Регистрация хранит свой callback до platform call.
 У backend нет второго resource owner и нет implicit completeCleanup.
 
-Если createRecorder бросает после создания platform recorder, adapter обязан попытаться
-release этого локального ещё не возвращённого handle, сохранить primary Throwable,
-добавить cleanup failure suppressed; неизвестное освобождение сообщает service как
-cleanup failure, не как «ничего не приобретено». Точный typed способ передачи этого
-исхода — обязательный S/P вопрос до кода, не разрешение обходить ledger boolean.
+Reservation имеет worker-only состояния NOT_STARTED → CONSTRUCTING → CREATED.
+construct до вызова AudioRecord.Builder.build помечает CONSTRUCTING; возвращённый
+platform handle немедленно сохраняет в facade, затем отмечает CREATED, без очереди/
+callback между возвратом и сохранением. Повторный construct никогда не приобретает
+новый ресурс: IllegalStateException до платформенного действия, прежний ledger сохранён.
+Если build/construct бросает, исходный Throwable пробрасывается по identity; facade
+остаётся service-owned. CONSTRUCTING без подтверждённого handle/release означает
+UNKNOWN, а не отсутствие ресурса. Не выделять exception-wrapper после Fatal и не
+создавать вторую lease authority. Поздно возвращённый handle остаётся в facade для
+адресованной очистки, даже если service owner тем временем отозван.
+
+release worker-only, idempotent со sticky outcome: NOT_STARTED подтверждает нулевые
+ресурсы и возвращает CONFIRMED; CREATED независимо пытается stop/release собственного
+handle, CONFIRMED только при подтверждённом освобождении; CONSTRUCTING без такого
+подтверждения возвращает UNKNOWN. Повторный release не приобретает ресурсы и не
+превращает UNKNOWN в CONFIRMED. Закрытая reservation запрещает construct. При cleanup
+Fatal сохраняется исходная identity и attempt-all остальных service cleanup шагов;
+reservation outcome до проброса помечается UNKNOWN. Обычная ошибка stop/release даёт
+UNKNOWN. Известные прежние stop-on-disconnect исключения сохраняют старую семантику,
+но release всё равно обязателен. Service finally всегда очищает адресованную facade;
+UNKNOWN идёт в существующие sticky quarantine и captureCleanupComplete(false), не
+подменяется условием «конструктор бросил, значит ресурсов не было».
 
 Cleanup не требует нового beginUse, который уже запрещён quarantine: выполняет
 только адресованные собственные release, как source980. Service attempts all шаги,
@@ -109,7 +130,7 @@ Cleanup не требует нового beginUse, который уже зап�
 | Source980 строки | Минимальная замена |
 | --- | --- |
 | 299–310 | operation/attempt protocol без изменения; каждое платформенное действие остаётся отдельной operation. |
-| 317,328–368 | Enumerate/mode/focus/register/route/buffer/create/start через instance backend; wakeLock остаётся прежним service ledger. |
+| 317,328–368 | Enumerate/mode/focus/register/route/buffer/reserve/construct/start через instance backend; wakeLock остаётся прежним service ledger. |
 | 126–142 | read/routed input/current output/active configurations через backend, без изменения legacy order/predicate. |
 | 383–440 | Тот же attempt-all cleanup и flags; backend освобождает лишь собственные request/registrations/recorder. |
 | 443–470 | Acknowledgement/idempotency/primary suppression остаются service responsibility. |
@@ -129,7 +150,7 @@ S85 verifier без coercion. S85 selection/epoch/live checks и pre/post-read P
 ## Что принять до кода
 
 Нужен узкий отдельный S/P backend extraction: exact API выше, immutable DTO/list copies,
-instance factory lifecycle, partial-create unknown outcome и error channel, callback
+instance factory lifecycle, reservation construct/release states и sticky outcome, callback
 race/affinity, per-method ledger/effect table и legacy equivalence. После принятия —
 первый implementation block только extraction с неизменными legacy assertions.
 Независимый P обязан покрыть controlled acquire-before-revoke/after-revoke, held read,
@@ -139,7 +160,8 @@ port для этих controlled checks, но не закрывает их без
 
 Следующий отдельный B block подключает явно выбранные INPUT/OUTPUT к этому API после
 принятия UX delta/P85B. Hardware остаётся отдельно OPEN. Нет новых экспериментов,
-нового бюджета ASR/native/модели, смены permissions/provider/CI. Если typed partial-create
-unknown не принят, зависимая реализация ждёт решения ROOT; обход через «ошибка значит
-ресурсов нет» запрещён. Откат — revert только extraction, без миграции пользовательских
+нового бюджета ASR/native/модели, смены permissions/provider/CI. Owned reservation — выбранное ROOT архитектурное решение для этого proposal,
+не принятый новый S/P. Точные composition-root wiring, reservation transitions и
+legacy regressions ещё требуют отдельного S/P/review до кода; обход через «ошибка
+значит ресурсов нет» запрещён. Откат — revert только extraction, без миграции пользовательских
 данных и без изменения старых API. Этот proposal не переписывает принятые контракты.
