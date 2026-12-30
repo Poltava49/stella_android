@@ -1,14 +1,14 @@
-# P-CAP: независимый план capture backend · v1.0
+# P-CAP: независимый план capture backend · v1.1
 
 Child issue: [#97](https://github.com/Poltava49/stella_android/issues/97), child86.
 **DRAFT / NOT ACCEPTED / NO CODE GRANT**.
 Тестировщик `route95_test_planner` не пишет проверяемую реализацию. Адресат:
 root и независимый reviewer до кода. Исходный commit S:
 `ac6de6c055f903948d6587ae32031d27b3f28d54`; текущая база после dependent fast-forward
-`338db6590c8559c8e9e2bc9ef71809f928dd0fe3`. Нормативная спецификация
+`bb2076d0ad9160167eead0016bd76703368f58f0` (writer S, перенесена doc-only). Нормативная спецификация
 [S-CAP v1.0](../specs/capture-backend-draft.md), SHA-256
-`2e247f63b04420e291f610f0078b3c15e30516f71007e58179f93b364b5736de`.
-S прочитана после исправления G-CAP-01/02 и metadata freeze #97. Этот план ещё
+`0f2c0bfa55a228f88d6ced8c9e3a341291452e78f7afa4aead8593acebba33f6`.
+S прочитана после исправления G-CAP-01/02/03, host/wake bindings и ack-race question. Этот план ещё
 не является принятым S/P. Производственная reference source:
 `98067eeb182371cff26f9a31445b3cb585505d6c`, `AudioDiagnosticService.kt`.
 
@@ -293,16 +293,61 @@ platform/native/hardware NOT_RUN и все parent86 all5/F08 OPEN. Extraction с
 G-CAP-01 и G-CAP-02 переданы root до кода, подтверждены и исправлены в S338db659.
 Их первоначальные контрпримеры сохранены в истории S/P. Нельзя ослаблять
 CAP04 до fake/source-only, усиливать requires или менять прежние oracles для GREEN.
-Дополнительный G-CAP-03: S оставляет точные host callback signatures на precode P/
-source handoff. До кода архитектор фиксирует instance-only bindings для snapshot
-publication, stopForeground/stopSelf, access/destroyed/incarnation/handedOff state,
-DictationCoordinator find/reject/confirm/append/discard/decode и
-captureCleanupComplete(token:Long,owner:Long,success:Boolean), а также service wake
-ledger. Они должны сохранить source980 branch behavior без новых внешних APIs.
-Этот план задаёт наблюдаемые traces, но не выдумывает непринятый constructor callback API.
+G-CAP-03 закрыт как testability/API gap точными bindings Sbb2076d0; это не принятие
+реализации или устранение legacy race. До accepted exact S/P план остаётся DRAFT.
 
-До accepted exact S/P остаётся DRAFT; #97 назначен. G-CAP-03 — OPEN/BLOCKED: code authorization запрещена до
-подтверждения exact instance bindings архитектором и принятия точных S/P. Runtime-команд здесь не выполнялось; ни один
+Literal constructor: `CaptureDelegate(context:Context,worker:Handler,
+factory:CaptureBackendFactory,owner:Long?,ownership:AudioOwnership,session:AudioSession,
+state:CaptureState,coordinator:CaptureCoordinator,host:CaptureHost)`.
+Переданы ТЕ ЖЕ owner/session/ownership/worker instances, application context; нет
+нового owner/session/lease в constructor. Один shared CaptureState на incarnation:
+volatile destroyed/handedOff/voice/captureQueued/captureAcknowledged/
+captureResourcesAcquired. Дублирующие копии service/delegate — FAIL.
+
+| Binding Sbb2076d0 | Exact source980 mapping / independent assertion |
+| --- | --- |
+| Host permissionsGranted():Boolean, locked():Boolean | Прежние3permissions и Keyguard в момент вызова, без новых guards/кэширования |
+| Host newWakeLock():CaptureWakeLock | Instance facade в delegate ledger до acquire, без OS effects в controlled fixture; actual PARTIAL_WAKE_LOCK/tag — отдельный Android source audit |
+| CaptureWakeLock.acquire(timeoutMillis:Long), isHeld():Boolean, release() | Production forwarding к прежнему WakeLock; acquire610000 отдельная operation, все throwables/Boolean/порядок сохранены; CAP06 controlled failures без глобальных hooks |
+| Host publish(snapshot:AudioDiagnosticService.Snapshot), snapshotRunning():Boolean | Непосредственная запись прежнего volatile companion snapshot/чтение running, без main post/новой очереди |
+| Host stopForegroundAndSelf(), stopSelf() | Первый: STOP_FOREGROUND_REMOVE затем stopSelf; второй только stopSelf, без изменения policy |
+| Coordinator find(token:Long):DictationSession?, reject(token:Long,error:DictationError), discard(session:DictationSession) | Прямое forwarding прежнему DictationCoordinator без новых callbacks/identity/result/Throwable преобразований |
+| Coordinator captureCleanupComplete(token:Long,owner:Long,success:Boolean):Boolean | Те же адресованные параметры и return/throw; ACK oracle не подменяется Boolean stub |
+| Coordinator decode(context:Context,session:DictationSession,pcm:CapturedPcm) | Только прежний handoff той же state.voice/PCM; no fake new session |
+| Delegate start(Int), finish(String), finishVoiceCapture(), cleanupAndAcknowledge():Boolean | Worker-only, прежние operation/poll/cleanup/finish ветки и primary composition |
+| Delegate acknowledgeCaptureCleanup(Boolean) | Прежний main либо worker caller, captureQueued/acknowledged volatile gate, owner/token unchanged; noCAS/новая очередь запрещены |
+| Delegate stopSessionAndPublishStoppedIfRunning() | session.stop, затем «Остановлено» только при snapshotRunning, как прежний onDestroy |
+| Delegate clearSamples() | Только wipe своего массива; main допустим лишь прежней owner==null ветке без capture |
+
+Service сохраняет captureOwner/dispatcher/notificationId/activeInstance/Intent/
+FGS enqueue/STOP dispatch. Delegate владеет recorder/headset/previousMode/focus/
+callback flags/wake/samples/poll. Backend хранит platform handle/request/callback
+objects, не authority. onDestroy синхронно state.destroyed=true/activeInstance clear,
+прежний cancel при !handedOff, post cleanup+sessionstop; rejected post ACKfalse,
+super order прежний. Static cancel/finish сохраняют post, instance/token checks,
+finishCapture перед finishVoiceCapture. I01/I02/I05, A01–A07, P08, C01–C14 и L08
+проверяют эти exact bindings, не произвольный fake delegate.
+
+В C07 controlled CaptureWakeLock проверяет отдельно isHeld RuntimeException,
+release RuntimeException и Fatal как фиксированные подслучаи; C09/C10/C13/C14
+сохраняют attempt-all/primary oracle при этих ошибках. Partial acquire throw — фиксированный setup-подслучай C07:
+facade опубликован до acquire; throw не обнуляет ledger,
+cleanup всё равно проверяет/освобождает свой wake, без OS wake-effect claim.
+
+**G-CAP-04 — OPEN/BLOCKED для независимой приёмки:** legacy volatile ack check/set
+вызывается с main и worker. C12 включает последовательные повторы, main-before-worker,
+worker-before-main и два одновременных addressed вызова с barrier до invocation.
+Все используют SAME production acknowledgeCaptureCleanup, без test-only hooks.
+PASS конечных schedules не доказывает отсутствия всех race interleavings. Reviewer
+должен прочитать exact check/set и исследовать возможный schedule между ними;
+сам barrier до invocation не считается принудительным попаданием в это окно.
+Если получен double-ACK — сохранить exact schedule/source counterexample, остановить
+зависимую приёмку и передать root отдельное решение. Нельзя добавлять requires
+serialized callers, менять oracle ack-once, вводить CAS/lock/order/queue перенос
+«заодно» или скрывать неизвестный исход. Исходная потенциальная race не объявлена
+доказанным дефектом либо исправленной одним extraction.
+
+Runtime-команд здесь не выполнялось; ни один
 fixture не засчитан пройденным. После кода root назначает exact candidate и bounded
 grants; тестировщик записывает92 scenario outcomes, команды/exit/log/artifact hashes,
 source map, XML unique ids/failures/errors/skips, coverage counters и actual CI SHA.
