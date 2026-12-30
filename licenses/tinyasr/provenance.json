@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "scope": "source-only license and pinned asset metadata; no payloads in Git",
+  "engine_revision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+  "model_repository_revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+  "api_version": 10,
+  "model_manifest": {
+    "path": "config/tinyasr/model-manifest.json",
+    "sha256": "b03cf0016d7fa86e6fa8db4794a5a9c0c29abdc09861a4bc0fabfc3aa17c3af3",
+    "canonical_producer_manifest_sha256": "4adb0ae30e7d4cdd10f59de2caaff8b21dc97615cc4cfb9cdadf70ac7ba11857"
+  },
+  "payload_pins": [
+    {
+      "bytes": 38257705,
+      "compressedBytes": 33400935,
+      "compressedSha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+      "path": "asr.tzf",
+      "role": "ASR",
+      "sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69"
+    },
+    {
+      "bytes": 2204103,
+      "compressedBytes": 1936861,
+      "compressedSha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+      "path": "vad.onnx",
+      "role": "VAD",
+      "sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+    }
+  ],
+  "license_texts": [
+    {
+      "component": "engine",
+      "license": "Apache-2.0",
+      "path": "licenses/tinyasr/ENGINE-Apache-2.0.txt",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "source": "https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/LICENSE",
+      "text_modified": false
+    },
+    {
+      "component": "asr-model",
+      "license": "Apache-2.0",
+      "path": "licenses/tinyasr/MODEL-Apache-2.0.txt",
+      "bytes": 11357,
+      "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+      "source": "https://huggingface.co/TelegramMessenger/TinyASR/raw/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/LICENSE",
+      "text_modified": false
+    },
+    {
+      "component": "vad-notice",
+      "license": "MIT",
+      "path": "licenses/tinyasr/Silero-MIT.txt",
+      "bytes": 1075,
+      "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
+      "source": "https://raw.githubusercontent.com/snakers4/silero-vad/caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE",
+      "text_modified": false,
+      "payload_upstream_revision": "UNKNOWN",
+      "payload_correspondence": "OPEN"
+    }
+  ],
+  "vad_publisher_statement": {
+    "source": "https://huggingface.co/TelegramMessenger/TinyASR/raw/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/README.md",
+    "declared_license": "MIT",
+    "exact_upstream_payload_revision": "UNKNOWN",
+    "correspondence_to_notice_revision": "OPEN"
+  },
+  "distribution_gate": "OPEN: VAD payload/upstream correspondence and final application transitive attribution/package acceptance are separate",
+  "modifications": "License texts unchanged; no upstream engine/model code or payload modifications in this source-only change."
+}
