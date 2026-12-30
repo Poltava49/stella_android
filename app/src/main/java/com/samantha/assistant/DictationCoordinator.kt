@@ -10,6 +10,8 @@ import com.samantha.core.DictationPhase
 import com.samantha.core.DictationProposal
 import com.samantha.core.DictationSession
 import com.samantha.core.TranscriptLimitException
+import com.samantha.core.PublicationReceipt
+import com.samantha.core.UseCompletion
 import com.samantha.core.InferenceKind
 import com.samantha.core.InferenceLease
 import com.samantha.core.InferenceOwnership
@@ -24,7 +26,14 @@ internal object DictationCoordinator {
     private val main = Handler(Looper.getMainLooper())
     private var current: DictationSession? = null
     private var nativeBusy = false
-    private data class Admission(val gate: InferenceOwnership, val lease: InferenceLease)
+    private data class Admission(val gate: InferenceOwnership, val lease: InferenceLease, val publication: PublicationReceipt)
+    private val publications = java.util.IdentityHashMap<DictationSession, Admission>()
+    // Deferred runnables retain only this clearable holder, never an immutable proposal.
+    private class ProposalDelivery(var proposal: DictationProposal?,
+        var callback: ((DictationSession, DictationProposal) -> Unit)?) {
+        fun clear() { proposal = null; callback = null }
+    }
+    private val deliveries = java.util.IdentityHashMap<DictationSession, ProposalDelivery>()
     private data class PendingCapture(val session: DictationSession, val owner: Long)
     private var admission: Admission? = null
     private var capturePending: PendingCapture? = null
@@ -64,10 +73,20 @@ internal object DictationCoordinator {
         if (current != null || nativeBusy || capturePending != null || admission != null) return null
         val gate = InferenceRuntime.ownership
         val lease = gate.acquire(InferenceKind.DICTATION) ?: return null
-        admission = Admission(gate, lease)
+        val publication = try { gate.publication(lease) } catch (_: OutOfMemoryError) {
+            gate.complete(lease, true)
+            return null
+        }
+        if (publication == null) {
+            // A global request can win after acquire; no external resource was created.
+            gate.complete(lease, true)
+            return null
+        }
+        admission = Admission(gate, lease, publication)
         cleanupSucceeded = true
         candidate?.let {
             if (it.cancel(it.token)) observeCancellation(it, VoiceAdmissionReason.BEGIN_CAPTURE)
+            discard(it)
         }
         candidate = null
         candidateOwner = null
@@ -75,6 +94,7 @@ internal object DictationCoordinator {
         return try {
             DictationSession(tokens.incrementAndGet(), SystemClock::elapsedRealtime).also {
                 current = it
+                publications[it] = checkNotNull(admission)
                 bindObservation(it, observation, traceHost)
                 listener = onProposal
             }
@@ -94,6 +114,11 @@ internal object DictationCoordinator {
 
     @Synchronized
     fun discard(session: DictationSession, traceReason: VoiceAdmissionReason? = null) {
+        deliveries.remove(session)?.clear()
+        publications.remove(session)?.let {
+            it.gate.authority.revokePublication(it.publication)
+            it.gate.authority.closePublication(it.publication)
+        }
         if (traceReason != null) observeCancellation(session, traceReason)
         if (candidate === session) {
             candidate = null
@@ -182,12 +207,26 @@ internal object DictationCoordinator {
             pcm.bytes.fill(0)
             return
         }
+        val held = synchronized(this) { publications[session] }
+        if (held == null) {
+            pcm.bytes.fill(0)
+            synchronized(this) { nativeBusy = false; releaseIfSettled() }
+            return
+        }
         worker.execute {
             var proposal: DictationProposal? = null
             try {
-                val text = decoder.recognize(context.applicationContext, pcm) {
-                    session.tick()
-                    session.snapshot.phase != DictationPhase.DECODING
+                val attempt = held.gate.beginUse(held.lease) ?: throw CancellationException()
+                var primary: Throwable? = null
+                val text = try {
+                    decoder.recognize(context.applicationContext, pcm) {
+                        session.tick()
+                        session.snapshot.phase != DictationPhase.DECODING || !held.gate.canExecute(held.lease)
+                    }
+                } catch (failure: Throwable) { primary = failure; throw failure }
+                finally {
+                    val completion = held.gate.finishUse(attempt)
+                    if (primary == null && completion != UseCompletion.CURRENT) throw CancellationException()
                 }
                 proposal = session.complete(session.token, text)
             } catch (_: CancellationException) {
@@ -218,14 +257,42 @@ internal object DictationCoordinator {
                     releaseIfSettled()
                     callback
                 }
-                val ready = proposal
-                if (ready != null && callback != null) {
-                    main.post {
-                        if (session.canPresent(session.token)) callback(session, ready)
-                    }
+                val delivery = synchronized(this) {
+                    if (publications[session] === held && proposal != null && callback != null && session.canPresent(session.token)) {
+                        ProposalDelivery(proposal, callback).also { deliveries[session] = it }
+                    } else null
                 }
+                proposal = null
+                if (delivery != null) {
+                    val posted = main.post {
+                        RuntimePublicationLane.deliver(held.gate.authority, held.publication, {
+                            val ready = synchronized(this) {
+                                if (deliveries[session] !== delivery || !session.canPresent(session.token)) {
+                                    delivery.clear()
+                                    null
+                                } else {
+                                    val content = delivery.proposal
+                                    val receiver = delivery.callback
+                                    if (content == null || receiver == null) null else receiver to content
+                                }
+                            }
+                            // Callback begins outside the coordinator and leaf monitors.
+                            if (ready != null) ready.first(session, ready.second)
+                        }, { acknowledgeDelivery(session, held, delivery) })
+                    }
+                    if (!posted) acknowledgeDelivery(session, held, delivery)
+                } else acknowledgeDelivery(session, held, null)
             }
         }
+    }
+
+    private fun acknowledgeDelivery(session: DictationSession, held: Admission, delivery: ProposalDelivery?) {
+        synchronized(this) {
+            delivery?.clear()
+            if (delivery != null && deliveries[session] === delivery) deliveries.remove(session)
+            if (publications[session] === held) publications.remove(session)
+        }
+        held.gate.authority.closePublication(held.publication)
     }
 
     internal fun workerBarrierForTests() { worker.submit {}.get(5, java.util.concurrent.TimeUnit.SECONDS) }
