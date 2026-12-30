@@ -143,4 +143,26 @@ class CaptureBackendIndependentTest {
             assertTrue(d.trace.contains("build:3201")); assertTrue(d.trace.contains("read:1:2"))
         }
     }
+    @Test(timeout = 10000) fun i06GetterFailuresPreserveThrowableIdentityRatherThanReturningNullOrEmpty() {
+        for (operation in listOf("initialized", "session", "recording", "routed", "configuration")) {
+            for (error in listOf(RuntimeException("synthetic getter"), Fatal())) Worker().use { w ->
+                val d = Driver(); val r = OwnedCaptureRecorder(w.handler, d)
+                w.call {
+                    r.construct(3200); d.errors[operation] = error
+                    sameFailure(error) {
+                        when (operation) {
+                            "initialized" -> r.initialized()
+                            "session" -> r.sessionId()
+                            "recording" -> r.recording()
+                            "routed" -> r.routedInput()
+                            else -> r.ownConfiguration()
+                        }
+                    }
+                    assertEquals(1, d.trace.count { it == operation })
+                    d.errors.clear(); r.release()
+                }
+            }
+        }
+    }
+
 }

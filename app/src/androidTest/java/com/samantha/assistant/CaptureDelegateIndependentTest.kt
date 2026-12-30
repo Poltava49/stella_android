@@ -24,17 +24,29 @@ class CaptureDelegateIndependentTest {
     private class Fatal : Error()
     private data class Ack(val token: Long, val owner: Long, val success: Boolean, val thread: Thread)
     private fun await(latch: CountDownLatch) { assertTrue("Bounded barrier", latch.await(2, TimeUnit.SECONDS)) }
-    private inner class Fixture(val owner: Long? = 71L) : AutoCloseable {
-        val worker = HandlerThread("capture97-independent-delegate").apply { start() }
+    private inner class Fixture(
+        val owner: Long? = 71L,
+        val ownership: AudioOwnership = AudioOwnership(),
+        private val sharedWorker: HandlerThread? = null,
+    ) : AutoCloseable {
+        val worker = sharedWorker ?: HandlerThread("capture97-independent-delegate").apply { start() }
         val handler = Handler(worker.looper)
         val main = Handler(Looper.getMainLooper())
         val state = CaptureState()
-        val ownership = AudioOwnership()
         val session = AudioSession { 0L }
         val trace = Collections.synchronizedList(mutableListOf<String>())
         val acks = Collections.synchronizedList(mutableListOf<Ack>())
         val errors = Collections.synchronizedMap(mutableMapOf<String, Throwable>())
         val blocked = mutableListOf<CountDownLatch>()
+        var eventAction: ((String) -> Unit)? = null
+        var constructFailure: Throwable? = null
+        var readFailure: Throwable? = null
+        var permissions = true
+        var locked = false
+        var wakeHeld = true
+        var removedCallback: ((List<Int>) -> Unit)? = null
+        var communicationCallback: ((CapturePort?) -> Unit)? = null
+        var focusCallback: ((Int) -> Unit)? = null
         var ackAction: (() -> Unit)? = null
         var releaseOutcome = CaptureRelease.CONFIRMED
         var abandonResult = true
@@ -46,10 +58,11 @@ class CaptureDelegateIndependentTest {
         var readCount = 0
         val port = CapturePort(10, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, false, true, "", "synthetic")
         val input = CapturePort(20, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, true, false, "", "synthetic")
-        private fun event(name: String) { trace.add(name); errors[name]?.let { throw it } }
+        private fun event(name: String) { trace.add(name); eventAction?.invoke(name); errors[name]?.let { throw it } }
         val recorder = object : CaptureRecorder {
             override fun construct(bufferBytes: Int) {
                 event("construct:$bufferBytes"); constructEntered?.countDown(); constructReturn?.let { await(it) }
+                constructFailure?.let { throw it }
             }
             override fun initialized() = true
             override fun sessionId() = 72
@@ -57,7 +70,7 @@ class CaptureDelegateIndependentTest {
             override fun start() { event("start") }
             override fun read(destination: ShortArray, offset: Int, count: Int): Int {
                 event("read"); readBuffer = destination; destination.fill(7); readEntered?.countDown()
-                readReturn?.let { await(it) }; return readCount
+                readReturn?.let { await(it) }; readFailure?.let { throw it }; return readCount
             }
             override fun routedInput() = input
             override fun ownConfiguration(): CaptureConfiguration? = null
@@ -69,11 +82,11 @@ class CaptureDelegateIndependentTest {
             override fun activeConfigurations() = emptyList<CaptureConfiguration>()
             override fun mode(): Int { event("mode"); return 0 }
             override fun setMode(mode: Int) { event(if (mode == 0) "mode.restore" else "mode.set") }
-            override fun requestFocus(onChange: (Int) -> Unit): Boolean { event("focus"); return true }
+            override fun requestFocus(onChange: (Int) -> Unit): Boolean { focusCallback = onChange; event("focus"); return true }
             override fun abandonFocus(): Boolean { event("focus.abandon"); return abandonResult }
-            override fun registerDevices(onRemoved: (List<Int>) -> Unit) { event("devices.register") }
+            override fun registerDevices(onRemoved: (List<Int>) -> Unit) { removedCallback = onRemoved; event("devices.register") }
             override fun unregisterDevices() { event("devices.unregister") }
-            override fun registerCommunication(onChanged: (CapturePort?) -> Unit) { event("communication.register") }
+            override fun registerCommunication(onChanged: (CapturePort?) -> Unit) { communicationCallback = onChanged; event("communication.register") }
             override fun unregisterCommunication() { event("communication.unregister") }
             override fun selectOutput(output: CapturePort): Boolean { event("select"); assertEquals(port, output); return true }
             override fun clearOutput() { event("clear") }
@@ -82,12 +95,12 @@ class CaptureDelegateIndependentTest {
         }
         val wake = object : CaptureWakeLock {
             override fun acquire(timeoutMillis: Long) { event("wake.acquire:$timeoutMillis") }
-            override fun isHeld(): Boolean { event("wake.held"); return true }
+            override fun isHeld(): Boolean { event("wake.held"); return wakeHeld }
             override fun release() { event("wake.release") }
         }
         val host = object : CaptureHost {
-            override fun permissionsGranted() = true
-            override fun locked() = false
+            override fun permissionsGranted() = permissions
+            override fun locked() = locked
             override fun newWakeLock(): CaptureWakeLock { event("wake.new"); return wake }
             override fun publish(snapshot: AudioDiagnosticService.Snapshot) { event("publish") }
             override fun snapshotRunning() = false
@@ -118,8 +131,10 @@ class CaptureDelegateIndependentTest {
         override fun close() {
             blocked.forEach { it.countDown() }
             // No global cleanup. This instance's delegate owns all controlled resources.
-            try { call { delegate.cleanupAndAcknowledge() } } finally {
-                worker.quitSafely(); worker.join(2000); assertFalse(worker.isAlive)
+            try { if (worker.isAlive) call { delegate.cleanupAndAcknowledge() } } finally {
+                if (sharedWorker == null) {
+                    worker.quitSafely(); worker.join(2000); assertFalse(worker.isAlive)
+                }
             }
         }
     }
@@ -322,6 +337,234 @@ class CaptureDelegateIndependentTest {
             assertTrue(checkNotNull(f.readBuffer).all { it == 0.toShort() })
             assertEquals(0, checkNotNull(f.state.voice).snapshot.sampleCount)
             assertFalse(f.trace.contains("decode")); assertEquals(1, f.trace.count { it == "recorder.release" })
+        }
+    }
+
+    @Test(timeout = 10000) fun a03RevokeInsideReservePublishesReservationAndNeverConstructs() {
+        Fixture().use { f ->
+            f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true
+            f.eventAction = { if (it == "reserve") f.ownership.authority.requestQuarantineUnknown() }
+            f.call { f.delegate.start(10) }
+            assertEquals(1, f.trace.count { it == "reserve" })
+            assertFalse(f.trace.any { it.startsWith("construct:") })
+            assertEquals(1, f.trace.count { it == "recorder.release" })
+            assertEquals(1, f.acks.size); assertEquals(71L, f.acks.single().owner)
+            assertFalse(f.ownership.acquire(99, AudioKind.DIAGNOSTIC))
+        }
+    }
+    @Test(timeout = 10000) fun a06HeldConstructRuntimeAfterRevocationCannotAcknowledgeSuccess() {
+        Fixture().use { f ->
+            f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true
+            val entered = CountDownLatch(1); val release = CountDownLatch(1)
+            f.constructEntered = entered; f.constructReturn = release; f.blocked.add(release)
+            val original = RuntimeException("synthetic partial construction")
+            f.constructFailure = original
+            f.releaseOutcome = CaptureRelease.UNKNOWN
+            val done = CountDownLatch(1); val failure = AtomicReference<Throwable?>()
+            assertTrue(f.handler.post { try { f.delegate.start(10) } catch (e: Throwable) { failure.set(e) } finally { done.countDown() } })
+            try {
+                await(entered); f.ownership.authority.requestQuarantineUnknown()
+                assertFalse(f.trace.contains("recorder.release")); assertTrue(f.acks.isEmpty())
+                assertFalse(f.ownership.acquire(99, AudioKind.DIAGNOSTIC))
+            } finally { release.countDown() }
+            await(done); assertSame(original, failure.get())
+            assertEquals(1, f.trace.count { it == "recorder.release" })
+            assertFalse(f.acks.single().success); assertTrue(f.ownership.snapshot.quarantined)
+        }
+    }
+    @Test(timeout = 10000) fun a07HeldConstructObservationDoesNotFabricateSettlement() {
+        Fixture().use { f ->
+            f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true
+            val entered = CountDownLatch(1); val release = CountDownLatch(1)
+            f.constructEntered = entered; f.constructReturn = release; f.blocked.add(release)
+            val done = CountDownLatch(1)
+            assertTrue(f.handler.post { try { f.delegate.start(10) } finally { done.countDown() } })
+            try {
+                await(entered); f.ownership.authority.requestQuarantineUnknown()
+                assertTrue(f.handler.post { f.delegate.cleanupAndAcknowledge() })
+                assertEquals(1L, done.count); assertTrue(f.acks.isEmpty())
+                assertFalse(f.trace.contains("recorder.release"))
+                assertFalse(f.ownership.acquire(99, AudioKind.DIAGNOSTIC))
+            } finally { release.countDown() }
+            await(done); f.call { Unit }
+            assertEquals(1, f.trace.count { it == "recorder.release" })
+            assertEquals(1, f.acks.size); assertEquals(71L, f.acks.single().owner)
+        }
+    }
+    @Test(timeout = 10000) fun c07WakeHeldReleaseAndPartialAcquireFailuresKeepAddressedLedger() {
+        for (position in listOf("wake.held", "wake.release", "wake.acquire:610000")) {
+            for (fatal in listOf(false, true)) Fixture().use { f ->
+                f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true
+                val error: Throwable = if (fatal) Fatal() else IllegalStateException("synthetic wake failure")
+                if (position == "wake.acquire:610000") f.errors[position] = error
+                else f.call { f.delegate.start(10) }
+                f.errors[position] = error
+                var thrown: Throwable? = null
+                try {
+                    f.call { if (position == "wake.acquire:610000") f.delegate.start(10) else f.delegate.cleanupAndAcknowledge() }
+                } catch (actual: Throwable) { thrown = actual }
+                if (fatal) assertSame(error, thrown) else assertNull(thrown)
+                assertEquals(1, f.trace.count { it == "wake.held" })
+                assertEquals(if (position == "wake.held") 0 else 1, f.trace.count { it == "wake.release" })
+                assertEquals(1, f.acks.size)
+                // A failed acquire with confirmed own cleanup is not itself a cleanup failure.
+                if (position != "wake.acquire:610000") {
+                    assertFalse(f.acks.single().success); assertTrue(f.ownership.snapshot.quarantined)
+                    for (step in listOf("recorder.release", "devices.unregister", "communication.unregister", "clear", "mode.restore", "focus.abandon"))
+                        assertEquals(step, 1, f.trace.count { it == step })
+                }
+            }
+        }
+    }
+    @Test(timeout = 10000) fun p04ReadRuntimeAndFatalKeepOriginalIdentityAndWipeBeforeUncaughtDelivery() {
+        for (error in listOf(RuntimeException("synthetic read"), Fatal())) Fixture().use { f ->
+            f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true; f.readFailure = error
+            val uncaught = CountDownLatch(1); val actual = AtomicReference<Throwable?>()
+            f.worker.uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, failure -> actual.set(failure); uncaught.countDown() }
+            f.call { f.delegate.start(10) }
+            await(uncaught); f.worker.join(2000); assertFalse(f.worker.isAlive)
+            assertSame(error, actual.get())
+            assertTrue(checkNotNull(f.readBuffer).all { it == 0.toShort() })
+            assertEquals(0, checkNotNull(f.state.voice).snapshot.sampleCount)
+            assertFalse(f.trace.contains("decode")); assertEquals(1, f.trace.count { it == "recorder.release" })
+        }
+    }
+    @Test(timeout = 10000) fun p05PermissionOrLockLossBeforeReadPreventsReadAndAppend() {
+        for (loss in listOf("permission", "lock", "cancel")) Fixture().use { f ->
+            f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true
+            f.call {
+                f.delegate.start(10)
+                when (loss) {
+                    "permission" -> f.permissions = false
+                    "lock" -> f.locked = true
+                    else -> f.ownership.authority.requestQuarantineUnknown()
+                }
+            }
+            f.call { Unit }
+            assertFalse(f.trace.contains("read")); assertFalse(f.trace.contains("decode"))
+            assertEquals(0, checkNotNull(f.state.voice).snapshot.sampleCount)
+        }
+    }
+    @Test(timeout = 10000) fun p07RequestedAndCommittedAdmissionStatesBothDenyCapture() {
+        for (committed in listOf(false, true)) Fixture().use { f ->
+            f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true
+            val receipt = f.ownership.authority.requestQuarantineUnknown()
+            if (committed) assertTrue(f.ownership.authority.commitQuarantine(receipt))
+            f.call { f.delegate.start(10) }
+            assertFalse(f.trace.contains("reserve")); assertFalse(f.trace.contains("wake.new"))
+            assertFalse(f.trace.contains("read")); assertFalse(f.trace.contains("decode"))
+            assertFalse(f.ownership.acquire(99, AudioKind.DIAGNOSTIC))
+            assertEquals(0, checkNotNull(f.state.voice).snapshot.sampleCount)
+        }
+    }
+    @Test(timeout = 10000) fun i02i05p08OldCleanupAndLateCallbacksCannotMutateReplacementOnSharedWorker() {
+        Fixture().use { old ->
+            old.acquire(); old.armVoice(); old.state.captureResourcesAcquired = true
+            old.call { old.delegate.start(10); old.state.destroyed = true; old.delegate.cleanupAndAcknowledge() }
+            Fixture(99, old.ownership, old.worker).use { next ->
+                assertNotSame(old.backend, next.backend); assertNotSame(old.recorder, next.recorder)
+                next.acquire(); next.armVoice(); next.state.voice = DictationSession(99) { 0L }; next.state.captureResourcesAcquired = true
+                next.call { next.delegate.start(10) }
+                val acquisitionAndCleanup = setOf("reserve", "start", "recorder.release", "clear", "mode.restore", "focus.abandon", "wake.release")
+                val before = next.call { next.trace.filter { it in acquisitionAndCleanup } }; val oldAckCount = old.acks.size
+                old.call {
+                    checkNotNull(old.removedCallback)(listOf(10))
+                    checkNotNull(old.communicationCallback)(null)
+                    checkNotNull(old.focusCallback)(-1)
+                    old.delegate.start(10)
+                    old.delegate.cleanupAndAcknowledge()
+                }
+                assertEquals(before, next.call { next.trace.filter { it in acquisitionAndCleanup } })
+                assertTrue(next.ownership.canExecute(99)); assertEquals(oldAckCount, old.acks.size)
+                assertTrue(next.acks.isEmpty()); assertFalse(old.trace.contains("decode"))
+                assertEquals(1, old.trace.count { it == "reserve" }); assertEquals(73L, old.acks.single().token)
+            }
+        }
+    }
+    @Test(timeout = 10000) fun p06CallbacksQueuedDuringHeldReadAfterRevokeCannotReviveCapture() {
+        Fixture().use { f ->
+            f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true
+            val entered = CountDownLatch(1); val release = CountDownLatch(1)
+            f.readEntered = entered; f.readReturn = release; f.readCount = 1600; f.blocked.add(release)
+            f.call { f.delegate.start(10) }
+            try {
+                await(entered); f.ownership.authority.requestQuarantineUnknown()
+                assertTrue(f.handler.post { checkNotNull(f.removedCallback)(listOf(10)) })
+                assertTrue(f.handler.post { checkNotNull(f.communicationCallback)(null) })
+                assertTrue(f.handler.post { checkNotNull(f.focusCallback)(-1) })
+                assertTrue(f.acks.isEmpty()); assertFalse(f.trace.contains("recorder.release"))
+            } finally { release.countDown() }
+            f.call { Unit }
+            assertTrue(checkNotNull(f.readBuffer).all { it == 0.toShort() })
+            assertEquals(0, checkNotNull(f.state.voice).snapshot.sampleCount)
+            assertEquals(1, f.acks.size); assertEquals(71L, f.acks.single().owner)
+            assertEquals(1, f.trace.count { it == "reserve" }); assertFalse(f.trace.contains("decode"))
+        }
+    }
+
+    @Test(timeout = 10000) fun i03CreateAndReserveErrorsPreserveIdentityAndDoNotConstruct() {
+        for (error in listOf(RuntimeException("synthetic acquisition"), Fatal())) Fixture().use { f ->
+            try {
+                CaptureDelegate(
+                    InstrumentationRegistry.getInstrumentation().targetContext.applicationContext,
+                    f.handler, object : CaptureBackendFactory {
+                        override fun create(context: Context, worker: Handler): CaptureRouteBackend { throw error }
+                    }, f.owner, f.ownership, f.session, CaptureState(), f.coordinator, f.host,
+                )
+                fail("Expected factory failure")
+            } catch (actual: Throwable) { assertSame(error, actual) }
+            f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true; f.errors["reserve"] = error
+            try { f.call { f.delegate.start(10) }; fail("Expected reserve failure") }
+            catch (actual: Throwable) { assertSame(error, actual) }
+            assertEquals(1, f.trace.count { it == "reserve" })
+            assertFalse(f.trace.any { it.startsWith("construct:") })
+            assertFalse(f.trace.contains("recorder.release"))
+            assertEquals(1, f.trace.count { it == "wake.release" })
+        }
+    }
+    @Test(timeout = 10000) fun i04DelegateCallbackRunsOnWorkerOutsideOwnershipMonitor() {
+        Fixture().use { f ->
+            f.acquire(); f.call { f.delegate.start(10) }
+            val entered = CountDownLatch(1); val release = CountDownLatch(1); f.blocked.add(release)
+            val callbackThread = AtomicReference<Thread?>()
+            f.eventAction = { name ->
+                if (name == "recorder.release") {
+                    callbackThread.set(Thread.currentThread()); entered.countDown(); await(release)
+                }
+            }
+            assertTrue(f.handler.post { checkNotNull(f.removedCallback)(listOf(10)) })
+            var gate: Thread? = null
+            try {
+                await(entered)
+                val gateResult = FutureTask<Boolean> { f.ownership.canExecute(71) }
+                gate = Thread(gateResult, "capture97-independent-monitor-probe").apply { start() }
+                assertTrue(gateResult.get(2, TimeUnit.SECONDS))
+                assertSame(f.worker, callbackThread.get())
+            } finally { release.countDown(); gate?.join(2000) }
+            f.call { Unit }; f.eventAction = null
+            assertEquals(1, f.trace.count { it == "recorder.release" })
+        }
+    }
+
+    @Test(timeout = 10000) fun c11c13c14ReadFatalRetainsIdentityAcrossAllCleanupErrorClasses() {
+        for (secondary in listOf("self", "runtime", "fatal")) Fixture().use { f ->
+            f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true
+            val primary = Fatal()
+            val cleanup: Throwable = when (secondary) {
+                "self" -> primary; "runtime" -> RuntimeException("synthetic cleanup"); else -> Fatal()
+            }
+            f.readFailure = primary; f.errors["recorder.release"] = cleanup
+            val uncaught = CountDownLatch(1); val actual = AtomicReference<Throwable?>()
+            f.worker.uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, failure -> actual.set(failure); uncaught.countDown() }
+            f.call { f.delegate.start(10) }
+            await(uncaught); f.worker.join(2000); assertFalse(f.worker.isAlive)
+            assertSame(primary, actual.get())
+            assertArrayEquals(if (secondary == "fatal") arrayOf(cleanup) else emptyArray<Throwable>(), primary.suppressed)
+            for (step in listOf("recorder.release", "devices.unregister", "communication.unregister", "clear", "mode.restore", "focus.abandon", "wake.release"))
+                assertEquals(step, 1, f.trace.count { it == step })
+            assertTrue(checkNotNull(f.readBuffer).all { it == 0.toShort() })
+            assertFalse(f.acks.single().success); assertTrue(f.ownership.snapshot.quarantined)
+            assertFalse(f.trace.contains("decode"))
         }
     }
 
