@@ -531,6 +531,8 @@ def launch_once(
         (journal / "invocation.stderr.live").open("xb") as err,
     ):
         try:
+            # L is the actual dispatch boundary, not the earlier intent/fsync time.
+            receipt["started_monotonic"] = time.monotonic()
             process = (
                 launcher
                 or (lambda args, o, e: subprocess.Popen(args, stdout=o, stderr=e))  # noqa: S603
