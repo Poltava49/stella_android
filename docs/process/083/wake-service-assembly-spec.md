@@ -1,4 +1,4 @@
-# S83-ASM v0.2: сквозной сценарий Саманты в приложении
+# S83-ASM v0.3: сквозной сценарий Саманты в приложении
 
 **PROPOSED DELTA / NOT ACCEPTED / NO CODE OR RUN GRANT.** Writer/architect:
 policy12_writer, выбор объёма — ROOT. База документа — main
@@ -382,3 +382,48 @@ selection authority, затем existing capture service получает выб
 routes читаются из реального Android; только явно CONTROLLED_ROUTE fixture подаёт
 синтетические порты. Не нужны reflection, fake AudioDeviceInfo или изменение private
 VoiceInputActivity.available. Такой adapter не означает physical pairing и не снимает ASM-H.
+
+## v0.3: ASM-06 actual full speech composition
+
+Узкая DRAFT поправка R83-ASM06-FULL-SPEECH-COMPOSITION; остальные reviewed S0.2
+границы и 38 семейств P сохраняются. Generic SpeechControls/status не заменяет
+полное чтение заметки или результата поиска. A28 использует actual
+FullSpeechControls → FullSpeechConfirmation → FullSpeechCoordinator.
+
+В app/src/main/java/com/samantha/assistant/FullSpeechControls.kt уже существуют:
+
+```kotlin
+internal data class FullSpeechHeadset(val id: Int, val label: String, val bluetooth: Boolean)
+internal object FullSpeechEnvironment {
+    var factory: ((Activity) -> SpeechDriver)?
+    var headsetReader: ((Activity) -> List<FullSpeechHeadset>)?
+}
+```
+
+Это literal existing seam surface, не новые объявления/замена object. Fields volatile;
+существующие permissionReader/unlockedReader/consentObserver не удаляются. Controlled A28
+задаёт factory/headsetReader при startup свежего instrumentation процесса до Activity.
+Factory получает actual Activity и возвращает controlled SpeechDriver. HeadsetReader
+возвращает immutable синтетический catalog≤128, согласованный с явно выбранным OUTPUT
+CONTROLLED_ROUTE fixture; текущая availability перечитывается, retired device запрещает
+начало. Это CONTROLLED_CATALOG, не physical headset/speech proof. Production null defaults
+по-прежнему используют AndroidSpeechDriver и actual AudioManager; новых hooks/reset нет.
+
+FullSpeechEnvironment.permissionReader/unlockedReader остаются null: реальные Android
+permissions/Keyguard, resumed/focused source access и current source generation проверяют
+прежние классы. Headset выбирается через actual full_speech_headsets; Read и диалог
+FullSpeechConfirmation проходят реальными UI действиями. Нет direct coordinator.start,
+private selected/source/consent/view mutations, fake proposal или allowed Boolean.
+Generic speechFactory/status callbacks не доказательство A28.
+
+Цепочка A28: actual dictation command → existing подтверждение memory/search → actual
+результат/заметка → explicit full-read UI selection/consent → FullSpeechCoordinator с
+actual shared ownership/publication guards → controlled SpeechDriver callback → actual
+UI status/Stop. Factory/speak до разрешённого подтверждения не вызываются; cancel/held
+button/permission loss/lock/no headset/revoked source/sticky quarantine дают прежний
+refusal либо cancellation после начала. DeviceId согласован с actual UI selection.
+Controlled factory/catalog очищаются только после own Stop и quiescent cleanup; unknown
+не маскируется reset authority. Каждый новый процесс начинает с production defaults.
+
+Hardware ASM-H, физическое TTS/акустическое качество остаются OPEN. Это только S/P delta,
+не разрешение исполнения A28, native/model запуска или whole MVP acceptance.
