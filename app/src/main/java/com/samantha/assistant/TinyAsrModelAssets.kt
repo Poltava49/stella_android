@@ -35,9 +35,12 @@ internal class AndroidTinyAsrInstallIo : TinyAsrInstallIo {
     override fun syncFile(output: FileOutputStream) = output.fd.sync()
     override fun syncDirectory(directory: File) {
         val fd = Os.open(directory.absolutePath,
-            OsConstants.O_RDONLY or OsConstants.O_DIRECTORY or OsConstants.O_NOFOLLOW, 0)
+            OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
         var primary: Throwable? = null
-        try { Os.fsync(fd) }
+        try {
+            if (!OsConstants.S_ISDIR(Os.fstat(fd).st_mode)) throw IOException("Not a TinyASR directory")
+            Os.fsync(fd)
+        }
         catch (failure: Throwable) { primary = failure; throw failure }
         finally {
             try { Os.close(fd) }
