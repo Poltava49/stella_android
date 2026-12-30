@@ -818,4 +818,96 @@ class CaptureDelegateIndependentTest {
         assertEquals(expected, f.trace.filter { it in cleanupNames })
     }
 
+    /** K01-K08 require a real independent gate operation while the winning ACK callback is held. */
+    @Test(timeout = 10000) fun kMainWinnerCoordinatorHeldDoesNotBlockIndependentOwnershipOperation() {
+        assertAckOutsideOwnershipMonitor(true)
+    }
+
+    @Test(timeout = 10000) fun kWorkerWinnerCoordinatorHeldDoesNotBlockIndependentOwnershipOperation() {
+        assertAckOutsideOwnershipMonitor(false)
+    }
+
+    private fun assertAckOutsideOwnershipMonitor(mainWins: Boolean) {
+        for ((mainSuccess, workerSuccess) in listOf(true to true, true to false, false to true, false to false)) Fixture().use { f ->
+            f.acquire(); f.armVoice()
+            val entered = CountDownLatch(1); val release = CountDownLatch(1)
+            val winnerDone = CountDownLatch(1); val loserDone = CountDownLatch(1)
+            val callbackFailure = AtomicReference<Throwable?>()
+            f.blocked.add(release)
+            f.ackAction = { entered.countDown(); await(release) }
+            val winner = if (mainWins) f.main else f.handler
+            val loser = if (mainWins) f.handler else f.main
+            val winnerSuccess = if (mainWins) mainSuccess else workerSuccess
+            val loserSuccess = if (mainWins) workerSuccess else mainSuccess
+            var winnerPosted = false
+            var probe: Thread? = null
+            try {
+                winnerPosted = winner.post {
+                    try { f.delegate.acknowledgeCaptureCleanup(winnerSuccess) }
+                    catch (error: Throwable) { callbackFailure.set(error) }
+                    finally { winnerDone.countDown() }
+                }
+                assertTrue(winnerPosted)
+                await(entered)
+                val gateOperation = FutureTask<Boolean> {
+                    assertTrue(f.ownership.canExecute(71))
+                    val attempt = checkNotNull(f.ownership.beginUse(71))
+                    assertEquals(UseCompletion.CURRENT, f.ownership.finishUse(attempt))
+                    true
+                }
+                probe = Thread(gateOperation, "capture97-independent-ack-monitor-probe").apply { start() }
+                assertTrue(gateOperation.get(2, TimeUnit.SECONDS))
+                assertEquals(1L, release.count)
+                assertEquals(1L, winnerDone.count)
+                assertTrue(loser.post {
+                    try { f.delegate.acknowledgeCaptureCleanup(loserSuccess) }
+                    catch (error: Throwable) { callbackFailure.set(error) }
+                    finally { loserDone.countDown() }
+                })
+                await(loserDone)
+                assertEquals(1L, winnerDone.count)
+                assertEquals(1, f.acks.size); assertTrue(f.state.captureAcknowledged.get())
+                val ack = f.acks.single()
+                assertEquals(winnerSuccess, ack.success); assertEquals(73L, ack.token); assertEquals(71L, ack.owner)
+                assertSame(if (mainWins) Looper.getMainLooper().thread else f.worker, ack.thread)
+                assertTrue(f.ownership.canExecute(71))
+            } finally {
+                release.countDown()
+                probe?.join(2000); assertFalse(probe?.isAlive == true)
+                // Release/join the main callback even if the bounded gate probe fails.
+                if (winnerPosted) await(winnerDone)
+            }
+            assertNull(callbackFailure.get())
+            assertEquals(1, f.acks.size)
+        }
+    }
+
+    /** C10 plus the C07 wake placements: all three original Fatals coexist in source order. */
+    @Test(timeout = 10000) fun c10RecorderDeviceAndWakeFatalsRetainAllThreeOriginalReferences() {
+        for (wakeFailure in listOf("wake.held", "wake.release")) Fixture().use { f ->
+            f.acquire(); f.armVoice(); f.state.captureResourcesAcquired = true
+            val recorderFailure = Fatal(); val devicesFailure = Fatal(); val wakeError = Fatal()
+            var thrown: Throwable? = null
+            f.call {
+                f.delegate.start(10)
+                f.errors["recorder.release"] = recorderFailure
+                f.errors["devices.unregister"] = devicesFailure
+                f.errors[wakeFailure] = wakeError
+                try { f.delegate.cleanupAndAcknowledge() } catch (error: Throwable) { thrown = error }
+            }
+            assertSame(recorderFailure, thrown)
+            assertArrayEquals(arrayOf<Throwable>(devicesFailure, wakeError), recorderFailure.suppressed)
+            assertRemainingCleanupOrder(f, wakeFailure != "wake.held")
+            val ack = f.acks.single()
+            assertFalse(ack.success); assertEquals(73L, ack.token); assertEquals(71L, ack.owner)
+            assertSame(f.worker, ack.thread)
+            assertTrue(f.ownership.snapshot.quarantined)
+            assertFalse(f.ownership.acquire(99, AudioKind.DIAGNOSTIC))
+            f.call { f.delegate.cleanupAndAcknowledge() }
+            assertEquals(1, f.acks.size)
+            assertRemainingCleanupOrder(f, wakeFailure != "wake.held")
+            assertArrayEquals(arrayOf<Throwable>(devicesFailure, wakeError), recorderFailure.suppressed)
+        }
+    }
+
 }
