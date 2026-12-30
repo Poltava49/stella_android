@@ -45,7 +45,10 @@ reflection/test-only фабрик, Android dependencies, I/O, callback или т
 enum class RouteRole { INPUT, OUTPUT }
 enum class RouteFamily { SCO, BLE_HEADSET, WIRED_HEADSET, USB_HEADSET, OTHER }
 data class RoutePort(val id: Int, val role: RouteRole, val family: RouteFamily)
-data class RouteEnumeration(val inputs: List<RoutePort>, val outputs: List<RoutePort>)
+class RouteEnumeration(inputs: List<RoutePort>, outputs: List<RoutePort>) {
+    val inputs: List<RoutePort>
+    val outputs: List<RoutePort>
+}
 class RouteOwner private constructor()
 class RouteEpoch private constructor()
 class RouteSelection private constructor() {
@@ -63,6 +66,7 @@ enum class SelectionReason {
     STALE_OWNER, STALE_EPOCH, INVALID_ENUMERATION, PORT_UNAVAILABLE,
     UNSUPPORTED_PORT, EXHAUSTED
 }
+internal fun nextRouteGeneration(current: Long): Long?
 class RouteSelectionAuthority {
     fun openOwner(): RouteOwner?
     fun enumerate(owner: RouteOwner, ports: RouteEnumeration): RouteEpoch?
@@ -93,6 +97,17 @@ object SelectedRouteVerifier {
 }
 ```
 
+`RouteEnumeration` — обычный final class, не data class. Конструктор создаёт свои
+копии обоих списков и публикует только read-only properties с unmodifiable wrappers;
+mutable cast/операции Java List не могут изменить snapshot. Ссылки на исходные списки
+не сохраняются. Копирование и любые обращения к произвольному caller List выполняются
+до входа в monitor authority. Методы authority читают только собственные snapshots;
+никакие caller List методы, включая size/iterator/get, не вызываются под leaf monitor.
+Ошибка копирования не изменяет authority; уже созданный snapshot не меняется при
+последующей модификации исходных списков. Согласованность во время конкурентной
+модификации произвольного List не обещается; ошибка конструктора пробрасывается,
+никакая частичная enumeration не публикуется.
+
 Private constructors создаются только соответствующей authority; фактическое размещение
 nested/internal типов может обеспечить Kotlin visibility без изменения surface/семантики.
 Owner/epoch/selection сравниваются по reference identity, не equals полей. `verify` —
@@ -105,11 +120,23 @@ Owner/epoch/selection сравниваются по reference identity, не equ
 Каждая authority имеет независимую private область, один текущий owner, epoch,
 не более одной текущей selection и lifetime generation counter от0. Методы
 линеаризуются под её monitor; внутри нет Android, callbacks или resource release.
-`openOwner` создаёт свежий owner и отзывает прежний owner/epoch/selection. Возвращает
-null лишь при невозможности выделить следующий generation (`Long.MAX_VALUE`);
-никакой wrap/reset/reuse. Успешная `select` увеличивает generation на1; прочие операции
-не расходуют generation. При исчерпании `select` возвращает EXHAUSTED и отзывает
-текущую selection; последующий `openOwner` null, новая authority не обход audio guards.
+`nextRouteGeneration` — production-used чистая internal функция без state writes:
+для `0..Long.MAX_VALUE-1` возвращает `current+1`; для отрицательного current либо
+`Long.MAX_VALUE` возвращает null. Нет wrap/reset/seed. Authority использует именно
+эту функцию: `openOwner` проверяет наличие следующего generation, но не расходует его;
+успешная `select` присваивает её результат counter и selection.generation ровно один раз.
+Прочие операции counter не меняют. Counter authority никогда не отрицателен.
+
+`openOwner` при counter<Long.MAX_VALUE создаёт свежий owner и отзывает прежний
+owner/epoch/selection. При counter==Long.MAX_VALUE возвращает null без изменения
+существующих owner/epoch/selection. `select` при исчерпании, если дошла до EXHAUSTED
+по указанному ниже priority, отзывает только свою текущую selection; counter/owner/
+epoch неизменны. Новый экземпляр authority не обходит общие audio guards.
+
+Конечные тесты helper покрывают negative,0,1,MAX-1,MAX; независимый source review
+подтверждает точную композицию helper и authority, присваивания counter и отсутствие
+wrap/seed. Это не runtime-проверка достижения MAX всей authority за2^63 вызовов.
+Reflection, test seed/factory и новое stronger requires ради этой проверки запрещены.
 
 `enumerate` с чужим/закрытым owner возвращает null без изменений. С текущим owner
 всегда отзывает selection и выдаёт новый opaque epoch, даже если числовые порты прежние.
