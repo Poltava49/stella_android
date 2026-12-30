@@ -42,7 +42,8 @@ class WakeListeningActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val content = layoutInflater.inflate(R.layout.wake_listening, null)
+        val content = layoutInflater.inflate(R.layout.wake_listening,
+            findViewById<android.view.ViewGroup>(android.R.id.content), false)
         input = content.findViewById(R.id.wake_input)
         output = content.findViewById(R.id.wake_output)
         status = content.findViewById(R.id.wake_status)
