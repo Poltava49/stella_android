@@ -2,30 +2,40 @@
 
 import gzip
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
+import os
+import shutil
 import tempfile
 from types import SimpleNamespace
+from typing import TypedDict
 import unittest
 from unittest import mock
 
-SPEC = importlib.util.spec_from_file_location(
-    "tinyasr_assets_under_test",
-    Path(__file__).resolve().parent / "tools/prepare_tinyasr_assets.py",
-)
-assert SPEC is not None and SPEC.loader is not None
-assets = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(assets)
+from tools import prepare_tinyasr_assets as assets
+
+
+# Mutable negative-wire fixtures retain explicit JSON scalar types. They are
+# intentionally not production FileEntry objects: several cases replace types.
+JsonScalar = str | int | float | bool | None
+RawEntry = dict[str, JsonScalar]
+
+
+class FixtureManifest(TypedDict):
+    version: int
+    engineRevision: str
+    apiVersion: int
+    repositoryRevision: str
+    files: list[RawEntry]
 
 
 class TinyAsrAssetsIndependentTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory(prefix="tinyasr-independent-")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
 
-    def manifest(self):
+    def manifest(self) -> FixtureManifest:
         return {
             "version": 1,
             "engineRevision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
@@ -51,7 +61,9 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
             ],
         }
 
-    def toy(self, payload=b"independent payload", compressed=None):
+    def toy(
+        self, payload: bytes = b"independent payload", compressed: bytes | None = None
+    ) -> tuple[Path, RawEntry]:
         wire = gzip.compress(payload, mtime=0) if compressed is None else compressed
         source = self.root / "input.gz"
         source.write_bytes(wire)
@@ -64,7 +76,7 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
             "sha256": hashlib.sha256(payload).hexdigest(),
         }
 
-    def owned(self, name, label):
+    def owned(self, name: str, label: bytes) -> Path:
         directory = self.root / name
         directory.mkdir()
         for filename in ("asr.tzf", "vad.onnx", "manifest.json", "ready.json"):
@@ -72,17 +84,17 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
         (directory / ".tinyasr-owned-v1").write_bytes(b"samantha-tinyasr-assets-v1\n")
         return directory
 
-    def contents(self, directory):
+    def contents(self, directory: Path) -> dict[str, bytes]:
         return {p.name: p.read_bytes() for p in directory.iterdir()}
 
-    def test_exact_official_closed_manifest_without_asset_acquisition(self):
+    def test_exact_official_closed_manifest_without_asset_acquisition(self) -> None:
         value = self.manifest()
         self.assertEqual(value, assets.validate_manifest(value))
         path = self.root / "manifest.json"
         path.write_text(json.dumps(value), encoding="utf-8")
         self.assertEqual(value, assets.load_manifest(path))
 
-    def test_versions_revisions_closed_fields_and_exact_pair(self):
+    def test_versions_revisions_closed_fields_and_exact_pair(self) -> None:
         for key, value in (
             ("version", True),
             ("version", 2),
@@ -93,15 +105,15 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
             ("files", None),
             ("extra", False),
         ):
-            manifest = self.manifest()
-            manifest[key] = value
+            invalid: dict[str, object] = dict(self.manifest())
+            invalid[key] = value
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
-                assets.validate_manifest(manifest)
+                assets.validate_manifest(invalid)
         for key in self.manifest():
-            manifest = self.manifest()
-            del manifest[key]
+            missing: dict[str, object] = dict(self.manifest())
+            del missing[key]
             with self.subTest(missing=key), self.assertRaises(ValueError):
-                assets.validate_manifest(manifest)
+                assets.validate_manifest(missing)
         for files in (
             [self.manifest()["files"][0]] * 2,
             self.manifest()["files"] + [self.manifest()["files"][0]],
@@ -111,7 +123,9 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 assets.validate_manifest(manifest)
 
-    def test_official_compressed_pins_reject_substitution_and_toy_full_pipeline(self):
+    def test_official_compressed_pins_reject_substitution_and_toy_full_pipeline(
+        self,
+    ) -> None:
         for index in (0, 1):
             for key, value in (("compressedBytes", 23), ("compressedSha256", "0" * 64)):
                 manifest = self.manifest()
@@ -128,7 +142,7 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
         self.assertFalse((self.root / "output").exists())
         self.assertEqual([], list(self.root.glob(".tinyasr-stage-*")))
 
-    def test_payload_layout_counts_hashes_and_role_limits(self):
+    def test_payload_layout_counts_hashes_and_role_limits(self) -> None:
         for key, value in (
             ("role", "OTHER"),
             ("path", "../asr.tzf"),
@@ -157,7 +171,7 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
         manifest["files"][0]["bytes"] = 256 * 1024 * 1024
         self.assertEqual(manifest, assets.validate_manifest(manifest))
 
-    def test_wire_duplicate_keys_nonfinite_and_trailing_data(self):
+    def test_wire_duplicate_keys_nonfinite_and_trailing_data(self) -> None:
         valid = json.dumps(self.manifest())
         path = self.root / "manifest.json"
         for wire in (
@@ -171,7 +185,7 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 assets.load_manifest(path)
 
-    def test_verified_synthetic_extract_empty_small_and_multiblock(self):
+    def test_verified_synthetic_extract_empty_small_and_multiblock(self) -> None:
         for payload in (b"", b"abc", bytes(range(256)) * 300):
             source, entry = self.toy(payload)
             destination = self.root / "extracted"
@@ -179,7 +193,7 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
             self.assertEqual(payload, destination.read_bytes())
             destination.unlink()
 
-    def test_compressed_raw_sizes_and_hashes_are_all_verified(self):
+    def test_compressed_raw_sizes_and_hashes_are_all_verified(self) -> None:
         for key, value in (
             ("compressedBytes", 1),
             ("compressedSha256", "0" * 64),
@@ -196,7 +210,9 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
                 destination.unlink()
             self.assertFalse((self.root / "ready.json").exists())
 
-    def test_crc_truncation_trailing_garbage_second_member_and_invalid_header(self):
+    def test_crc_truncation_trailing_garbage_second_member_and_invalid_header(
+        self,
+    ) -> None:
         payload = b"finite source"
         original = gzip.compress(payload, mtime=0)
         damaged = bytearray(original)
@@ -214,7 +230,7 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
             with self.subTest(index=index), self.assertRaises(ValueError):
                 assets.extract_gzip(source, self.root / f"bad-{index}", entry)
 
-    def test_expansion_stops_at_declared_raw_size(self):
+    def test_expansion_stops_at_declared_raw_size(self) -> None:
         source, entry = self.toy(b"x" * (128 * 1024))
         entry["bytes"] = 16
         destination = self.root / "bounded"
@@ -222,11 +238,13 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
             assets.extract_gzip(source, destination, entry)
         self.assertLessEqual(destination.stat().st_size, 16)
 
-    def test_io_failure_has_no_readiness_and_existing_destination_is_unchanged(self):
+    def test_io_failure_has_no_readiness_and_existing_destination_is_unchanged(
+        self,
+    ) -> None:
         source, entry = self.toy()
         destination = self.root / "partial"
         failure = OSError("synthetic interrupted durable write")
-        with mock.patch.object(assets.os, "fsync", side_effect=failure):
+        with mock.patch.object(os, "fsync", side_effect=failure):
             with self.assertRaises(OSError) as caught:
                 assets.extract_gzip(source, destination, entry)
         self.assertIs(failure, caught.exception)
@@ -236,7 +254,9 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
             assets.extract_gzip(source, destination, entry)
         self.assertEqual(b"user sentinel", destination.read_bytes())
 
-    def test_symlink_input_parent_destination_and_parent_traversal_are_rejected(self):
+    def test_symlink_input_parent_destination_and_parent_traversal_are_rejected(
+        self,
+    ) -> None:
         source, entry = self.toy()
         source_link = self.root / "linked.gz"
         source_link.symlink_to(source)
@@ -260,7 +280,7 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
             assets.extract_gzip(source, actual_dir / ".." / "traversal", entry)
         self.assertEqual(b"unchanged", target.read_bytes())
 
-    def test_publication_creates_pair_then_replaces_only_owned_pair(self):
+    def test_publication_creates_pair_then_replaces_only_owned_pair(self) -> None:
         output = self.root / "current"
         for label in (b"first", b"second"):
             stage = self.owned("stage", label)
@@ -270,7 +290,9 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
             self.assertFalse(stage.exists())
             self.assertFalse((self.root / "current.previous").exists())
 
-    def test_unowned_output_incomplete_stage_and_existing_backup_are_preserved(self):
+    def test_unowned_output_incomplete_stage_and_existing_backup_are_preserved(
+        self,
+    ) -> None:
         output = self.root / "current"
         output.mkdir()
         (output / "user-note").write_bytes(b"retain")
@@ -296,7 +318,7 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
 
     def test_marker_never_authorizes_unknown_entries_symlinks_nested_data_or_bad_marker(
         self,
-    ):
+    ) -> None:
         for kind in ("unknown", "symlink", "directory", "wrong-marker"):
             with self.subTest(kind=kind):
                 stage = self.owned(f"stage-{kind}", b"new")
@@ -315,7 +337,7 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
                 self.assertTrue(stage.exists())
                 self.assertFalse((self.root / "current").exists())
 
-    def test_first_rename_failure_never_changes_old_or_staged_pair(self):
+    def test_first_rename_failure_never_changes_old_or_staged_pair(self) -> None:
         output, stage = self.owned("current", b"old"), self.owned("stage", b"new")
         old, new = self.contents(output), self.contents(stage)
         failure = OSError("synthetic first rename failure")
@@ -328,7 +350,7 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
         self.assertEqual(new, self.contents(stage))
         self.assertFalse((self.root / "current.previous").exists())
 
-    def test_publication_requires_distinct_sibling_stage(self):
+    def test_publication_requires_distinct_sibling_stage(self) -> None:
         output = self.owned("current", b"old")
         old = self.contents(output)
         with self.assertRaises(ValueError):
@@ -344,16 +366,14 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
         self.assertEqual(old, self.contents(output))
         self.assertEqual(old, self.contents(stage))
 
-    def test_second_rename_failure_restores_old_pair_and_original_error(self):
+    def test_second_rename_failure_restores_old_pair_and_original_error(self) -> None:
         output, stage = self.owned("current", b"old"), self.owned("stage", b"new")
         old, new = self.contents(output), self.contents(stage)
-        failure, rename, calls = (
-            OSError("synthetic publication failure"),
-            Path.rename,
-            [],
-        )
+        failure = OSError("synthetic publication failure")
+        rename = Path.rename
+        calls: list[tuple[Path, Path]] = []
 
-        def fail_second(path, target):
+        def fail_second(path: Path, target: str | os.PathLike[str]) -> Path:
             calls.append((path, Path(target)))
             if path == stage:
                 raise failure
@@ -368,12 +388,15 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
         self.assertEqual(3, len(calls))
         self.assertFalse((self.root / "current.previous").exists())
 
-    def test_unknown_rename_outcome_preserves_both_pairs_without_blind_rollback(self):
+    def test_unknown_rename_outcome_preserves_both_pairs_without_blind_rollback(
+        self,
+    ) -> None:
         output, stage = self.owned("current", b"old"), self.owned("stage", b"new")
         old, new = self.contents(output), self.contents(stage)
-        rename, calls = Path.rename, []
+        rename = Path.rename
+        calls: list[tuple[Path, Path]] = []
 
-        def moved_then_failed(path, target):
+        def moved_then_failed(path: Path, target: str | os.PathLike[str]) -> Path:
             calls.append((path, Path(target)))
             result = rename(path, target)
             if path == stage:
@@ -388,12 +411,13 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
         self.assertEqual(old, self.contents(self.root / "current.previous"))
         self.assertFalse(stage.exists())
 
-    def test_rollback_failure_retains_backup_and_stage_for_inspection(self):
+    def test_rollback_failure_retains_backup_and_stage_for_inspection(self) -> None:
         output, stage = self.owned("current", b"old"), self.owned("stage", b"new")
         old, new = self.contents(output), self.contents(stage)
-        rename, calls = Path.rename, []
+        rename = Path.rename
+        calls: list[tuple[Path, Path]] = []
 
-        def only_first_succeeds(path, target):
+        def only_first_succeeds(path: Path, target: str | os.PathLike[str]) -> Path:
             calls.append((path, Path(target)))
             if path != output:
                 raise OSError("synthetic rename failure")
@@ -409,27 +433,33 @@ class TinyAsrAssetsIndependentTest(unittest.TestCase):
 
     def test_insufficient_space_refuses_before_staging_or_extract_without_changed_pins(
         self,
-    ):
+    ) -> None:
         manifest = self.manifest()
         path = self.root / "manifest.json"
         path.write_text(json.dumps(manifest), encoding="utf-8")
-        inputs = []
+        inputs: list[Path] = []
         # Sparse placeholders exercise fstat/pre-space only, never extraction
         # success, acquisition proof, or official artifact verification.
         for item in manifest["files"]:
-            source = self.root / (item["role"] + ".gz")
+            role = item["role"]
+            compressed_bytes = item["compressedBytes"]
+            if not isinstance(role, str) or not isinstance(compressed_bytes, int):
+                raise AssertionError("Invalid fixed official fixture types")
+            source = self.root / (role + ".gz")
             with source.open("wb") as stream:
-                stream.truncate(item["compressedBytes"])
+                stream.truncate(compressed_bytes)
             inputs.append(source)
         required = 17 + 19 + 32 * 1024 * 1024
         with mock.patch.object(
-            assets.shutil, "disk_usage", return_value=SimpleNamespace(free=required - 1)
+            shutil, "disk_usage", return_value=SimpleNamespace(free=required - 1)
         ):
             with mock.patch.object(
                 assets, "extract_gzip", side_effect=AssertionError("space gate bypass")
             ) as extraction:
                 with self.assertRaises(ValueError):
-                    assets.prepare_assets(path, *inputs, self.root / "current")
+                    assets.prepare_assets(
+                        path, inputs[0], inputs[1], self.root / "current"
+                    )
                 extraction.assert_not_called()
         self.assertFalse((self.root / "current").exists())
         self.assertEqual([], list(self.root.glob(".tinyasr-stage-*")))
