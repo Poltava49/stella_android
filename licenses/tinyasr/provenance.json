@@ -6,7 +6,7 @@
   "api_version": 10,
   "model_manifest": {
     "path": "config/tinyasr/model-manifest.json",
-    "sha256": "b03cf0016d7fa86e6fa8db4794a5a9c0c29abdc09861a4bc0fabfc3aa17c3af3",
+    "sha256": "4adb0ae30e7d4cdd10f59de2caaff8b21dc97615cc4cfb9cdadf70ac7ba11857",
     "canonical_producer_manifest_sha256": "4adb0ae30e7d4cdd10f59de2caaff8b21dc97615cc4cfb9cdadf70ac7ba11857"
   },
   "payload_pins": [
