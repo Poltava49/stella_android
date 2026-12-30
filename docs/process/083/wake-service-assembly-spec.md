@@ -1,4 +1,4 @@
-# S83-ASM v0.4: сквозной сценарий Саманты в приложении
+# S83-ASM v0.5: сквозной сценарий Саманты в приложении
 
 **PROPOSED DELTA / NOT ACCEPTED / NO CODE OR RUN GRANT.** Writer/architect:
 policy12_writer, выбор объёма — ROOT. База документа — main
@@ -491,3 +491,124 @@ regressions. Source audit AndroidRecorderDriver подтверждает byte[] 
 Root-only integration scope расширяется CaptureBackend.kt, OwnedCaptureRecorder.kt,
 AndroidRecorderDriver.kt; capture developer меняет только WakeCaptureAdapter.kt после
 точного S/P acceptance. Другой reviewer принимает delta и новые pins до зависимого кода.
+
+## v0.5: own communication observation и current route handoff
+
+Узкий proposed delta #104 до dependent fix. Семь software AC, 38 семейств, A10,
+PCM12800, permissions, deadlines и cleanup guards неизменны. READ_PHONE_STATE нет.
+MODE_IN_COMMUNICATION может следовать своему setMode; одно значение не доказывает call.
+Snapshot не доказывает отсутствия всех foreign VoIP; отдельно known call остаётся hazard.
+
+### Additive literal API в WakeAssemblyContracts.kt
+
+```kotlin
+internal enum class WakeOwnModeStage {
+    MODE_SETTING, MODE_CONFIRMED, FOCUS_REQUESTING, CAPTURE_STARTING,
+    PROBING, CONFIRMED, FAILED, STOPPING
+}
+internal data class WakeOwnCommunicationObservation(
+    val generation: Long, val owner: Long,
+    val identity: StreamIdentity, val fence: StreamFence,
+    val selection: RouteSelection, val stage: WakeOwnModeStage,
+    val modeSetConfirmed: Boolean, val focusGranted: Boolean,
+    val inFlight: UseAttempt?, val capture: WakeCaptureAdapter.Observation?
+)
+internal data class WakeOwnModeContext(
+    val generation: Long, val owner: Long,
+    val identity: StreamIdentity, val fence: StreamFence,
+    val selection: RouteSelection, val selections: RouteSelectionAuthority,
+    val phase: WakeServiceSessionPolicy.Phase, val deadlineMs: Long,
+    val observation: WakeOwnCommunicationObservation?
+)
+internal enum class WakeModeClassification {
+    NORMAL, OWN_STARTING, OWN_CONFIRMED, KNOWN_CALL, UNKNOWN
+}
+internal data class WakeModeAccessFacts(val access: WakeAccessFacts, val mode: WakeModeClassification)
+internal interface WakeOwnModePlatformPort : WakePlatformPort {
+    fun accessFacts(current: WakeOwnModeContext?): WakeModeAccessFacts
+}
+internal object WakeCommunicationModeClassifier {
+    fun classify(mode: Int?, current: WakeOwnModeContext?, nowMs: Long): WakeModeClassification
+}
+```
+
+AndroidWakePlatformPort implements этот interface и actual classifier с настоящим
+AudioManager.mode. No-arg accessFacts вызывает overload с null и возвращает access;
+existing WakePlatformPort API/валидный домен не меняется. Coordinator current wake facts
+и official test decorator используют mode-aware overload при наличии capability.
+Прежние controlled no-arg порты явно synthetic. Classification не выдаёт grant.
+
+WakeCaptureAdapter получает immutable generation:Long в constructor, одна positive
+generation на adapter. Additive communicationSnapshot():WakeOwnCommunicationObservation?
+возвращает latest immutable собственное наблюдение. Binding поля — immutable constructor
+arguments. Audio worker публикует MODE_SETTING с actual beginUse attempt перед actual
+setMode, не Boolean из Intent. MODE_CONFIRMED — только после successful own setMode
+return и CURRENT finishUse; focusGranted=true — после requestFocus=true и CURRENT
+finishUse. FOCUS_REQUESTING — собственный requestFocus operation. Denied/throw/loss
+немедленно FAILED и revoke; последующий gain не воскрешает. InFlight — retained actual
+own attempt, не вновь выданный token. CAPTURE_STARTING/PROBING — own bounded setup;
+Stop/cleanup/fence revoke отзывают proof до следующей доставки.
+
+Current context берётся только из актуального own operation ledger и snapshot того же
+adapter instance/incarnation. Late adapter snapshot не перепривязывается к новой
+generation. Оба tuples: одинаковые positive generation/owner, SAME identity/fence/selection
+refs, fence.identity===identity, не revoked; actual AudioRuntime.ownership owner/kind
+VOICE_ACTIVATION и canExecute; RuntimeAdmission CLEAR; actual selections.isCurrent.
+Никаких Activity/Intent ownMode flags. deadlineMs — уже установленный min(startup deadline,
+route deadline когда начат), без продления. Для own-классификации invalid/backwards clock/now>=deadline,
+failed binding/gates/selection дают UNKNOWN; known IN_CALL приоритет сохраняется.
+
+### Классификация и устойчивый bootstrap
+
+MODE_IN_CALL всегда KNOWN_CALL→Policy.CALL, даже при полном own snapshot. MODE_NORMAL
+даёт NORMAL→CLEAR лишь для этого known mode indicator; иные guards остаются. Null/прочее/
+ошибка/FAILED/STOPPING и MODE_IN_COMMUNICATION без own proof дают UNKNOWN→AUDIO_INTERRUPTED,
+без оптимистического CLEAR или ложного CALL assertion.
+
+MODE_IN_COMMUNICATION с current tuple и actual setup stage в STARTING даёт OWN_STARTING.
+MODE_SETTING требует retained inFlight own setMode operation; MODE_CONFIRMED — successful
+own mode settlement; FOCUS_REQUESTING/CAPTURE_STARTING/PROBING следуют тому же successful
+mode request без focus denial/loss. Pending focus ещё не proof GRANTED. Это положительно
+известная own стадия, не allowance неизвестного foreign mode. Mode-level EnvironmentFacts
+могут иметь CLEAR только для продолжения bounded setup/probe; decoder PCM0/Ready0/Match0.
+Нельзя объявлять любой null/config error setup: источник actual operation ledger, прежние
+startup/route deadlines; known failure сразу UNKNOWN/Stop. Held setup не блокирует control:
+Tick, реальные permission/context/call/focus/selection hazards и deadlines обрабатываются.
+
+Full OWN_CONFIRMED требует CONFIRMED, modeSetConfirmed/focusGranted=true и actual fresh
+capture: recording=true, positive sessionId, own configuration именно этого sessionId,
+not silenced, её input совпадает с routedInput, без конфликтующего own active configuration.
+Capture begin<=end<=now, возраст end0…1000ms, без invalid timestamp. SelectedRouteVerifier
+по current selection/current enumeration подтверждает оба reported порта; address/type/
+preferredDevice отдельно недостаточны. Callback инициирует actual observe, не подставляет
+now. В LISTENING OWN_STARTING запрещён. Один setMode success/mode equality/focusGRANTED
+без full snapshot не превращаются в OWN_CONFIRMED. Model preparation/creation допускаются
+лишь своими прежними guards; pending mode не разрешает decoder PCM, READY, RESULT,
+PUBLICATION. Любой separately known interruption остаётся hazard; snapshot его не очищает.
+Control poll между setMode и configuration не даёт ложный CALL/Stop лишь из-за own setup.
+
+### Bridge: immutable route authority и freshness после boundary
+
+В WakeInvocationBridge constructor добавить пятый immutable аргумент
+selections:RouteSelectionAuthority: actual тот же instance coordinator/UI, не новая
+authority и не isCurrent Boolean. Остальная literal signature/методы неизменны.
+RecordMatch, cleanup issuance, target acknowledgement/consume и authorizeBegin проверяют
+selections.isCurrent сохранённой SAME opaque selection. Same numeric input/output при
+чужом/новом/revoked epoch не дают capability. Denial отзывает собственный pending handoff,
+не изменяет чужую selection/token.
+
+Bridge собирает accessFacts, затем routes и прочие actual target/ownership/selection
+наблюдения; только ПОСЛЕ последней потенциально задерживающей boundary читает now и
+проверяет freshness. observedAt<=now, age0…1000ms inclusive; future/negative/backwards
+facts не обновляются на now. Нельзя использовать now до routes(). Затем actual069
+consume/final authorizeBegin и без post/yield actual begin. Ack<1000ms, TTL<5000ms неизменны.
+Контрпример access observedAt0, routes задерживает до1001 при ещё valid TTL — refusal и
+begin0; TTL не является freshness allowance.
+
+Fix scope: declarations; AndroidWakePlatformPort classifier; capture-owned snapshot и
+generation; coordinator current-context mapping; bridge fifth authority/isCurrent и
+post-routes freshness. Tester добавляет случаи к существующим семействам: held own mode/
+focus/config setup устойчиво до timeout; полный proof; foreign/stale/fence/selection/
+failed setup/IN_CALL/unknown; actual same-port new epoch denial; routes delay1000/1001.
+До dependent code отдельный P и independent exact S/P acceptance. Writer себя не принимает.
+Build/runtime grant отсутствует; hardware и foreign VoIP detection limits остаются OPEN.
