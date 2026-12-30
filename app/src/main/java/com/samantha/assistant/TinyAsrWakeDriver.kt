@@ -9,9 +9,7 @@ internal class TinyAsrWakeDriver(private val calls: TinyAsrCalls) : WakeNativeDr
 
     private class Model(val issuer: Any, val worker: Thread) : WakeNativeDriver.ModelHandle {
         var raw: TinyAsrCalls.Models? = null
-        var child: Recognizer? = null
         var closed = false
-        var unknownChildClose = false
     }
 
     private class Recognizer(val issuer: Any, val model: Model) : WakeNativeDriver.RecognizerHandle {
@@ -35,10 +33,8 @@ internal class TinyAsrWakeDriver(private val calls: TinyAsrCalls) : WakeNativeDr
     override fun createRecognizer(model: WakeNativeDriver.ModelHandle,
         sampleRate: Float): WakeNativeDriver.RecognizerHandle {
         val own = ownedModel(model)
-        require(!own.closed && !own.unknownChildClose && own.raw != null) { "Wake model unavailable" }
+        require(!own.closed && own.raw != null) { "Wake model unavailable" }
         require(sampleRate.isFinite() && sampleRate == 16000f) { "Invalid wake sample rate" }
-        require(own.child == null) { "Wake model already has an active recognizer" }
-        // This driver follows the outer facade's single-session lifecycle, not an engine limit.
         val recognizer = Recognizer(issuer, own)
         try {
             recognizer.raw = calls.newSession(checkNotNull(own.raw))
@@ -46,7 +42,6 @@ internal class TinyAsrWakeDriver(private val calls: TinyAsrCalls) : WakeNativeDr
             recognizer.accumulator.close()
             throw failure
         }
-        own.child = recognizer
         return recognizer
     }
 
@@ -97,21 +92,12 @@ internal class TinyAsrWakeDriver(private val calls: TinyAsrCalls) : WakeNativeDr
         own.accumulator.close()
         val raw = own.raw
         own.raw = null // Consume exactly once, including a failed/unknown native close.
-        try {
-            if (raw != null) calls.closeSession(raw)
-        } catch (failure: Throwable) {
-            own.model.unknownChildClose = true
-            throw failure
-        } finally {
-            // Permit the outer model-close attempt after the session attempt has returned/thrown.
-            if (own.model.child === own) own.model.child = null
-        }
+        if (raw != null) calls.closeSession(raw)
     }
 
     override fun closeModel(model: WakeNativeDriver.ModelHandle) {
         val own = ownedModel(model)
         if (own.closed) return
-        require(own.child == null) { "Wake recognizer cleanup has not settled" }
         own.closed = true
         val raw = own.raw
         own.raw = null
@@ -133,7 +119,7 @@ internal class TinyAsrWakeDriver(private val calls: TinyAsrCalls) : WakeNativeDr
     private fun liveRecognizer(handle: WakeNativeDriver.RecognizerHandle): Recognizer {
         val own = ownedRecognizer(handle)
         require(!own.closed && !own.failed && own.raw != null && !own.model.closed &&
-            own.model.raw != null && own.model.child === own) { "Wake recognizer unavailable" }
+            own.model.raw != null) { "Wake recognizer unavailable" }
         return own
     }
 
