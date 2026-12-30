@@ -12,21 +12,20 @@ class ServiceCleanupFailureTest {
     @Test fun rejectedDestroyCleanupCannotAcknowledgeAnUnobservedAudioAcquisition() {
         val service = AudioDiagnosticService()
         val captureOwnerField = AudioDiagnosticService::class.java.getDeclaredField("captureOwner").apply { isAccessible = true }
-        val voiceField = AudioDiagnosticService::class.java.getDeclaredField("voice").apply { isAccessible = true }
-        val queuedField = AudioDiagnosticService::class.java.getDeclaredField("captureQueued").apply { isAccessible = true }
-        val acquiredField = AudioDiagnosticService::class.java.getDeclaredField("captureResourcesAcquired").apply { isAccessible = true }
+        val stateField = AudioDiagnosticService::class.java.getDeclaredField("state").apply { isAccessible = true }
+        val state = stateField.get(service) as CaptureState
         val captureOwner = checkNotNull(captureOwnerField.get(service))
         val ownerField = captureOwner.javaClass.getDeclaredField("owner").apply { isAccessible = true }
         val owner = ownerField.getLong(captureOwner)
         val session = checkNotNull(DictationCoordinator.reserve { _, _ -> error("Cancelled service cannot publish") })
         try {
             assertTrue(DictationCoordinator.captureEnqueued(session, owner))
-            voiceField.set(service, session)
-            queuedField.setBoolean(service, true)
+            state.voice = session
+            state.captureQueued = true
             assertTrue(AudioRuntime.ownership.acquire(owner, AudioKind.DICTATION))
             // This legal interleaving is forced directly, not probabilistically raced:
             // the audio worker acquired ownership but has not published its next field write.
-            assertFalse(acquiredField.getBoolean(service))
+            assertFalse(state.captureResourcesAcquired)
             AudioRuntime.handler.looper.quit()
             assertFalse("The cleanup queue must actually reject work", AudioRuntime.handler.post { error("Quit looper") })
             service.onDestroy()
