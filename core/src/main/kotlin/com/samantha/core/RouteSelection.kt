@@ -12,15 +12,44 @@ class RouteEnumeration(inputs: List<RoutePort>, outputs: List<RoutePort>) {
     val outputs: List<RoutePort> = Collections.unmodifiableList(ArrayList(outputs))
 }
 
-class RouteOwner internal constructor()
-class RouteEpoch internal constructor()
-class RouteSelection internal constructor(
+// This identity is neither exposed by capabilities nor obtainable through a module API.
+private val routeIssuanceSeal = Any()
+
+private fun checkRouteIssuance(seal: Any) {
+    check(seal === routeIssuanceSeal) { "Route issuance denied" }
+}
+
+class RouteOwner private constructor() {
+    internal companion object {
+        fun issue(seal: Any): RouteOwner {
+            checkRouteIssuance(seal)
+            return RouteOwner()
+        }
+    }
+}
+class RouteEpoch private constructor() {
+    internal companion object {
+        fun issue(seal: Any): RouteEpoch {
+            checkRouteIssuance(seal)
+            return RouteEpoch()
+        }
+    }
+}
+class RouteSelection private constructor(
     val owner: RouteOwner,
     val epoch: RouteEpoch,
     val generation: Long,
     val input: RoutePort,
     val output: RoutePort,
-)
+) {
+    internal companion object {
+        fun issue(seal: Any, owner: RouteOwner, epoch: RouteEpoch, generation: Long,
+            input: RoutePort, output: RoutePort): RouteSelection {
+            checkRouteIssuance(seal)
+            return RouteSelection(owner, epoch, generation, input, output)
+        }
+    }
+}
 sealed interface RouteSelectionResult {
     data class Selected(val selection: RouteSelection) : RouteSelectionResult
     data class Rejected(val reason: SelectionReason) : RouteSelectionResult
@@ -52,7 +81,7 @@ class RouteSelectionAuthority {
     @Synchronized
     fun openOwner(): RouteOwner? {
         if (nextRouteGeneration(counter) == null) return null
-        val issued = RouteOwner()
+        val issued = RouteOwner.issue(routeIssuanceSeal)
         owner = issued
         epoch = null
         ports = null
@@ -63,7 +92,7 @@ class RouteSelectionAuthority {
     @Synchronized
     fun enumerate(owner: RouteOwner, ports: RouteEnumeration): RouteEpoch? {
         if (this.owner !== owner) return null
-        val issued = RouteEpoch()
+        val issued = RouteEpoch.issue(routeIssuanceSeal)
         epoch = issued
         this.ports = ports
         selection = null
@@ -82,7 +111,7 @@ class RouteSelectionAuthority {
         if (input.family == RouteFamily.OTHER || output.family == RouteFamily.OTHER) return reject(SelectionReason.UNSUPPORTED_PORT)
         val next = nextRouteGeneration(counter) ?: return reject(SelectionReason.EXHAUSTED)
         // Both capability and result wrapper must allocate before any publication write.
-        val issued = RouteSelection(owner, epoch, next, input, output)
+        val issued = RouteSelection.issue(routeIssuanceSeal, owner, epoch, next, input, output)
         val result = RouteSelectionResult.Selected(issued)
         counter = next
         selection = issued
