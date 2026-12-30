@@ -16,6 +16,9 @@ from tools.quality import h2_control as control, h2_budget
 
 REPO = Path(__file__).resolve().parents[2]
 APPROVAL_REPO = REPO
+BUDGET_SOURCE_SHA256 = (
+    "bd998bd0522ba9594547246c36f1181129f3f58eabc2f00a49cd846390e731d9"
+)
 PACKET_FIELDS = {
     "schema_version",
     "actor",
@@ -49,6 +52,10 @@ def load_packet(path: Path, trusted_sha256: str) -> dict[str, Any]:
     global REPO, APPROVAL_REPO
     raw = Path(path).read_bytes()
     need(control._hash(trusted_sha256) and sha(raw) == trusted_sha256, "PACKET_HASH")
+    need(
+        sha(Path(h2_budget.__file__).read_bytes()) == BUDGET_SOURCE_SHA256,
+        "BUDGET_SOURCE_PIN",
+    )
     p = obj(raw)
     need(set(p) == PACKET_FIELDS, "PACKET_SCHEMA")
     need(
@@ -109,6 +116,10 @@ class Collector:
         resume: Any = False,
     ) -> None:
         self.packet = packet
+        need(
+            sha(Path(h2_budget.__file__).read_bytes()) == BUDGET_SOURCE_SHA256,
+            "BUDGET_SOURCE_PIN",
+        )
         self.work = Path(work)
         self.runner = runner
         self.launcher = launcher
@@ -540,6 +551,7 @@ class Collector:
             == [f"checkpoint-{i:03}.json" for i in range(len(observed))],
             "CHECKPOINT_GAP",
         )
+        retained_pins: dict[str, Any] = {}
         for name, raw in observed:
             committed = self.validate_run(raw)
             pins = committed["pins"]
@@ -560,6 +572,24 @@ class Collector:
                     )
                 ),
                 "COMMITTED_MANIFEST_PINS",
+            )
+            flattened = {key: value for key, value in pins.items() if key != "prompts"}
+            flattened.update(
+                {
+                    f"prompt:{index}:{key}": value
+                    for index, prompt in enumerate(pins["prompts"])
+                    for key, value in prompt.items()
+                }
+            )
+            need(
+                all(
+                    key not in retained_pins or value == retained_pins[key]
+                    for key, value in flattened.items()
+                ),
+                "COMMITTED_PIN_REGRESSION",
+            )
+            retained_pins.update(
+                {key: value for key, value in flattened.items() if value is not None}
             )
             if name in self.saved:
                 need(self.saved[name] == raw, "COMMITTED_CHECKPOINT_CHANGED")
@@ -634,6 +664,11 @@ class Collector:
         terminal_collected = False
         try:
             self.preflight()
+            now = time.monotonic()
+            need(
+                self.start <= now < self.deadline and now >= self.clock_seen,
+                "HOST_ENVELOPE",
+            )
             handle = control.launch_once(
                 Path(self.packet["inner_grant_path"]),
                 Path(self.packet["manifest_path"]),
@@ -641,6 +676,7 @@ class Collector:
                 trusted_grant_sha256=self.packet["inner_grant_sha256"],
                 launcher=self.launcher,
                 budget=self.budget,
+                original_deadline=self.deadline,
             )
             handle["deadline_monotonic"] = min(
                 handle["deadline_monotonic"], self.deadline

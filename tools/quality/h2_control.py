@@ -429,6 +429,7 @@ def launch_once(
     trusted_grant_sha256: str,
     launcher: Callable[..., Any] | None = None,
     budget: Any = None,
+    original_deadline: float | None = None,
 ) -> dict[str, Any]:
     """One addressed dispatch; never publishes approval. Explicit ROOT trust hash required.
     launcher(argv,stdout_handle,stderr_handle)->Popen-like process; no wait/retry here.
@@ -448,6 +449,8 @@ def launch_once(
                 "error_type": type(error).__name__,
             }
         ) from None
+    if original_deadline is None or time.monotonic() >= original_deadline:
+        raise CollectionFailure({"state": "REFUSED", "reason": "HOST_ENVELOPE"})
     journal = Path(journal)
     _need(
         journal.is_absolute()
@@ -510,7 +513,7 @@ def launch_once(
             "stderr_live": str(journal / "invocation.stderr.live"),
         },
     )
-    deadline = time.monotonic() + g["outer_max_seconds"]
+    deadline = min(time.monotonic() + g["outer_max_seconds"], original_deadline)
     receipt = {
         "argv": argv,
         "candidate_sha": CANDIDATE,
@@ -531,6 +534,7 @@ def launch_once(
         (journal / "invocation.stderr.live").open("xb") as err,
     ):
         try:
+            _need(time.monotonic() < deadline, "HOST_ENVELOPE")
             # L is the actual dispatch boundary, not the earlier intent/fsync time.
             receipt["started_monotonic"] = time.monotonic()
             process = (
