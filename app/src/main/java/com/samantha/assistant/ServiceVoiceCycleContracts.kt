@@ -100,6 +100,8 @@ internal sealed interface ServiceVoiceSearchResult {
     val session: WebSearchCoordinator.Session
     val request: WebSearchController.Request
     val text: String?
+    /** Actual addressed IO + summary settlement; the enum alone grants no effect. */
+    val cleanup: ServiceVoiceIoSettlement
 }
 internal sealed interface ServiceVoiceOutputResult {
     val session: com.samantha.core.FullSpeechSession
@@ -159,6 +161,7 @@ internal interface ServiceVoiceSearchAdapter {
     fun start(
         registration: ServiceVoiceRegistration,
         query: ServiceVoiceQuery,
+        selection: RouteSelection,
         permit: ServiceVoiceEffectPermit,
     )
     fun takeOutcome(registration: ServiceVoiceRegistration): ServiceVoiceSearchResult?
