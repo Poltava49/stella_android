@@ -133,7 +133,7 @@ open class SamanthaApplication : Application() {
             VoiceAdmissionOrigin.APPLICATION, stage = VoiceAdmissionStage.ENTER,
             reason = VoiceAdmissionReason.APP_TRIM, trim = level)
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        if (shouldStopForMemoryTrim(level)) {
             stopWakeForMemory()
             DictationCoordinator.cancelActive(VoiceAdmissionReason.APP_TRIM)
             LocalLlmCoordinator.get(this).cancel(traceReason = VoiceAdmissionReason.APP_TRIM)
@@ -150,3 +150,9 @@ open class SamanthaApplication : Application() {
         LocalLlmCoordinator.get(this).cancel(traceReason = VoiceAdmissionReason.APP_LOW_MEMORY)
     }
 }
+
+/** UI visibility levels are separate from running and background memory pressure. */
+internal fun shouldStopForMemoryTrim(level: Int): Boolean =
+    level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+        (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW &&
+            level < ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
