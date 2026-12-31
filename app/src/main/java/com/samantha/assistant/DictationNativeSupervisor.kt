@@ -285,10 +285,9 @@ internal class DictationNativeSupervisor(
             throw failure
         }
         val adopted = adoptPendingStop(r)
-        val observation = r.binding.fence.observation(this, r.binding)
-        val at = observation?.at
-        if (at != null) {
-            val now = synchronized(r.lock) { if (r.hasClock) maxOf(at, r.lastClock) else at }
+        if (adopted) {
+            // Validate delayed adoption against current time without changing the first Stop fact.
+            val now = fresh(r)
             expire(r, now)
         }
         return adopted
