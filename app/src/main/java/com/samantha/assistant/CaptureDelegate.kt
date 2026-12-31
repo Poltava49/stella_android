@@ -12,6 +12,11 @@ import com.samantha.core.DictationPhase
 import com.samantha.core.DictationSession
 import com.samantha.core.pcmLevel
 
+internal sealed interface ServiceVoiceCaptureBinding {
+    fun permits(session: DictationSession, owner: Long): Boolean
+    fun phaseFinished(session: DictationSession, owner: Long)
+}
+
 internal class CaptureDelegate(
     private val context: Context,
     private val worker: Handler,

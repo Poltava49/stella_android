@@ -32,6 +32,7 @@ internal class AndroidServiceVoiceCaptureAdapter(
         var outcome: DictationServiceOutcome? = null
         var delivering = false
         var taken = false
+        var terminalKnown = false
         var started = false
         @Volatile var retired = false
         @Volatile var captureFinished = false
@@ -244,7 +245,9 @@ internal class AndroidServiceVoiceCaptureAdapter(
                 phase.outcome = null
                 phase.retired = true
                 if (current === phase) current = null
-                phases.remove(phase.registration)
+                // UNKNOWN retains its exact resource association; only an actual owner-issued
+                // known settlement observed by takeOutcome retires this phase's references.
+                if (phase.terminalKnown) phases.remove(phase.registration)
             }
         }
     }
@@ -258,7 +261,10 @@ internal class AndroidServiceVoiceCaptureAdapter(
         }
         val reservation = phase.reservation ?: return null
         val result = DictationCoordinator.takeServiceOutcome(outcome, reservation.session) ?: return null
-        synchronized(this) { phase.taken = true }
+        synchronized(this) {
+            phase.taken = true
+            phase.terminalKnown = result.cleanup == DictationServiceCleanup.KNOWN
+        }
         return if (phase.retired && result.proposal != null) null else result
     }
 
