@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicLong
 internal object DictationCoordinator {
     private val tokens = AtomicLong()
     private val worker = Executors.newSingleThreadExecutor()
+    internal val SHARED_WORKER: java.util.concurrent.Executor get() = worker
     private val main = Handler(Looper.getMainLooper())
     private var current: DictationSession? = null
     private var nativeBusy = false

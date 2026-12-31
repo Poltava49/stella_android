@@ -31,6 +31,13 @@ class DictationSession(val token: Long, private val nowMillis: () -> Long) {
     val snapshot: DictationSnapshot
         @Synchronized get() = DictationSnapshot(phase, error, stopCause, sampleCount)
 
+    /** Original decode deadline; observing it never reads or advances the clock. */
+    val decodeDeadlineMillis: Long?
+        @Synchronized get() = if (phase != DictationPhase.DECODING) null else {
+            try { Math.addExact(phaseStartedAt, DECODE_TIMEOUT_MILLIS) }
+            catch (_: ArithmeticException) { null }
+        }
+
     @Synchronized
     fun confirmRoute(requestToken: Long): Boolean {
         if (requestToken != token) return false
