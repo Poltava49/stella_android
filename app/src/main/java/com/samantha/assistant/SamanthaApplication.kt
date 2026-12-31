@@ -23,9 +23,9 @@ open class SamanthaApplication : Application() {
     internal open fun createWakeAssemblyPorts(): WakeAssemblyPorts = WakeAssemblyPorts(
         clock = SystemClock::elapsedRealtime,
         platform = wakePlatform,
-        model = AndroidWakeModelPort(this),
+        model = AndroidTinyAsrWakeModelPort(this),
         capture = captureBackendFactory,
-        native = VoskWakeNativeDriver(),
+        native = TinyAsrWakeDriver(TinyAsrNativeBridge()),
         navigation = AndroidWakeNavigationPort(this),
     )
 
