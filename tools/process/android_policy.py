@@ -174,10 +174,13 @@ JOBS["tinyasr-linux-bootstrap"] = {
             "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
             "with": {
                 "name": "tinyasr-linux-bootstrap",
+                "include-hidden-files": True,
                 "path": "${{ runner.temp }}/tinyasr-linux-measurement/\n"
                 "${{ runner.temp }}/tinyasr-bootstrap-cache/logs/\n"
                 "${{ runner.temp }}/tinyasr-bootstrap-cache/acquire.json\n"
-                "${{ runner.temp }}/tinyasr-bootstrap-cache/install.json\n",
+                "${{ runner.temp }}/tinyasr-bootstrap-cache/install.json\n"
+                "${{ runner.temp }}/tinyasr-bootstrap-cache/failure-acquire.json\n"
+                "${{ runner.temp }}/tinyasr-bootstrap-cache/failure-build.json\n",
                 "if-no-files-found": "warn",
             },
         },

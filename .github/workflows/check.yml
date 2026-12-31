@@ -131,9 +131,12 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: tinyasr-linux-bootstrap
+          include-hidden-files: true
           path: |
             ${{ runner.temp }}/tinyasr-linux-measurement/
             ${{ runner.temp }}/tinyasr-bootstrap-cache/logs/
             ${{ runner.temp }}/tinyasr-bootstrap-cache/acquire.json
             ${{ runner.temp }}/tinyasr-bootstrap-cache/install.json
+            ${{ runner.temp }}/tinyasr-bootstrap-cache/failure-acquire.json
+            ${{ runner.temp }}/tinyasr-bootstrap-cache/failure-build.json
           if-no-files-found: warn
