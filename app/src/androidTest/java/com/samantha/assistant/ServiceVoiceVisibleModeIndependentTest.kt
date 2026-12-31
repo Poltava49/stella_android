@@ -22,7 +22,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * V01/V02/V14 UI placements, not a full service cycle or headset/native acceptance.
+ * Partial V01/V02/V14 UI placements: actual UI/permissions and controlled wake/Stop.
+ * These tests do not observe service dictation/search/TTS effect denial. Those gates
+ * require an actual service-leaf fixture and remain open, as does a full cycle.
  * Each method requires a fresh WakeAssemblyTestRunner process. The denied case also
  * requires initially denied RECORD_AUDIO; no permission revoke/process kill/reset.
  * Existing startup ports control only routes/capture/wake-native leaves. Application,
@@ -72,13 +74,9 @@ class ServiceVoiceVisibleModeIndependentTest {
         override fun onActivitySaveInstanceState(a: Activity, state: Bundle) = Unit
         override fun onActivityDestroyed(a: Activity) = Unit
     }
-    private fun assertNoCommand(f: WakeAssemblyFixture) {
+    private fun assertNoWakeMatchOrNavigation(f: WakeAssemblyFixture) {
         assertEquals(0, f.navigationCalls.get())
-        assertEquals(0, f.decodes.get())
         assertEquals(0, f.native.results.get())
-        assertEquals(0, f.searchRequests.get())
-        assertEquals(0, f.fullFactories.get())
-        assertTrue(f.fullSpeaks.isEmpty())
     }
     private fun assertOff() {
         val snapshot = main { app().serviceVoiceCycleCoordinator.snapshot() }
@@ -114,7 +112,7 @@ class ServiceVoiceVisibleModeIndependentTest {
             }
             assertOff()
             assertTrue(application.wakeFixture.recorders.isEmpty())
-            assertNoCommand(application.wakeFixture)
+            assertNoWakeMatchOrNavigation(application.wakeFixture)
             assertEquals(listOf(WakeListeningActivity::class.java), trace.created.toList())
             action(launched, trace)
         } catch (failure: Throwable) { primary = failure; throw failure }
@@ -155,7 +153,7 @@ class ServiceVoiceVisibleModeIndependentTest {
             dialogButton("button2")
             assertOff()
             assertTrue(app().wakeFixture.recorders.isEmpty())
-            assertNoCommand(app().wakeFixture)
+            assertNoWakeMatchOrNavigation(app().wakeFixture)
             val creations = trace.created.toList()
             val resumes = trace.resumed.toList()
             device.pressHome()
@@ -166,7 +164,7 @@ class ServiceVoiceVisibleModeIndependentTest {
             assertOff()
             assertEquals(creations, trace.created.toList())
             assertEquals(resumes, trace.resumed.toList())
-            assertNoCommand(app().wakeFixture)
+            assertNoWakeMatchOrNavigation(app().wakeFixture)
         }
     }
 
@@ -191,14 +189,14 @@ class ServiceVoiceVisibleModeIndependentTest {
             instrumentation.waitForIdleSync()
             assertOff()
             assertTrue(app().wakeFixture.recorders.isEmpty())
-            assertNoCommand(app().wakeFixture)
+            assertNoWakeMatchOrNavigation(app().wakeFixture)
             assertEquals(listOf(WakeListeningActivity::class.java), trace.created.toList())
             assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.RECORD_AUDIO))
         }
     }
 
     @Test(timeout = 30_000L)
-    fun explicitServiceStopSettlesControlledWakeWithoutCommandOrNavigation() {
+    fun explicitServiceStopSettlesControlledWakeWithoutWakeMatchOrNavigation() {
         permissions.forEach { instrumentation.uiAutomation.grantRuntimePermission(context.packageName, it) }
         runVisible { _, trace ->
             val f = app().wakeFixture
@@ -209,7 +207,7 @@ class ServiceVoiceVisibleModeIndependentTest {
             })
             assertTrue(main { app().serviceVoiceCycleCoordinator.snapshot().busy })
             assertTrue(f.recorders.single().started.get())
-            assertEquals(0, f.bytePermits.get()) // No keyword or command decode is supplied.
+            assertEquals(0, f.bytePermits.get()) // No controlled wake PCM is supplied.
             assertEquals(0, f.native.results.get())
             click(R.id.wake_stop)
             until("Explicit service Stop settles addressed owners", {
@@ -220,7 +218,7 @@ class ServiceVoiceVisibleModeIndependentTest {
             assertEquals(1, f.recorders.single().released.get())
             assertEquals(1, f.native.recognizerCloses.get())
             assertEquals(1, f.native.modelCloses.get())
-            assertNoCommand(f)
+            assertNoWakeMatchOrNavigation(f)
             assertEquals(listOf(WakeListeningActivity::class.java), trace.created.toList())
             assertEquals(ProcessQuarantinePhase.CLEAR, RuntimeAdmission.authority.snapshot.phase)
         }
