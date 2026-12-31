@@ -10,7 +10,9 @@ import com.samantha.core.RouteSelectionAuthority
 
 open class SamanthaApplication : Application() {
     private lateinit var wakePlatform: AndroidWakePlatformPort
+    private lateinit var serviceVoicePlatform: AndroidServiceVoicePlatformPort
     private var createdWake: WakeCoordinator? = null
+    private var createdCycle: ServiceVoiceCycleCoordinator? = null
     private val defaultCaptureFactory: CaptureBackendFactory by lazy { AndroidCaptureBackendFactory() }
     internal open val captureBackendFactory: CaptureBackendFactory get() = defaultCaptureFactory
 
@@ -18,6 +20,7 @@ open class SamanthaApplication : Application() {
         super.onCreate()
         // Observe Activity creation before the first screen; this does not enable listening.
         wakePlatform = AndroidWakePlatformPort(this)
+        serviceVoicePlatform = AndroidServiceVoicePlatformPort(this)
     }
 
     internal open fun createWakeAssemblyPorts(): WakeAssemblyPorts = WakeAssemblyPorts(
@@ -29,7 +32,10 @@ open class SamanthaApplication : Application() {
         navigation = AndroidWakeNavigationPort(this),
     )
 
-    internal val wakeCoordinator: WakeCoordinator by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    /** Legacy and service modes share one actual wake owner and its selection epoch. */
+    internal val wakeCoordinator: WakeCoordinator get() = serviceVoiceCycleCoordinator.legacyWakeCoordinator
+
+    internal val serviceVoiceCycleCoordinator: ServiceVoiceCycleCoordinator by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         check(Looper.myLooper() === Looper.getMainLooper()) { "Wake component requires main" }
         synchronized(componentMonitor) {
             check(componentApplication == null) { "Wake component cannot be recreated in this process" }
@@ -44,10 +50,16 @@ open class SamanthaApplication : Application() {
                 val ownDecoder = HandlerThread("samantha-wake-decoder")
                 decoder = ownDecoder
                 ownDecoder.start()
-                WakeCoordinator(this,
-                    WakeLanes(Handler(Looper.getMainLooper()), Handler(ownControl.looper),
-                        AudioRuntime.handler, Handler(ownDecoder.looper)),
-                    createWakeAssemblyPorts(), RouteSelectionAuthority()).also { createdWake = it }
+                val lanes = WakeLanes(Handler(Looper.getMainLooper()), Handler(ownControl.looper),
+                    AudioRuntime.handler, Handler(ownDecoder.looper))
+                val selections = RouteSelectionAuthority()
+                ServiceVoiceCycleCoordinator(this, lanes, selections,
+                    ServiceVoiceCyclePortsFactory { commit, observer ->
+                        createServiceVoicePorts(lanes, selections, commit, observer)
+                    }).also {
+                    createdCycle = it
+                    createdWake = it.legacyWakeCoordinator
+                }
             } catch (failure: Throwable) {
                 componentStartupFailure = failure
                 listOf(control, decoder).forEachIndexed { index, thread ->
@@ -66,6 +78,36 @@ open class SamanthaApplication : Application() {
         }
     }
 
+    /** Inert leaf construction; actual capture/native/search/speech begin only through their owners. */
+    private fun createServiceVoicePorts(
+        lanes: WakeLanes,
+        selections: RouteSelectionAuthority,
+        commit: ServiceVoiceEffectCommitGate,
+        observer: ServiceVoicePhaseObserver,
+    ): ServiceVoiceCyclePorts {
+        val wake = createWakeAssemblyPorts()
+        val factory = DictationCoordinator.serviceObservedFactory
+        val supervisor = DictationCoordinator.serviceNativeSupervisor
+        val speech = FullSpeechCoordinator(
+            factory = { AndroidSpeechDriver(this, lanes.audio) },
+            nowMillis = wake.clock,
+        )
+        return ServiceVoiceCyclePorts(
+            clock = wake.clock,
+            platform = serviceVoicePlatform,
+            wake = wake,
+            captureBackend = wake.capture,
+            capture = AndroidServiceVoiceCaptureAdapter(this, wake.capture, factory,
+                supervisor, lanes.audio, observer),
+            wakeNative = wake.native,
+            dictationFactory = factory,
+            dictationSupervisor = supervisor,
+            search = createServiceVoiceSearchAdapter(this, WebSearchCoordinator.get(this),
+                LocalLlmCoordinator.get(this), commit, observer, selections),
+            speech = createServiceVoiceSpeechAdapter(speech, commit, observer, selections),
+        )
+    }
+
     private companion object {
         val componentMonitor = Any()
         var componentApplication: SamanthaApplication? = null
@@ -74,8 +116,15 @@ open class SamanthaApplication : Application() {
     }
 
     private fun stopWakeForMemory() {
-        val coordinator = createdWake ?: return
-        coordinator.stopForMemory()
+        // Never create a component because Android reports memory pressure.
+        var failure: Throwable? = null
+        try { createdCycle?.stopForMemory() } catch (error: Throwable) { failure = error }
+        try { createdWake?.stopForMemory() } catch (error: Throwable) {
+            val primary = failure
+            if (primary == null) failure = error
+            else if (primary !== error) try { primary.addSuppressed(error) } catch (_: Throwable) { }
+        }
+        failure?.let { throw it }
     }
 
     override fun onTrimMemory(level: Int) {
