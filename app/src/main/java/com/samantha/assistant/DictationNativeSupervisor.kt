@@ -274,8 +274,12 @@ internal class DictationNativeSupervisor(
         var valid = synchronized(r.lock) {
             r.delegateInvoked == 1 && r.actualSettled && wrapperResult == r.completion && r.outerFailure == null
         }
-        if (!valid && synchronized(r.lock) { r.outerFailure == null }) {
-            settlementFailure(r, IllegalStateException("Unproved dictation use settlement"))
+        if (!valid) {
+            // A foreign callback may pause after recording U but before requesting quarantine.
+            // The owning worker establishes REQUESTED itself before returning to completion.
+            val failure = synchronized(r.lock) { r.outerFailure }
+                ?: IllegalStateException("Unproved dictation use settlement")
+            settlementFailure(r, failure)
         }
         try { expire(r, fresh(r)) } catch (failure: Throwable) { settlementFailure(r, failure) }
         val capture = try { captureKnown(r) } catch (failure: Throwable) { settlementFailure(r, failure); false }
