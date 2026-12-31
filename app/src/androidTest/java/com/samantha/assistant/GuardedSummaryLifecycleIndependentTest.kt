@@ -57,7 +57,7 @@ class GuardedSummaryLifecycleIndependentTest {
             check(closeRelease.await(5, TimeUnit.SECONDS)); closeReturned.countDown()
         }
     }
-    private class Model(val engine: Engine, builder: (String) -> ByteArray = LocalAnswerPolicy::prompt) {
+    private class Model(val engine: Engine, builder: (WebSummaryPrompt) -> ByteArray = WebSummaryPrompt::renderModelPrompt) {
         val inference = InferenceOwnership()
         private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         private val dir = File(app.noBackupFilesDir, "summary-independent-${UUID.randomUUID()}")
@@ -68,7 +68,7 @@ class GuardedSummaryLifecycleIndependentTest {
             val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
             val store = LocalModelStore(dir, LocalModelStore.Spec(3L, hash))
             store.install(bytes.inputStream(), 3L) { false }
-            coordinator = LocalLlmCoordinator(app, store, { engine }, inference = inference, promptBuilder = builder)
+            coordinator = LocalLlmCoordinator(app, store, { engine }, inference = inference, summaryPromptBuilder = builder)
         }
         val owner: Long get() = coordinator.subscribe { _, _ -> }
         fun close(owner: Long) {
