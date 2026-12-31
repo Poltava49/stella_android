@@ -12,12 +12,29 @@ sealed interface MemoryCommandResult {
 }
 
 /** A final transcript creates one reviewable command, never an authorization by itself. */
-class MemoryCommandSession(
+class MemoryCommandSession private constructor(
     finalText: String,
     private val repository: MemoryRepository,
     idSupplier: () -> String,
     nowMillis: () -> Long,
+    private val effectGuard: MemoryEffectGuard?,
+    @Suppress("UNUSED_PARAMETER") guardedConstructor: Unit,
 ) {
+    constructor(
+        finalText: String,
+        repository: MemoryRepository,
+        idSupplier: () -> String,
+        nowMillis: () -> Long,
+    ) : this(finalText, repository, idSupplier, nowMillis, null, Unit)
+
+    constructor(
+        finalText: String,
+        repository: MemoryRepository,
+        idSupplier: () -> String,
+        nowMillis: () -> Long,
+        guard: MemoryEffectGuard,
+    ) : this(finalText, repository, idSupplier, nowMillis, guard, Unit)
+
     val intent: CommandIntent = CommandParser.parse(finalText)
     private val operation: (() -> MemoryCommandResult)? = when (val command = intent) {
         is CommandIntent.SaveNote -> {
@@ -38,6 +55,7 @@ class MemoryCommandSession(
     private var error: MemoryError? = null
     private var cancelled = phase == MemoryCommandPhase.CANCELLED
     private var runClaimed = false
+    private var saveMayHaveCommitted = false
 
     val snapshot: MemoryCommandSnapshot
         @Synchronized get() = MemoryCommandSnapshot(phase, error)
@@ -71,7 +89,18 @@ class MemoryCommandSession(
             phase = MemoryCommandPhase.RUNNING
             checkNotNull(operation)
         }
-        val result = work()
+        val result = try {
+            work()
+        } catch (failure: MemoryAccessRevoked) {
+            return revoked(failure.writeStarted || saveMayHaveCommitted)
+        }
+        if (effectGuard != null) {
+            try {
+                effectGuard.requireCurrent(MemoryEffectBoundary.PUBLISH)
+            } catch (_: MemoryAccessRevoked) {
+                return revoked(saveMayHaveCommitted || result == MemoryCommandResult.Unknown)
+            }
+        }
         return synchronized(this) {
             if (cancelled) return null
             when (result) {
@@ -103,7 +132,20 @@ class MemoryCommandSession(
         else -> false
     }
 
-    private fun save(note: MemoryNote): MemoryCommandResult = try {
+    private fun revoked(writeMayHaveStarted: Boolean): MemoryCommandResult? = synchronized(this) {
+        cancelled = true
+        phase = if (writeMayHaveStarted) MemoryCommandPhase.UNKNOWN else MemoryCommandPhase.CANCELLED
+        error = if (writeMayHaveStarted) MemoryError.UNKNOWN else null
+        null
+    }
+
+    private fun save(note: MemoryNote): MemoryCommandResult {
+        val guard = effectGuard
+        if (guard != null) return saveGuarded(note, guard)
+        return saveManual(note)
+    }
+
+    private fun saveManual(note: MemoryNote): MemoryCommandResult = try {
         repository.save(note)
         MemoryCommandResult.Saved
     } catch (failure: Exception) {
@@ -119,7 +161,52 @@ class MemoryCommandSession(
         MemoryCommandResult.Unknown
     }
 
-    private fun search(query: String): MemoryCommandResult = try {
+    private fun saveGuarded(note: MemoryNote, guard: MemoryEffectGuard): MemoryCommandResult = try {
+        repository.save(note, guard) { saveMayHaveCommitted = true }
+        MemoryCommandResult.Saved
+    } catch (failure: MemoryAccessRevoked) {
+        throw failure
+    } catch (failure: MemoryCleanupUnknown) {
+        throw failure
+    } catch (failure: Exception) {
+        val known = (failure as? MemoryException)?.reason
+        when {
+            failure.cause is MemoryAccessRevoked -> MemoryCommandResult.Unknown
+            known == null || known == MemoryError.UNKNOWN -> {
+                saveMayHaveCommitted = true
+                reconcileGuarded(note, guard)
+            }
+            else -> MemoryCommandResult.Failure(known)
+        }
+    }
+
+    private fun reconcileGuarded(note: MemoryNote, guard: MemoryEffectGuard): MemoryCommandResult = try {
+        if (repository.all(guard).any { it == note }) MemoryCommandResult.Saved else MemoryCommandResult.Unknown
+    } catch (failure: MemoryAccessRevoked) {
+        throw failure
+    } catch (failure: MemoryCleanupUnknown) {
+        throw failure
+    } catch (_: Exception) {
+        MemoryCommandResult.Unknown
+    }
+
+    private fun search(query: String): MemoryCommandResult {
+        val guard = effectGuard
+        if (guard != null) return searchGuarded(query, guard)
+        return searchManual(query)
+    }
+
+    private fun searchGuarded(query: String, guard: MemoryEffectGuard): MemoryCommandResult = try {
+        MemoryCommandResult.Results(repository.search(query, guard))
+    } catch (failure: MemoryAccessRevoked) {
+        throw failure
+    } catch (failure: MemoryCleanupUnknown) {
+        throw failure
+    } catch (failure: Exception) {
+        MemoryCommandResult.Failure((failure as? MemoryException)?.reason ?: MemoryError.STORAGE)
+    }
+
+    private fun searchManual(query: String): MemoryCommandResult = try {
         MemoryCommandResult.Results(repository.search(query))
     } catch (failure: Exception) {
         MemoryCommandResult.Failure((failure as? MemoryException)?.reason ?: MemoryError.STORAGE)
