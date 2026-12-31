@@ -7,4 +7,7 @@
         android:name="com.samantha.assistant.Q7Instrumentation"
         android:targetPackage="com.samantha.assistant"
         android:functionalTest="false" />
+    <instrumentation
+        android:name="com.samantha.assistant.TrimCycleTestRunner"
+        android:targetPackage="com.samantha.assistant" />
 </manifest>
