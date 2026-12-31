@@ -19,7 +19,7 @@ import com.samantha.core.VoiceDescriptor
 import java.util.concurrent.Executor
 
 /** Control-plane route checks do not prove the physical sink of the external TTS engine. */
-internal class AndroidSpeechDriver(context: Context, private val handler: Handler) : SpeechDriver {
+internal class AndroidSpeechDriver(context: Context, private val handler: Handler) : FullSpeechCommitDriver {
     private val context = context.applicationContext
     private val audio = this.context.getSystemService(AudioManager::class.java)
     private val attributes = AudioAttributes.Builder()
@@ -40,6 +40,14 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
     @Volatile private var fullSpeechMode = false
     @Volatile internal var fullSpeechAuthorized: (() -> Boolean)? = null
         set(value) { if (value != null) fullSpeechMode = true; field = value }
+    private var serviceSession: com.samantha.core.FullSpeechSession? = null
+    private var serviceCommit: FullSpeechCommitHook? = null
+    override fun installFullSpeechCommit(session: com.samantha.core.FullSpeechSession, commit: FullSpeechCommitHook) {
+        checkWorker()
+        check(!initializationStarted && !closed && serviceCommit == null) { "Speech commit binding is one-shot" }
+        serviceSession = session
+        serviceCommit = commit
+    }
     @Volatile private var closed = false
     @Volatile private var selected: AudioDeviceInfo? = null
     private var deviceListenerRegistered = false
@@ -218,7 +226,12 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
                 { initialized && !closed && fullSpeechRevocation.allows && fullSpeechAuthorized?.invoke() == true },
                 { engine.voice?.let(::describe) },
                 { engine.voices?.map(::describe).orEmpty() },
-                { engine.speak(chunk, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId) == TextToSpeech.SUCCESS },
+                {
+                    // This is INSIDE the actual send, after all voice/catalog/route guards.
+                    val bound = serviceCommit
+                    if (bound != null && !bound.beforeSpeak(checkNotNull(serviceSession), chunk, utteranceId)) false
+                    else engine.speak(chunk, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId) == TextToSpeech.SUCCESS
+                },
                 ::routeMatches,
                 { initialized && !closed && fullSpeechRevocation.allows && fullSpeechCachedAuthorized?.invoke() == true },
             )
@@ -253,6 +266,8 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
         fullSpeechAuthorized = null
         fullSpeechCachedAuthorized = null
         listener = null
+        serviceCommit = null
+        serviceSession = null
         val engine = tts ?: return true
         return try {
             engine.shutdown()

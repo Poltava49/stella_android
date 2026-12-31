@@ -5,6 +5,16 @@ import android.os.Looper
 import android.os.SystemClock
 import com.samantha.core.*
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.IdentityHashMap
+
+internal interface FullSpeechCommitHook {
+    fun beforeSpeak(session: FullSpeechSession, chunk: String, utteranceId: String): Boolean
+}
+internal fun interface FullSpeechCleanupObserver { fun settled(session: FullSpeechSession) }
+internal interface FullSpeechCommitDriver : SpeechDriver {
+    fun installFullSpeechCommit(session: FullSpeechSession, commit: FullSpeechCommitHook)
+}
+internal sealed interface FullSpeechCleanupResult { val known: Boolean }
 
 /** Separate bounded private-text protocol; the generic speech protocol remains unchanged. */
 internal class FullSpeechCoordinator(
@@ -12,7 +22,19 @@ internal class FullSpeechCoordinator(
     private val nowMillis: () -> Long = SystemClock::elapsedRealtime,
     private val nativeAccess: () -> Boolean = { true },
 ) {
-    private class Work(val session: FullSpeechSession, val largestChunk: Int, authorized: () -> Boolean) {
+    private class CleanupReceipt(override val known: Boolean) : FullSpeechCleanupResult
+    private class Service(var commit: FullSpeechCommitHook?, var observer: FullSpeechCleanupObserver?,
+        val startedAt: Long, var chunks: List<String>) {
+        var index = 0
+        var receipt: FullSpeechCleanupResult? = null
+        var taken = false
+        var useKnown = true
+        val failures = ArrayList<Throwable>()
+        val clockLock = Any()
+        var lastClock = startedAt
+    }
+    private class Work(val session: FullSpeechSession, val largestChunk: Int, authorized: () -> Boolean,
+        val service: Service? = null) {
         @Volatile var authorized: (() -> Boolean)? = authorized
         @Volatile var driver: SpeechDriver? = null
         val cleanupQueued = AtomicBoolean()
@@ -24,17 +46,38 @@ internal class FullSpeechCoordinator(
     private val worker = AudioRuntime.handler
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var current: Work? = null
+    private val serviceWorks = IdentityHashMap<FullSpeechSession, Work>()
     val snapshot: FullSpeechSnapshot? get() = current?.session?.snapshot
     val currentToken: Long? get() = current?.session?.token
 
-    @Synchronized fun start(text: String, deviceId: Int, authorized: () -> Boolean): FullSpeechSession? {
+    @Synchronized fun start(text: String, deviceId: Int, authorized: () -> Boolean): FullSpeechSession? =
+        startWork(text, deviceId, authorized, null, null)
+
+    @Synchronized fun start(text: String, deviceId: Int, authorized: () -> Boolean,
+        commit: FullSpeechCommitHook, cleanup: FullSpeechCleanupObserver): FullSpeechSession? =
+        startWork(text, deviceId, authorized, commit, cleanup)
+
+    fun takeCleanupResult(session: FullSpeechSession): FullSpeechCleanupResult? = synchronized(serviceWorks) {
+        val work = serviceWorks[session] ?: return@synchronized null
+        val service = checkNotNull(work.service)
+        if (service.taken) return@synchronized null
+        val result = service.receipt ?: return@synchronized null
+        service.taken = true
+        if (result.known) serviceWorks.remove(session)
+        result
+    }
+
+    private fun startWork(text: String, deviceId: Int, authorized: () -> Boolean,
+        commit: FullSpeechCommitHook?, cleanup: FullSpeechCleanupObserver?): FullSpeechSession? {
         val plan = (FullSpeechPolicy.prepare(text) as? FullSpeechPreparation.Ready)?.plan ?: return null
         if (!allowed(authorized) || unavailable()) return null
         val allocation = AudioRuntime.nextOwner() as? OwnerAllocation.Granted ?: return null
+        val service = if (commit != null) Service(commit, checkNotNull(cleanup), nowMillis().also { check(it >= 0L) }, plan.chunks) else null
         val session = FullSpeechSession(allocation.owner, plan, nowMillis)
-        val work = Work(session, plan.chunks.maxOf { it.length }, authorized)
+        val work = Work(session, plan.chunks.maxOf { it.length }, authorized, service)
         if (!AudioRuntime.ownership.acquire(session.token, AudioKind.SPEECH)) return null
         current = work
+        if (service != null) synchronized(serviceWorks) { serviceWorks[session] = work }
         work.poll = Runnable { poll(work) }
         work.watchdog = object : Runnable {
             override fun run() {
@@ -44,26 +87,56 @@ internal class FullSpeechCoordinator(
             }
         }
         main.post(work.watchdog)
-        worker.post {
-            if (!maySend(work)) return@post cleanup(work)
+        val initialize = Runnable {
+            if (!maySend(work)) return@Runnable cleanup(work)
             try {
                 operation(work) { work.driver = factory() }
                 (work.driver as? AndroidSpeechDriver)?.let { driver ->
                     driver.fullSpeechAuthorized = { maySend(work) }
                     driver.fullSpeechCachedAuthorized = { maySendCached(work) }
                 }
-                if (!maySend(work)) return@post cleanup(work)
+                if (service != null) {
+                    val driver = work.driver as? FullSpeechCommitDriver
+                        ?: return@Runnable fail(work, FullSpeechError.INIT_ERROR)
+                    operation(work) { driver.installFullSpeechCommit(session, object : FullSpeechCommitHook {
+                        override fun beforeSpeak(session: FullSpeechSession, chunk: String, utteranceId: String): Boolean {
+                            if (session !== work.session || !maySendCached(work)) return false
+                            val index = service.index
+                            if (index !in service.chunks.indices || service.chunks[index] != chunk ||
+                                utteranceId != "samantha-full-speech-${session.token}-$index") return false
+                            val commit = service.commit ?: return false
+                            if (!commit.beforeSpeak(session, chunk, utteranceId)) return false
+                            service.index++
+                            return true
+                        }
+                    }) }
+                }
+                if (!maySend(work)) return@Runnable cleanup(work)
                 operation(work) { work.driver!!.initialize(listener(work, deviceId)) }
                 if (!maySend(work)) cleanup(work)
-            } catch (_: RuntimeException) { fail(work, FullSpeechError.INIT_ERROR) }
-            catch (error: Throwable) { cleanup(work); throw error }
+            } catch (error: RuntimeException) {
+                work.service?.let { synchronized(serviceWorks) { it.failures.add(error) } }
+                fail(work, FullSpeechError.INIT_ERROR)
+            }
+            catch (error: Throwable) { cleanupAfterFailure(work, error) }
+        }
+        // The adapter starts on main and attaches the returned session before this queued
+        // initialization dispatch can run. Work/session are already retained by this owner.
+        if (service == null) worker.post(initialize)
+        else try {
+            if (!main.post { if (!worker.post(initialize)) cleanup(work) }) cleanup(work)
+        } catch (failure: Throwable) {
+            try { cleanup(work) } catch (secondary: Throwable) {
+                if (secondary !== failure) try { failure.addSuppressed(secondary) } catch (_: Throwable) { }
+            }
+            throw failure
         }
         return session
     }
     fun tick() {
         val work = current ?: return
         if (work.cleaned || work.quarantined) return
-        work.session.tick()
+        if (work.service != null) maySendCached(work) else work.session.tick()
         if (!AudioRuntime.ownership.canExecute(work.session.token)) work.session.fail(work.session.token, FullSpeechError.ACCESS_LOST)
         if (work.session.snapshot.phase == SpeechPhase.STOPPING) cleanup(work)
         if (work.cleanupQueued.get() && work.session.snapshot.phase == SpeechPhase.FAILED) {
@@ -75,9 +148,14 @@ internal class FullSpeechCoordinator(
     }
     fun cancel(token: Long) {
         val work = current?.takeIf { it.session.token == token } ?: return
-        work.session.cancel(token)
-        work.authorized = null
-        if (!work.cleaned) cleanup(work)
+        if (work.service == null) {
+            work.session.cancel(token)
+            work.authorized = null
+            if (!work.cleaned) cleanup(work)
+        } else {
+            try { work.session.cancel(token) }
+            finally { work.authorized = null; if (!work.cleaned) cleanup(work) }
+        }
     }
     /** Worker owns the attempt; install returned resources in action before revocation is observed. */
     private fun <T> operation(work: Work, action: () -> T): T {
@@ -87,7 +165,13 @@ internal class FullSpeechCoordinator(
         try { return action() }
         catch (error: Throwable) { primary = error; throw error }
         finally {
-            val completion = gate.finishUse(attempt)
+            val completion = try { gate.finishUse(attempt) } catch (failure: Throwable) {
+                work.service?.let { service -> synchronized(serviceWorks) { service.failures.add(failure) }; service.useKnown = false }
+                if (primary == null) throw failure
+                if (primary !== failure) try { primary.addSuppressed(failure) } catch (_: Throwable) { }
+                throw primary
+            }
+            if (completion == UseCompletion.IGNORED) work.service?.useKnown = false
             if (primary == null && completion != UseCompletion.CURRENT) throw IllegalStateException("Audio admission revoked")
         }
     }
@@ -133,15 +217,40 @@ internal class FullSpeechCoordinator(
         worker.post {
             if (work.cleaned || work.cleanupQueued.get() || current !== work) return@post
             if (!maySend(work)) return@post cleanup(work)
-            try { action() } catch (_: RuntimeException) { fail(work, FullSpeechError.ENGINE_ERROR) }
-            catch (error: Throwable) { cleanup(work); throw error }
+            try { action() } catch (error: RuntimeException) {
+                work.service?.let { synchronized(serviceWorks) { it.failures.add(error) } }
+                fail(work, FullSpeechError.ENGINE_ERROR)
+            }
+            catch (error: Throwable) { cleanupAfterFailure(work, error) }
         }
     }
     /** Nonblocking token/source/deadline guard. Production authorized reads cached host flags only. */
     private fun maySendCached(work: Work): Boolean {
+        if (work.service == null) return maySendCachedNow(work)
+        return try { maySendCachedNow(work) } catch (failure: Throwable) {
+            synchronized(serviceWorks) { checkNotNull(work.service).failures.add(failure) }
+            work.authorized = null
+            try { cleanup(work) } catch (secondary: Throwable) {
+                if (secondary !== failure) try { failure.addSuppressed(secondary) } catch (_: Throwable) { }
+            }
+            throw failure
+        }
+    }
+    private fun maySendCachedNow(work: Work): Boolean {
         fun active() = current === work && !work.cleaned && !work.cleanupQueued.get() && !work.quarantined &&
             work.session.snapshot.phase in setOf(SpeechPhase.INITIALIZING, SpeechPhase.CONNECTING, SpeechPhase.SPEAKING)
         work.session.tick()
+        work.service?.let { service ->
+            val now = try { synchronized(service.clockLock) {
+                nowMillis().also { check(it >= service.lastClock); service.lastClock = it }
+            } } catch (failure: Throwable) {
+                work.authorized = null
+                cleanup(work)
+                throw failure
+            }
+            if (now < service.startedAt || now - service.startedAt >= 60000L)
+                work.session.fail(work.session.token, FullSpeechError.TOTAL_TIMEOUT)
+        }
         if (!active()) return false
         if (!AudioRuntime.ownership.canExecute(work.session.token) || !allowed(work.authorized) || InferenceRuntime.isBusy() || InferenceRuntime.isQuarantined()) {
             work.session.fail(work.session.token, FullSpeechError.ACCESS_LOST)
@@ -178,8 +287,11 @@ internal class FullSpeechCoordinator(
                 }
             }
             worker.postDelayed(work.poll, 100)
-        } catch (_: RuntimeException) { fail(work, FullSpeechError.ENGINE_ERROR) }
-        catch (error: Throwable) { cleanup(work); throw error }
+        } catch (error: RuntimeException) {
+            work.service?.let { synchronized(serviceWorks) { it.failures.add(error) } }
+            fail(work, FullSpeechError.ENGINE_ERROR)
+        }
+        catch (error: Throwable) { cleanupAfterFailure(work, error) }
     }
     private fun fail(work: Work, error: FullSpeechError) {
         work.session.fail(work.session.token, error)
@@ -193,6 +305,14 @@ internal class FullSpeechCoordinator(
             driver.fullSpeechCachedAuthorized = null
         }
         worker.removeCallbacks(work.poll)
+        if (work.service != null) {
+            if (!worker.post { cleanupService(work) }) {
+                AudioRuntime.ownership.completeCleanup(work.session.token, false)
+                work.quarantined = true
+                publishCleanup(work, false)
+            }
+            return
+        }
         worker.post {
             var fatal: Throwable? = null
             fun safe(action: () -> Boolean): Boolean = try { action() } catch (error: Throwable) {
@@ -218,6 +338,53 @@ internal class FullSpeechCoordinator(
             main.removeCallbacks(work.watchdog)
             fatal?.let { throw it }
         }
+    }
+    private fun cleanupAfterFailure(work: Work, error: Throwable): Nothing {
+        if (work.service == null) { cleanup(work); throw error }
+        synchronized(serviceWorks) { checkNotNull(work.service).failures.add(error) }
+        try { cleanup(work) } catch (secondary: Throwable) {
+            if (secondary !== error) try { error.addSuppressed(secondary) } catch (_: Throwable) { }
+        }
+        throw error
+    }
+    private fun publishCleanup(work: Work, known: Boolean) {
+        val service = checkNotNull(work.service)
+        synchronized(serviceWorks) {
+            if (service.receipt != null) return
+            service.receipt = CleanupReceipt(known)
+        }
+        val observer = service.observer
+        service.observer = null
+        service.commit = null
+        service.chunks = emptyList()
+        observer?.settled(work.session)
+    }
+    private fun cleanupService(work: Work) {
+        var fatal: Throwable? = null
+        fun retain(error: Throwable) {
+            synchronized(serviceWorks) { checkNotNull(work.service).failures.add(error) }
+            if (error !is RuntimeException) {
+                if (fatal == null) fatal = error
+                else if (fatal !== error) try { fatal!!.addSuppressed(error) } catch (_: Throwable) { }
+            }
+        }
+        fun attempt(action: () -> Boolean): Boolean = try { action() } catch (failure: Throwable) { retain(failure); false }
+        val driver = work.driver
+        val stopped = driver == null || attempt { driver.stop() }
+        val shutdown = driver == null || attempt { driver.shutdown() }
+        val route = driver == null || attempt { driver.releaseRoute() }
+        work.driver = null
+        val accepted = attempt {
+            work.session.tick()
+            work.session.cleanupComplete(work.session.token, stopped, shutdown && route)
+        }
+        val known = !work.quarantined && stopped && shutdown && route && accepted &&
+            checkNotNull(work.service).useKnown && work.session.snapshot.error != FullSpeechError.CLEANUP_ERROR
+        val released = attempt { AudioRuntime.ownership.completeCleanup(work.session.token, known) }
+        work.cleaned = true
+        main.removeCallbacks(work.watchdog)
+        try { publishCleanup(work, known && released) } catch (failure: Throwable) { retain(failure) }
+        fatal?.let { throw it }
     }
     private fun unavailable() = AudioRuntime.isBusy() || AudioRuntime.ownership.snapshot.quarantined ||
         InferenceRuntime.isBusy() || InferenceRuntime.isQuarantined()
