@@ -12,10 +12,20 @@ import com.samantha.core.WebSearchController
 internal sealed interface ServiceVoiceSession
 internal sealed interface ServiceVoiceTurn
 internal sealed interface ServiceVoiceRegistration
-internal sealed interface ServiceVoiceQuery
-internal sealed interface ServiceVoiceResult
+internal sealed interface ServiceVoiceQuery {
+    val utf8Sha256: String
+    val utf8Length: Int
+    fun readText(): String?
+}
+internal sealed interface ServiceVoiceResult {
+    val utf8Sha256: String
+    val utf8Length: Int
+    fun readText(): String?
+}
 internal sealed interface ServiceVoiceEffectPermit
-internal sealed interface ServiceVoiceCaptureAccess
+internal sealed interface ServiceVoiceCaptureAccess {
+    fun permits(session: DictationSession, owner: Long): Boolean
+}
 
 /** Declaration boundary for #108's actual one-shot delivery; no result/cleanup implementation here. */
 internal sealed interface DictationServiceOutcome
@@ -44,7 +54,8 @@ internal interface ServiceVoiceServiceHost : WakeServiceHost {
 internal data class ServiceVoiceCyclePorts(
     val clock: () -> Long,
     val platform: ServiceVoicePlatformPort,
-    val capture: CaptureBackendFactory,
+    val captureBackend: CaptureBackendFactory,
+    val capture: ServiceVoiceCaptureAdapter,
     val wakeNative: WakeNativeDriver,
     val dictationFactory: DictationObservedDecoderFactory,
     val dictationSupervisor: DictationNativeSupervisor,
@@ -60,6 +71,38 @@ internal fun interface ServiceVoiceCyclePortsFactory {
         commit: ServiceVoiceEffectCommitGate,
         observer: ServiceVoicePhaseObserver,
     ): ServiceVoiceCyclePorts
+}
+
+/** Read-only new-mode binding; its private production implementation belongs to the cycle owner. */
+internal sealed interface ServiceVoiceWakeBinding {
+    val registration: ServiceVoiceRegistration
+    val observer: ServiceVoicePhaseObserver
+}
+
+/** Owner-issued observations only; their reference association, never a field, proves provenance. */
+internal enum class ServiceVoiceLeaseSettlement { RELEASED, UNKNOWN }
+internal sealed interface ServiceVoiceWakeResult {
+    val keyword: String?
+    val audioCleanup: WakeCaptureAdapter.Cleanup?
+    val decoderCleanup: StreamCleanupReport?
+    val audioLease: ServiceVoiceLeaseSettlement
+    val inferenceLease: ServiceVoiceLeaseSettlement
+}
+internal enum class ServiceVoiceIoSettlement { SETTLED, UNKNOWN }
+internal sealed interface WebSearchServiceResult {
+    val session: WebSearchCoordinator.Session
+    val request: WebSearchController.Request
+    val state: WebSearchController.State
+    val io: ServiceVoiceIoSettlement
+}
+internal sealed interface ServiceVoiceSearchResult {
+    val session: WebSearchCoordinator.Session
+    val request: WebSearchController.Request
+    val text: String?
+}
+internal sealed interface ServiceVoiceOutputResult {
+    val session: com.samantha.core.FullSpeechSession
+    val cleanup: FullSpeechCleanupResult
 }
 
 /** Notifications refer to already retained actual operations; notification is never cleanup proof. */
@@ -102,6 +145,10 @@ internal interface ServiceVoiceCaptureAdapter {
         access: ServiceVoiceCaptureAccess,
         dictation: DictationSession,
     )
+    fun takeOutcome(
+        registration: ServiceVoiceRegistration,
+        outcome: DictationServiceOutcome,
+    ): DictationServiceResult?
     fun stop(registration: ServiceVoiceRegistration)
 }
 
@@ -112,6 +159,7 @@ internal interface ServiceVoiceSearchAdapter {
         query: ServiceVoiceQuery,
         permit: ServiceVoiceEffectPermit,
     )
+    fun takeOutcome(registration: ServiceVoiceRegistration): ServiceVoiceSearchResult?
     fun stop(registration: ServiceVoiceRegistration)
 }
 
@@ -128,5 +176,6 @@ internal interface ServiceVoiceSpeechAdapter {
         result: ServiceVoiceResult,
         permit: ServiceVoiceEffectPermit,
     )
+    fun takeCleanup(registration: ServiceVoiceRegistration): ServiceVoiceOutputResult?
     fun stop(registration: ServiceVoiceRegistration)
 }
