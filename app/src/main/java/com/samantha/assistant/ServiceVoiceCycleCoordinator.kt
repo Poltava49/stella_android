@@ -124,6 +124,8 @@ internal class ServiceVoiceCycleCoordinator(
     // Live authorization and addressed late cleanup are deliberately different ledgers.
     private val records = IdentityHashMap<ServiceVoiceRegistration, Registration>()
     private val permits = IdentityHashMap<ServiceVoiceEffectPermit, Permit>()
+    // Keep an accepted host addressed through its actual destruction, including retired cleanup.
+    private val acceptedHosts = IdentityHashMap<ServiceVoiceServiceHost, Current>()
 
     private val commit = object : ServiceVoiceEffectCommitGate {
         override fun consumeSearch(registration: ServiceVoiceRegistration,
@@ -170,6 +172,12 @@ internal class ServiceVoiceCycleCoordinator(
         }
         override fun routes(): RouteEnumeration = ports.wake.platform.routes()
         override fun startService(requestId: Long) {
+            // Only the actual wake owner can identify a legacy admitted Run. Absence of a cycle
+            // is never a fallback for stale service requests.
+            if (wake.isLegacyServiceStart(requestId)) {
+                ports.wake.platform.startService(requestId)
+                return
+            }
             val c = synchronized(lock) {
                 val own = current ?: return
                 val r = own.active ?: return
@@ -230,10 +238,25 @@ internal class ServiceVoiceCycleCoordinator(
     }
 
     fun serviceStarted(lookupId: Long, host: ServiceVoiceServiceHost) {
+        if (Looper.myLooper() !== lanes.main.looper) return
         val c = synchronized(lock) {
-            current?.takeIf { it.lookup == lookupId && !it.revoked && it.host == null && it.wakeLookup != null }
-                ?.also { it.host = host }
-        } ?: return
+            current?.takeIf { it.lookup == lookupId && !it.revoked && it.host == null &&
+                it.wakeLookup != null && !acceptedHosts.containsKey(host) }
+                ?.also { it.host = host; acceptedHosts[host] = it }
+        }
+        if (c == null) {
+            // Never retire a current/retired accepted host on replay or a foreign lookup.
+            val cycleAccepted = synchronized(lock) { acceptedHosts.containsKey(host) }
+            val wakeAccepted = wake.isAcceptedServiceHost(host)
+            if (!cycleAccepted && !wakeAccepted) {
+                try { host.stopForegroundAndSelf() }
+                catch (failure: Throwable) {
+                    RuntimeAdmission.requestQuarantineUnknown()
+                    if (failure is Error) throw failure
+                }
+            }
+            return
+        }
         try {
             val generation = wake.snapshot().generation
             synchronized(lock) { if (current === c) c.wakeGeneration = generation }
@@ -245,7 +268,10 @@ internal class ServiceVoiceCycleCoordinator(
         stopOwned(c, ServiceVoiceStop.NOTIFICATION)
     }
     fun serviceDestroyed(host: ServiceVoiceServiceHost) {
-        val c = synchronized(lock) { current?.takeIf { it.host === host } } ?: return
+        val c = synchronized(lock) {
+            val accepted = acceptedHosts.remove(host)
+            current?.takeIf { it === accepted && it.host === host }
+        } ?: return
         var fatal: Error? = null
         try { wake.serviceDestroyed(host) } catch (failure: Throwable) {
             remember(c, failure, 0)
@@ -257,6 +283,10 @@ internal class ServiceVoiceCycleCoordinator(
     fun stop(session: ServiceVoiceSession, reason: ServiceVoiceStop) {
         val c = synchronized(lock) { current?.takeIf { it.session === session } } ?: return
         stopOwned(c, reason)
+    }
+    internal fun stopForMemory() {
+        val c = synchronized(lock) { current } ?: return
+        stopOwned(c, ServiceVoiceStop.MEMORY)
     }
     internal fun stopFromVisibleUi(activity: Activity) {
         if (Looper.myLooper() !== lanes.main.looper) return
@@ -722,13 +752,8 @@ internal class ServiceVoiceCycleCoordinator(
             pending.forEach { r ->
                 try {
                     when (r.kind) {
-                        Kind.WAKE -> {
-                            val generation = c.wakeGeneration ?: wake.snapshot().generation
-                            if (generation != null) {
-                                val host = c.host
-                                if (host != null) wake.serviceStop(generation, host) else wake.stopFromUi(generation)
-                            }
-                        }
+                        // Exact addressed pending admission/Run; absence of a generation is not no-op.
+                        Kind.WAKE -> wake.stopService(r)
                         Kind.CAPTURE -> ports.capture.stop(r)
                         Kind.SEARCH -> ports.search.stop(r)
                         Kind.PROMPT, Kind.PREVIEW, Kind.SPEAK -> ports.speech.stop(r)
