@@ -110,6 +110,7 @@ internal class DictationNativeSupervisor(
         var stop: DictationNativeStop? = null
         var unknown = false
         var settling = false
+        var finalizerActive = false
         var settleStarted = false
         var actualSettled = false
         var settleReturned = false
@@ -231,15 +232,28 @@ internal class DictationNativeSupervisor(
         } catch (failure: Throwable) { settlementFailure(r, failure) }
         var wrapperResult: UseCompletion? = null
         try {
+            synchronized(r.lock) { r.finalizerActive = true }
             wrapperResult = useFinalizer.finish {
-                val invoke = synchronized(r.lock) {
-                    if (r.delegateInvoked == 0) { r.delegateInvoked = 1; true }
-                    else { r.delegateInvoked = 2; false }
+                val violation = synchronized(r.lock) {
+                    // A retained callback has no authority once this wrapper stack ends.
+                    // Refuse it before counters, actual finishUse or shared state changes.
+                    check(r.finalizerActive) { "Dictation use delegate is closed" }
+                    val failure = when {
+                        r.worker !== Thread.currentThread() ->
+                            IllegalStateException("Wrong dictation settlement worker")
+                        r.delegateInvoked != 0 -> {
+                            r.delegateInvoked = 2
+                            IllegalStateException("Dictation use delegate repeated")
+                        }
+                        else -> { r.delegateInvoked = 1; null }
+                    }
+                    // Publish an active violation before the wrapper can return on its worker.
+                    if (failure != null && r.outerFailure == null) r.outerFailure = failure
+                    failure
                 }
-                if (!invoke) {
-                    val failure = IllegalStateException("Dictation use delegate repeated")
-                    settlementFailure(r, failure)
-                    throw failure
+                if (violation != null) {
+                    settlementFailure(r, violation)
+                    throw violation
                 }
                 try {
                     settleActual().also { completion ->
@@ -254,7 +268,9 @@ internal class DictationNativeSupervisor(
                 }
             }
         } catch (failure: Throwable) { settlementFailure(r, failure) }
-        finally { synchronized(r.lock) { r.settling = false } }
+        finally {
+            synchronized(r.lock) { r.finalizerActive = false; r.settling = false }
+        }
         var valid = synchronized(r.lock) {
             r.delegateInvoked == 1 && r.actualSettled && wrapperResult == r.completion && r.outerFailure == null
         }
