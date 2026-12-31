@@ -5,6 +5,8 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.samantha.core.CommandIntent
+import com.samantha.core.CommandParser
 import com.samantha.core.CapturedPcm
 import com.samantha.core.InferenceKind
 import com.samantha.core.UseCompletion
@@ -184,6 +186,11 @@ class TinyAsrNativeDictationThreeFixtureTest {
                     counts["pushReturns"] == counts["pushAttempts"] && counts["pcmBytes"] == input.pcm.size)
                 val raw = outcome.first
                 val score = TinyAsrFunctionalScorer.score(input.fixture, raw)
+                // Additional successor oracles observe these SAME native attempts. Semantic
+                // misses are recorded and asserted after all fixed clips, never retried.
+                val commandUnknown = CommandParser.parse(raw) == CommandIntent.Unknown
+                val wholePcmWiped = input.pcm.all { it == 0.toByte() }
+                val noStoredAudio = noStoredAudio(instrumentation.targetContext)
                 completed += 1
                 totalEdits += score.edits
                 writer.write("attempt-${index + 1}-result.json", JSONObject()
@@ -197,7 +204,10 @@ class TinyAsrNativeDictationThreeFixtureTest {
                     .put("transcriptTokens", JSONArray(score.transcriptTokens))
                     .put("edits", score.edits).put("referenceWords", input.fixture.referenceWords)
                     .put("boundedNonemptyRussian", score.validRussian).put("clipThresholdPassed", score.clipPassed)
-                    .put("decodeAndCleanupElapsedMs", outcome.second))
+                    .put("decodeAndCleanupElapsedMs", outcome.second)
+                    .put("commandParserUnknown", commandUnknown)
+                    .put("ownedPcmWholeWiped", wholePcmWiped)
+                    .put("noStoredAudio", noStoredAudio))
                 // A semantic quality miss still runs the remaining FIXED clips exactly once.
                 // Transport/native/hung/cleanup failures above stop and never reopen the engine.
             }
@@ -206,18 +216,27 @@ class TinyAsrNativeDictationThreeFixtureTest {
                 val result = JSONObject(File(evidence, "attempt-${index + 1}-result.json").readText())
                 result.getBoolean("boundedNonemptyRussian") && result.getBoolean("clipThresholdPassed")
             }
+            val successorScores = inputs.mapIndexed { index, _ ->
+                val result = JSONObject(File(evidence, "attempt-${index + 1}-result.json").readText())
+                result.getBoolean("boundedNonemptyRussian") && result.getBoolean("commandParserUnknown") &&
+                    result.getBoolean("ownedPcmWholeWiped") && result.getBoolean("noStoredAudio")
+            }
             ownedWorker.quitSafely()
             val stopBudget = minOf(5000L, (packetDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
             check(stopBudget > 0) { "No budget for owned worker cleanup" }
             ownedWorker.join(stopBudget)
             check(!ownedWorker.isAlive) { "Owned worker cleanup unconfirmed" }
             val pass = completed == 3 && clipScores.all { it } && totalEdits * 100 <= 44 * 20
-            writer.write("packet-result.json", JSONObject().put("status", if (pass) "PASS" else "FAIL")
+            val successorPass = successorScores.all { it }
+            writer.write("packet-result.json", JSONObject().put("status", if (pass && successorPass) "PASS" else "FAIL")
                 .put("completed", completed).put("required", 3).put("edits", totalEdits)
                 .put("referenceWords", 44).put("eachClipPercentMaximum", 35)
                 .put("corpusPercentMaximum", 20).put("elapsedMs", SystemClock.elapsedRealtime() - started)
-                .put("hardwareAcceptance", "OPEN").put("populationWERClaim", false))
+                .put("hardwareAcceptance", "OPEN").put("populationWERClaim", false)
+                .put("successorPostconditionsPassed", successorPass))
             assertTrue("Fixed three-clip functional thresholds failed; private evidence retained", pass)
+            assertTrue("Tiny successor Russian/Unknown/whole-PCM/no-audio postconditions failed",
+                successorPass)
         } finally {
             // Never wipe a PCM array concurrently with an unknown in-flight JNI call.
             if (!unknown) inputs.forEach { it.pcm.fill(0) }
@@ -228,6 +247,13 @@ class TinyAsrNativeDictationThreeFixtureTest {
             // Unknown still owns its executing array/lease; no false cleanup/recovery claim.
         }
     }
+
+    /** Scoped storage oracle: capture extensions in app-private files/noBackup/cache only. */
+    private fun noStoredAudio(context: android.content.Context): Boolean =
+        listOf(context.filesDir, context.noBackupFilesDir, context.cacheDir).none { root ->
+            root.walkTopDown().any { file -> file.isFile &&
+                file.extension.lowercase(Locale.ROOT) in setOf("wav", "pcm", "raw") }
+        }
 
     private data class Input(val fixture: TinyAsrFunctionalScorer.Fixture, val pcm: ByteArray)
     /** Observation-only decorator: every handle/bytearray/return is the actual bridge object.
