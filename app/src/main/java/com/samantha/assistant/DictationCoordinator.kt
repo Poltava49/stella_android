@@ -13,6 +13,7 @@ import com.samantha.core.TranscriptLimitException
 import com.samantha.core.PublicationReceipt
 import com.samantha.core.UseAttempt
 import com.samantha.core.UseCompletion
+import com.samantha.core.OwnerAllocation
 import com.samantha.core.InferenceKind
 import com.samantha.core.InferenceLease
 import com.samantha.core.InferenceOwnership
@@ -36,10 +37,71 @@ internal object DictationCoordinator {
     private val publications = java.util.IdentityHashMap<DictationSession, Admission>()
     // Deferred runnables retain only this clearable holder, never an immutable proposal.
     private class ProposalDelivery(var proposal: DictationProposal?,
-        var callback: ((DictationSession, DictationProposal) -> Unit)?) {
-        fun clear() { proposal = null; callback = null }
+        var callback: ((DictationSession, DictationProposal) -> Unit)?,
+        val service: ServiceOutcome? = null) {
+        fun clear() { proposal = null; callback = null; service?.clear() }
     }
     private val deliveries = java.util.IdentityHashMap<DictationSession, ProposalDelivery>()
+    private class ServiceReservation(override val session: DictationSession,
+        override val owner: Long) : DictationServiceReservation
+    private class ServiceResult(var content: DictationProposal?,
+        override val completion: UseCompletion?, var actualCleanup: DictationServiceCleanup) : DictationServiceResult {
+        override val cleanup: DictationServiceCleanup get() = actualCleanup
+        override val proposal: DictationProposal? get() = content
+    }
+    private class ServiceOutcome(val operation: NativeOperation, val settlement: DictationUseSettlement?,
+        val result: ServiceResult, var receiver: ((DictationServiceOutcome) -> Unit)?) : DictationServiceOutcome {
+        var active = false
+        var consumed = false
+        fun clear() { active = false; result.content = null; receiver = null }
+    }
+    private val serviceReceivers = java.util.IdentityHashMap<DictationSession, (DictationServiceOutcome) -> Unit>()
+    private val serviceOutcomes = java.util.IdentityHashMap<DictationSession, ServiceOutcome>()
+
+    fun reserveForService(onOutcome: (DictationServiceOutcome) -> Unit): DictationServiceReservation? {
+        val session = reserveOwned(null, null, null, onOutcome) ?: return null
+        try {
+            val allocated = AudioRuntime.nextOwner() as? OwnerAllocation.Granted
+            if (allocated == null) { cancel(session); return null }
+            return synchronized(this) {
+                if (current !== session || serviceReceivers[session] !== onOutcome) null
+                else { owner = allocated.owner; ServiceReservation(session, allocated.owner) }
+            } ?: run { cancel(session); null }
+        } catch (failure: Throwable) {
+            try { cancel(session) } catch (secondary: Throwable) { retain(failure, secondary) }
+            throw failure
+        }
+    }
+
+    @Synchronized
+    fun takeServiceOutcome(outcome: DictationServiceOutcome, session: DictationSession): DictationServiceResult? {
+        val actual = outcome as? ServiceOutcome ?: return null
+        if (serviceOutcomes[session] !== actual || actual.operation.binding.session !== session ||
+            !actual.active || actual.consumed) return null
+        if (actual.result.proposal != null && (actual.operation.binding.fence.revoked ||
+                !session.canPresent(session.token) || actual.result.completion != UseCompletion.CURRENT ||
+                actual.result.cleanup != DictationServiceCleanup.KNOWN)) return null
+        actual.consumed = true
+        return actual.result
+    }
+
+    private fun notifyService(outcome: ServiceOutcome) {
+        val session = outcome.operation.binding.session
+        val receiver = synchronized(this) {
+            if (serviceOutcomes[session] !== outcome) null
+            else outcome.receiver?.also { outcome.active = true }
+        }
+        try { receiver?.invoke(outcome) }
+        finally { synchronized(this) { outcome.active = false } }
+    }
+
+    private fun clearService(session: DictationSession, outcome: ServiceOutcome?) {
+        synchronized(this) {
+            outcome?.clear()
+            if (outcome != null && serviceOutcomes[session] === outcome) serviceOutcomes.remove(session)
+        }
+    }
+
     private class PendingCapture(val session: DictationSession, val owner: Long, val admission: Admission)
     private var admission: Admission? = null
     private var capturePending: PendingCapture? = null
@@ -98,7 +160,12 @@ internal object DictationCoordinator {
     }
 
     fun reserve(observation: VoiceAdmissionTraceContext? = VoiceAdmissionTrace.capture(), traceHost: Int? = null,
-        onProposal: (DictationSession, DictationProposal) -> Unit): DictationSession? {
+        onProposal: (DictationSession, DictationProposal) -> Unit): DictationSession? =
+        reserveOwned(observation, traceHost, onProposal, null)
+
+    private fun reserveOwned(observation: VoiceAdmissionTraceContext?, traceHost: Int?,
+        onProposal: ((DictationSession, DictationProposal) -> Unit)?,
+        onOutcome: ((DictationServiceOutcome) -> Unit)?): DictationSession? {
         val allowed = synchronized(this) {
             if (reserving || current != null || nativeBusy || capturePending != null || admission != null) false
             else { reserving = true; true }
@@ -128,6 +195,7 @@ internal object DictationCoordinator {
                 candidateOwner = null
                 bindObservation(session, observation, traceHost)
                 listener = onProposal
+                if (onOutcome != null) serviceReceivers[session] = onOutcome
             }
             held = null // The published admission owns completion now.
             return session
@@ -165,6 +233,8 @@ internal object DictationCoordinator {
         try { observeStop(session) } catch (error: Throwable) { failure = error }
         val effects = synchronized(this) {
             deliveries.remove(session)?.clear()
+            serviceOutcomes.remove(session)?.clear()
+            if (nativeOperation?.binding?.session !== session) serviceReceivers.remove(session)
             val held = publications.remove(session)
             val op = nativeOperation?.takeIf { it.binding.session === session }
             if (traceReason != null) observeCancellation(session, traceReason)
@@ -456,16 +526,26 @@ internal object DictationCoordinator {
         if (!known) {
             try { quarantine(op.held) } catch (failure: Throwable) { primary = retain(primary, failure) }
         }
+        var serviceOutcome: ServiceOutcome? = null
         val delivery = synchronized(this) {
             if (nativeOperation !== op || op.finished) return
             op.finished = true
             known = known && capturePending == null && !op.held.captureFailed
             val callback = if (current === session && !op.binding.fence.revoked) listener else null
-            val value = if (known && proposal != null && callback != null &&
+            val serviceReceiver = serviceReceivers.remove(session)
+            val service = serviceReceiver?.let {
+                ServiceOutcome(op, settlement, ServiceResult(null, settlement?.actualCompletion,
+                    if (known) DictationServiceCleanup.KNOWN else DictationServiceCleanup.UNKNOWN), it).also { issued ->
+                    serviceOutcomes[session] = issued
+                    serviceOutcome = issued
+                }
+            }
+            val value = if (known && proposal != null && (callback != null || service != null) &&
                 publications[session] === op.held && session.canPresent(session.token)) {
                 candidate = session
                 candidateOwner = op.binding.owner
-                ProposalDelivery(proposal, callback).also { deliveries[session] = it }
+                service?.result?.content = proposal
+                ProposalDelivery(proposal, callback, service).also { deliveries[session] = it }
             } else null
             if (current === session) { current = null; owner = null; listener = null }
             if (candidate !== session) clearObservation(session)
@@ -479,7 +559,7 @@ internal object DictationCoordinator {
         catch (failure: Throwable) {
             primary = retain(primary, failure)
             try { quarantine(op.held) } catch (secondary: Throwable) { primary = retain(primary, secondary) }
-            synchronized(this) { delivery?.clear(); if (candidate === session) { candidate = null; candidateOwner = null } }
+            synchronized(this) { delivery?.clear(); serviceOutcome?.result?.content = null; serviceOutcome?.result?.actualCleanup = DictationServiceCleanup.UNKNOWN; if (candidate === session) { candidate = null; candidateOwner = null } }
         }
         try {
             if (delivery != null) {
@@ -494,15 +574,32 @@ internal object DictationCoordinator {
                                 if (content == null || receiver == null) null else receiver to content
                             }
                         }
-                        if (ready != null) ready.first(session, ready.second)
+                        if (delivery.service != null) {
+                            val permitted = synchronized(this) {
+                                deliveries[session] === delivery && !op.binding.fence.revoked &&
+                                    session.canPresent(session.token) && delivery.proposal != null &&
+                                    delivery.service.result.proposal != null
+                            }
+                            if (permitted) notifyService(delivery.service)
+                        } else if (ready != null) ready.first(session, ready.second)
                     }, { acknowledgeDelivery(session, op.held, delivery) })
                 }
                 if (!posted) acknowledgeDelivery(session, op.held, delivery)
-            } else acknowledgeDelivery(session, op.held, null)
+            } else {
+                acknowledgeDelivery(session, op.held, null)
+                serviceOutcome?.let { outcome ->
+                    val posted = main.post {
+                        RuntimePublicationLane.deliver(op.held.gate.authority, null,
+                            { notifyService(outcome) }, { clearService(session, outcome) })
+                    }
+                    if (!posted) clearService(session, outcome)
+                }
+            }
         } catch (failure: Throwable) {
             primary = retain(primary, failure)
             try { acknowledgeDelivery(session, op.held, delivery) }
             catch (secondary: Throwable) { primary = retain(primary, secondary) }
+            clearService(session, serviceOutcome)
         } finally {
             synchronized(this) {
                 if (nativeOperation === op) {
@@ -534,6 +631,7 @@ internal object DictationCoordinator {
     private fun acknowledgeDelivery(session: DictationSession, held: Admission, delivery: ProposalDelivery?) {
         synchronized(this) {
             delivery?.clear()
+            if (delivery?.service != null && serviceOutcomes[session] === delivery.service) serviceOutcomes.remove(session)
             if (delivery != null && deliveries[session] === delivery) deliveries.remove(session)
             if (publications[session] === held) publications.remove(session)
         }

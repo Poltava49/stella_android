@@ -9,6 +9,7 @@ import com.samantha.core.AudioSession
 import com.samantha.core.UseCompletion
 import com.samantha.core.DictationError
 import com.samantha.core.DictationPhase
+import com.samantha.core.DictationSession
 import com.samantha.core.pcmLevel
 
 internal class CaptureDelegate(
@@ -21,6 +22,7 @@ internal class CaptureDelegate(
     private val state: CaptureState,
     private val coordinator: CaptureCoordinator,
     private val host: CaptureHost,
+    private val service: ServiceVoiceCaptureBinding? = null,
 ) {
     private val backend = factory.create(context, worker)
     private var recorder: CaptureRecorder? = null
@@ -46,7 +48,7 @@ internal class CaptureDelegate(
                     return
                 }
                 val dictation = state.voice
-                if (dictation != null && (host.locked() ||
+                if (dictation != null && (!capturePermitted(dictation) ||
                         !host.permissionsGranted() || coordinator.find(dictation.token) !== dictation)) {
                     finish("Диктовка отменена")
                     return
@@ -79,7 +81,7 @@ internal class CaptureDelegate(
                     return
                 }
                 // Access can change while a non-blocking read or route observation is in flight.
-                if (dictation != null && (host.locked() ||
+                if (dictation != null && (!capturePermitted(dictation) ||
                         !host.permissionsGranted() || coordinator.find(dictation.token) !== dictation)) {
                     finish("Диктовка отменена")
                     return
@@ -117,6 +119,21 @@ internal class CaptureDelegate(
                 samples.fill(0)
             }
         }
+    }
+
+    private fun capturePermitted(dictation: DictationSession): Boolean {
+        val locked = host.locked()
+        val binding = service ?: return !locked
+        val own = owner ?: return false
+        return binding.permits(dictation, own)
+    }
+
+    private fun phaseFinished() {
+        val binding = service
+        val dictation = state.voice
+        val own = owner
+        if (binding == null) host.stopForegroundAndSelf()
+        else if (dictation != null && own != null) binding.phaseFinished(dictation, own)
     }
 
     /** No action runs under the gate monitor; partial resources must enter the ledger here. */
@@ -306,7 +323,7 @@ internal class CaptureDelegate(
             state.handedOff = true
             coordinator.decode(context, dictation, pcm)
         } else coordinator.discard(dictation)
-        host.stopForegroundAndSelf()
+        phaseFinished()
     }
 
     fun finish(message: String) {
@@ -321,7 +338,7 @@ internal class CaptureDelegate(
         session.fail(message)
         cleanupAndAcknowledge()
         host.publish(AudioDiagnosticService.Snapshot(message))
-        host.stopForegroundAndSelf()
+        phaseFinished()
     }
 
     fun stopSessionAndPublishStoppedIfRunning() {
