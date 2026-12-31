@@ -21,8 +21,23 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
     @Volatile private var current: Run? = null
     @Volatile private var handoff: Run? = null
     @Volatile private var serviceRun: Run? = null
+    @Volatile private var pendingService: ServiceRequest? = null
+    // Main owns the reference index; control publishes only into its own actual request.
+    private val serviceRequests = java.util.IdentityHashMap<ServiceVoiceRegistration, ServiceRequest>()
+    private class ServiceRequest(val requestId: Long, val requestedAt: Long,
+        val selection: RouteSelection, val registration: ServiceVoiceRegistration?) {
+        val revoked = java.util.concurrent.atomic.AtomicBoolean(false)
+        @Volatile var run: Run? = null
+        @Volatile var result: ServiceResult? = null
+        @Volatile var admissionFailure: Throwable? = null
+        @Volatile var notificationFailure: Throwable? = null
+        var taken = false // Main only.
+    }
     @Volatile private var requestPending = false
     private var requestCounter = 0L
+    private val hostMonitor = Any()
+    private val acceptedHosts = java.util.Collections.newSetFromMap(
+        java.util.IdentityHashMap<WakeServiceHost, Boolean>())
     private val routeOwner: RouteOwner
     private var routeEpoch: RouteEpoch? = null
     val invocationBridge: WakeInvocationBridge
@@ -86,12 +101,57 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
     fun takeServiceWakeOutcome(registration: ServiceVoiceRegistration): ServiceVoiceWakeResult? {
         onMain()
         if (service == null) return null
-        val run = serviceRun?.takeIf { it.serviceRegistration === registration } ?: return null
-        if (run.serviceTaken) return null
-        val result = run.serviceResult ?: return null
-        run.serviceTaken = true
-        return if (!run.handoffCancelled) result else ServiceResult(null, result.audioCleanup,
-            result.decoderCleanup, result.audioLease, result.inferenceLease)
+        val request = serviceRequests[registration]?.takeIf { it.registration === registration } ?: return null
+        if (request.taken) return null
+        val run = request.run
+        val result = if (run == null) request.result ?: return null else run.serviceResult ?: return null
+        val actual = if (!request.revoked.get() && run?.handoffCancelled != true) result
+            else ServiceResult(null, result.audioCleanup, result.decoderCleanup,
+                result.audioLease, result.inferenceLease)
+        request.taken = true
+        run?.serviceTaken = true
+        serviceRequests.remove(registration)
+        return actual
+    }
+
+    /** Actual admitted legacy request only; never a current==null fallback or authority grant. */
+    fun isLegacyServiceStart(requestId: Long): Boolean {
+        val run = current ?: return false
+        return run.requestId == requestId && run.serviceRegistration == null &&
+            !run.stopping && !run.fence.revoked
+    }
+
+    /** Defensive host identity read only, including released hosts awaiting onDestroy. */
+    fun isAcceptedServiceHost(host: WakeServiceHost): Boolean =
+        current?.host === host || handoff?.host === host || serviceRun?.host === host ||
+            synchronized(hostMonitor) { host in acceptedHosts }
+
+    /** Cancel this real pending/admitted request before a generation need exist. */
+    fun stopService(registration: ServiceVoiceRegistration) {
+        onMain()
+        val request = serviceRequests[registration]?.takeIf { it.registration === registration } ?: return
+        if (!request.revoked.compareAndSet(false, true)) return
+        val run = request.run ?: return // Already queued admit observes this exact record.
+        revokeHandoff(run)
+        run.fence.revoke()
+        if (current === run && !run.cleanupFinished)
+            postControl(run) { stop(run, Policy.Event.Stop(run.start.session)) }
+    }
+
+    private fun finishServiceAdmission(request: ServiceRequest) {
+        onControl()
+        val registration = request.registration ?: return
+        if (request.run != null) return // Only actual paired cleanup settles an attached Run.
+        // Terminal finally path of original admit, not a main guess from absent generation.
+        // No Run/claim/framework/resource dispatch can follow on this path.
+        val result = ServiceResult(null, null, null,
+            ServiceVoiceLeaseSettlement.RELEASED, ServiceVoiceLeaseSettlement.RELEASED)
+        postLane(lanes.main, null) {
+            if (request.run == null && serviceRequests[registration] === request && !request.taken) {
+                request.result = result
+                checkNotNull(service).observer.wakeSettled(registration)
+            }
+        } // Rejected/unknown dispatch never publishes a no-acquisition outcome.
     }
 
     init {
@@ -138,9 +198,16 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
         if (requestCounter == Long.MAX_VALUE) return WakeEnableResult.DENIED
         handoff?.let { revokeHandoff(it, selection) }
         val id = ++requestCounter
+        // Snapshot once before post. Run reuses this SAME actual pending registration even
+        // when Stop retires the cycle binding before control admission gets its first turn.
+        val request = service?.let { ServiceRequest(id, requestedAt, selection, it.registration) }
+        request?.registration?.let { serviceRequests[it] = request }
+        pendingService = request
         requestPending = true
-        if (!postControl(null) { admit(id, requestedAt, selection) }) {
+        if (!postControl(null) { admit(id, requestedAt, selection, request) }) {
             requestPending = false
+            if (pendingService === request) pendingService = null
+            request?.registration?.let { if (serviceRequests[it] === request) serviceRequests.remove(it) }
             return WakeEnableResult.DENIED
         }
         return WakeEnableResult.REQUESTED
@@ -157,6 +224,8 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
     }
     fun stopForMemory() {
         onMain()
+        val pendingRequest = pendingService
+        pendingRequest?.registration?.let { stopService(it) }
         val pending = handoff
         val active = current
         val servicePending = serviceRun
@@ -180,6 +249,7 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
                 return@postControl
             }
             run.host = host
+            synchronized(hostMonitor) { acceptedHosts.add(host) }
             postMain(run) {
                 if (!live(run) || run.host !== host || now() - run.requestedAt > 3000) {
                     postControl(run) { stop(run, Policy.Event.StartFailed(run.start)) }
@@ -200,8 +270,7 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
     }
     private fun rejectHost(host: WakeServiceHost) {
         onMain()
-        if (current?.host === host || handoff?.let { it.host === host && !it.ownHostShutdown } == true ||
-            (service != null && serviceRun?.host === host)) return
+        if (isAcceptedServiceHost(host)) return
         try { host.stopForegroundAndSelf() }
         catch (failure: Throwable) {
             RuntimeAdmission.requestQuarantineUnknown()
@@ -220,6 +289,7 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
     }
     fun serviceDestroyed(host: WakeServiceHost) {
         onMain()
+        synchronized(hostMonitor) { acceptedHosts.remove(host) }
         val run = current?.takeIf { it.host === host } ?: handoff?.takeIf { it.host === host }
             ?: serviceRun?.takeIf { service != null && it.host === host } ?: return
         if (run.ownHostShutdown) return
@@ -236,14 +306,19 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
             published.deadlineElapsedMs?.let { run.phaseDeadline = it }
         }
     }
-    private fun admit(requestId: Long, requestedAt: Long, selection: RouteSelection) {
+    private fun admit(requestId: Long, requestedAt: Long, selection: RouteSelection,
+        request: ServiceRequest?) {
         onControl()
         try {
+            check(request == null || (request.requestId == requestId && request.requestedAt == requestedAt &&
+                request.selection === selection)) { "Mismatched pending wake request" }
+            if (request?.revoked?.get() == true) return
             if (current != null || policy.snapshot.phase != Policy.Phase.OFF || !selections.isCurrent(selection)) return
             val facts = ports.platform.accessFacts()
             val catalog = ports.platform.routes()
             val at = now()
             if (!fresh(facts, at) || at - requestedAt > 3000) return
+            if (request?.revoked?.get() == true) return
             val transition = policy.handle(Policy.Event.Start(Policy.AdmissionFacts(
                 Policy.Action.EXPLICIT_ENABLE, Policy.Consent.SESSION_SCOPE_ACCEPTED,
                 facts.foreground, facts.lock, facts.screen, facts.permissions, facts.notifications,
@@ -253,11 +328,17 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
             val effect = transition.effects.singleOrNull { it.kind == Policy.EffectKind.START_WAKE } ?: return
             val identity = StreamIdentity.issue()
             val run = Run(requestId, requestedAt, checkNotNull(transition.snapshot.generation), effect,
-                selection, identity, StreamFence.issue(identity), service?.registration)
+                selection, identity, StreamFence.issue(identity), request?.registration)
             run.phaseDeadline = checkNotNull(transition.snapshot.deadlineElapsedMs)
             current = run
-            if (service != null) serviceRun = run
+            request?.run = run
+            if (run.serviceRegistration != null) serviceRun = run
             else postMain(run) { invocationBridge.beginGeneration(run.generation) }
+            if (request?.revoked?.get() == true) {
+                run.handoffCancelled = true
+                stop(run, Policy.Event.Stop(run.start.session))
+                return
+            }
             val claim = policy.claim(effect)
             publish()
             if (claim.result != Policy.ClaimResult.AUTHORIZED) {
@@ -266,9 +347,15 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
                 return
             }
             // Actual claim and framework start request share this stack, with no post/yield.
+            if (request?.revoked?.get() == true) {
+                run.handoffCancelled = true
+                stop(run, Policy.Event.Stop(run.start.session))
+                return
+            }
             ports.platform.startService(requestId)
             scheduleHeartbeat(run)
         } catch (failure: Throwable) {
+            request?.admissionFailure = failure
             val run = current
             if (run != null) {
                 if (failure is Error) {
@@ -278,7 +365,22 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
                     throw failure
                 } else failFromAny(run, failure)
             } else if (failure is Error) { RuntimeAdmission.requestQuarantineUnknown(); throw failure }
-        } finally { requestPending = false }
+        } finally {
+            requestPending = false
+            if (pendingService === request) pendingService = null
+            if (request != null && request.run == null) {
+                try { finishServiceAdmission(request) }
+                catch (secondary: Throwable) {
+                    request.notificationFailure = secondary
+                    val primary = request.admissionFailure
+                    if (primary !is Error) throw secondary
+                    if (secondary !== primary) try { primary.addSuppressed(secondary) } catch (_: Throwable) {
+                        // Both original objects remain in their separate retained request slots.
+                    }
+                    // The original Error is still propagating from the original catch above.
+                }
+            }
+        }
     }
     private fun acquire(run: Run) {
         onControl()
@@ -512,7 +614,7 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
         if (!live(run) || run.handoffCancelled) return
         run.matched = true
         run.keyword = actualKeyword
-        if (service != null) {
+        if (run.serviceRegistration != null) {
             stop(run, Policy.Event.Match(run.start.session))
             return
         }
@@ -626,7 +728,7 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
         processEffects(run, changed.effects)
         if (!facts.valid && !run.stopping) stop(run, Policy.Event.Stop(run.start.session))
         if (run.phase == Policy.Phase.STARTING && !run.stopping) maybeConstruct(run)
-        if (service == null) postMain(run) { invocationBridge.tick() }
+        if (run.serviceRegistration == null) postMain(run) { invocationBridge.tick() }
     }
     private fun stop(run: Run, event: Policy.Event) {
         onControl()
@@ -642,7 +744,7 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
             publish()
             processEffects(run, fallback.effects)
         }
-        if (service == null && !run.matched) postMain(run) { invocationBridge.revoke(run.generation) }
+        if (run.serviceRegistration == null && !run.matched) postMain(run) { invocationBridge.revoke(run.generation) }
     }
     private fun processEffects(run: Run, effects: List<Policy.Effect>) {
         onControl()
@@ -740,7 +842,7 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
             processEffects(run, transition.effects)
         }
         run.cleanupFinished = true
-        if (service != null) {
+        if (run.serviceRegistration != null) {
             // Null owner/lease follows this Run's actual not-acquired ledger; no foreign release.
             // The paired ACKs above precede these actual lease settlement results.
             run.serviceResult = ServiceResult(
@@ -753,7 +855,7 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
                 val registration = run.serviceRegistration
                 if (serviceRun === run && registration != null && !run.serviceNotified) {
                     run.serviceNotified = true
-                    service.observer.wakeSettled(registration)
+                    checkNotNull(service).observer.wakeSettled(registration)
                 }
             }
             // Same FGS remains owned by the cycle. No069/105 navigation, offer or host teardown.
@@ -790,7 +892,7 @@ internal class WakeCoordinator(context: Context, private val lanes: WakeLanes,
     private fun revokeHandoff(run: Run, preserve: RouteSelection? = null) {
         onMain()
         run.handoffCancelled = true
-        if (service == null) invocationBridge.revoke(run.generation)
+        if (run.serviceRegistration == null) invocationBridge.revoke(run.generation)
         val newer = current
         if (preserve !== run.selection &&
             (newer == null || newer === run || newer.selection !== run.selection)) selections.revoke(run.selection)
