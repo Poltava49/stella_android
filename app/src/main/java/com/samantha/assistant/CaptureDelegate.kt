@@ -70,27 +70,57 @@ internal class CaptureDelegate(
     private enum class ModeOperation { OTHER, MODE, FOCUS }
     private val resource = Resource()
     @Volatile private var modeView: ModeView? = null
+    @Volatile private var modeLost = false
+    @Volatile private var modeActiveUse: UseAttempt? = null
+    private var modePublicationFailure: Throwable? = null
+    private var modeFinishFailure: Throwable? = null
+
+    private fun retainModeFailure(primary: Throwable?, secondary: Throwable): Throwable {
+        if (primary == null) return secondary
+        if (primary !== secondary) try { primary.addSuppressed(secondary) } catch (_: Throwable) { }
+        return primary
+    }
+    private inline fun publishMode(change: (ModeView) -> ModeView) {
+        if (modeLost) return
+        val current = modeView ?: return
+        try { modeView = change(current) }
+        catch (failure: Throwable) {
+            if (modePublicationFailure == null) modePublicationFailure = failure
+            revokeMode()
+            throw failure
+        }
+    }
 
     /** Cached owner publication only: no clock, recorder, Binder or worker wait. */
     fun readServiceMode(): ServiceVoiceCaptureModeObservation? {
         val binding = mode ?: return null
+        if (modeLost) return null
         val view = modeView ?: return null
         if (binding.reservation !== view.reservation || state.voice !== view.reservation.session ||
             owner != view.owner || binding.registration !== view.registration) return null
-        return if (state.destroyed || state.handedOff) view.copy(stage = ServiceVoiceModeStage.REVOKED, lost = true)
-        else view
+        return if (modeLost || state.destroyed || state.handedOff || view.activeUse !== modeActiveUse) null else view
     }
     private fun revokeMode() {
-        modeView = modeView?.copy(stage = ServiceVoiceModeStage.REVOKED, lost = true)
+        if (mode == null) return
+        // Non-allocating invalidation must never prevent actual release/finishUse.
+        modeLost = true
+        modeView = null
     }
     private fun initializeMode() {
         val binding = mode ?: return
         check(binding.reservation.session === state.voice && binding.reservation.owner == owner)
         val timing = session.timing()
         check(timing.state == AudioSession.State.Connecting && timing.startedAtMs >= 0)
-        modeView = ModeView(binding.registration, resource, binding.selection, binding.reservation,
-            binding.reservation.owner, ServiceVoiceModeStage.NOT_STARTED, timing.startedAtMs,
-            Math.addExact(timing.startedAtMs, 5_000L))
+        try {
+            val initial = ModeView(binding.registration, resource, binding.selection, binding.reservation,
+                binding.reservation.owner, ServiceVoiceModeStage.NOT_STARTED, timing.startedAtMs,
+                Math.addExact(timing.startedAtMs, 5_000L))
+            if (!modeLost) modeView = initial
+        } catch (failure: Throwable) {
+            if (modePublicationFailure == null) modePublicationFailure = failure
+            revokeMode()
+            throw failure
+        }
     }
     private fun samePort(port: CapturePort?, expected: com.samantha.core.RoutePort): Boolean {
         if (port == null || port.id != expected.id) return false
@@ -105,7 +135,7 @@ internal class CaptureDelegate(
     }
     private fun probeMode(active: CaptureRecorder) {
         val binding = mode ?: return
-        modeView = modeView?.let { if (it.lost) it else it.copy(stage = ServiceVoiceModeStage.ROUTE_PROBING) }
+        publishMode { it.copy(stage = ServiceVoiceModeStage.ROUTE_PROBING) }
         val report = operation {
             val begin = binding.clock()
             val recording = active.recording()
@@ -116,7 +146,7 @@ internal class CaptureDelegate(
             val output = backend.communicationOutput()
             Report(begin, binding.clock(), recording, id, own, configurations, input, output)
         }
-        modeView = modeView?.let { view ->
+        publishMode { view ->
             val selection = view.selection
             val own = report.ownConfiguration
             val matching = report.activeConfigurations.filter { it.sessionId == report.sessionId }
@@ -133,6 +163,7 @@ internal class CaptureDelegate(
     }
     private fun modeReadReady(): Boolean {
         val binding = mode ?: return true
+        if (modeLost) return false
         val view = modeView ?: return false
         val report = view.report ?: return false
         val now = binding.clock()
@@ -265,38 +296,48 @@ internal class CaptureDelegate(
         if (mode == null) return legacyOperation(action)
         val own = owner ?: throw IllegalStateException("Audio owner unavailable")
         val attempt = ownership.beginUse(own) ?: throw IllegalStateException("Audio admission denied")
-        modeView = modeView?.let { view -> view.copy(activeUse = attempt,
-            stage = if (view.lost) ServiceVoiceModeStage.REVOKED else when (kind) {
-                ModeOperation.MODE -> ServiceVoiceModeStage.MODE_SETTING
-                ModeOperation.FOCUS -> ServiceVoiceModeStage.FOCUS_REQUESTING
-                else -> view.stage
-            }, modeUse = if (kind == ModeOperation.MODE) attempt else view.modeUse,
-            focusUse = if (kind == ModeOperation.FOCUS) attempt else view.focusUse) }
+        modeActiveUse = attempt
         var primary: Throwable? = null
         var succeeded = false
         var value: Any? = null
-        try { return action().also { value = it; succeeded = true } }
-        catch (failure: Throwable) { primary = failure; throw failure }
-        finally {
+        try {
+            // Every allocating observation after admission is inside this settlement finally.
+            publishMode { view -> view.copy(activeUse = attempt,
+                stage = when (kind) {
+                    ModeOperation.MODE -> ServiceVoiceModeStage.MODE_SETTING
+                    ModeOperation.FOCUS -> ServiceVoiceModeStage.FOCUS_REQUESTING
+                    else -> view.stage
+                }, modeUse = if (kind == ModeOperation.MODE) attempt else view.modeUse,
+                focusUse = if (kind == ModeOperation.FOCUS) attempt else view.focusUse) }
+            return action().also { value = it; succeeded = true }
+        } catch (failure: Throwable) {
+            primary = failure
+            revokeMode()
+            throw failure
+        } finally {
             var completion: UseCompletion? = null
             try { completion = ownership.finishUse(attempt) }
             catch (failure: Throwable) {
-                if (primary == null) { primary = failure; throw failure }
-                primary?.let { original -> if (original !== failure) try { original.addSuppressed(failure) } catch (_: Throwable) { } }
-            } finally {
-                modeView = modeView?.let { view ->
-                    val lost = view.lost || primary != null || completion != UseCompletion.CURRENT
-                    view.copy(activeUse = null, lost = lost,
-                        stage = if (lost) ServiceVoiceModeStage.REVOKED else if (kind == ModeOperation.MODE)
-                            ServiceVoiceModeStage.MODE_CONFIRMED else if (kind == ModeOperation.FOCUS && succeeded && value == true)
+                revokeMode()
+                if (modeFinishFailure == null) modeFinishFailure = failure
+                primary = retainModeFailure(primary, failure)
+            } finally { modeActiveUse = null }
+            if (completion != UseCompletion.CURRENT) revokeMode()
+            try {
+                publishMode { view -> view.copy(activeUse = null,
+                    stage = if (kind == ModeOperation.MODE) ServiceVoiceModeStage.MODE_CONFIRMED
+                        else if (kind == ModeOperation.FOCUS && succeeded && value == true)
                             ServiceVoiceModeStage.ROUTE_PROBING else view.stage,
-                        modeCompletion = if (kind == ModeOperation.MODE) completion else view.modeCompletion,
-                        modeSetConfirmed = if (kind == ModeOperation.MODE) succeeded && completion == UseCompletion.CURRENT else view.modeSetConfirmed,
-                        focusCompletion = if (kind == ModeOperation.FOCUS) completion else view.focusCompletion,
-                        focusGranted = if (kind == ModeOperation.FOCUS) succeeded && value == true && completion == UseCompletion.CURRENT else view.focusGranted)
-                }
+                    modeCompletion = if (kind == ModeOperation.MODE) completion else view.modeCompletion,
+                    modeSetConfirmed = if (kind == ModeOperation.MODE) succeeded && completion == UseCompletion.CURRENT else view.modeSetConfirmed,
+                    focusCompletion = if (kind == ModeOperation.FOCUS) completion else view.focusCompletion,
+                    focusGranted = if (kind == ModeOperation.FOCUS) succeeded && value == true && completion == UseCompletion.CURRENT else view.focusGranted) }
+            } catch (failure: Throwable) {
+                primary = retainModeFailure(primary, failure)
             }
-            if (primary == null && completion != UseCompletion.CURRENT) throw IllegalStateException("Audio admission revoked")
+            val original = primary
+            if (original != null) throw original
+            if (completion != UseCompletion.CURRENT) throw IllegalStateException("Audio admission revoked")
         }
     }
 
