@@ -41,7 +41,11 @@ internal object FullSpeechEnvironment {
 
 /** Main-thread source cache; audio authorization never reads Views or mutable result buffers. */
 internal class FullSpeechControls(private val activity: Activity, layout: LinearLayout, private val sourceKind: String, private val cachedSourceAccess: () -> Boolean = { true }, private val additionalAccess: () -> Boolean = { true }) {
-    private class Offer(val generation: Any, val text: String)
+    private class Offer(val generation: Any, val text: String,
+        val memory: ServiceMemoryReadBinding? = null, val selection: ServiceMemorySelection? = null)
+    private class MemoryConsent(val controls: FullSpeechControls, val offer: Offer,
+        val device: FullSpeechHeadset) : ServiceMemoryReadConsent { var consumed = false }
+    private var memoryConsent: MemoryConsent? = null
     @Volatile private var source: Offer? = null
     @Volatile private var selected: FullSpeechHeadset? = null
     @Volatile private var resumed = false
@@ -134,10 +138,30 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         if (FullSpeechPolicy.prepare(text) is FullSpeechPreparation.Ready) source = Offer(generation, text)
         render()
     }
+    internal fun offerMemory(binding: ServiceMemoryReadBinding, selection: ServiceMemorySelection, text: String) {
+        check(Looper.myLooper() === Looper.getMainLooper())
+        clear()
+        if (FullSpeechPolicy.prepare(text) is FullSpeechPreparation.Ready)
+            source = Offer(binding, text, binding, selection)
+        render()
+    }
+    internal fun startMemoryRead(consent: ServiceMemoryReadConsent, commit: FullSpeechCommitHook,
+        cleanup: FullSpeechCleanupObserver, mode: ServiceVoiceOutputModeBinding): com.samantha.core.FullSpeechSession? {
+        check(Looper.myLooper() === Looper.getMainLooper())
+        val own = consent as? MemoryConsent ?: return null
+        if (memoryConsent !== own || own.controls !== this || own.consumed || source !== own.offer ||
+            own.offer.memory == null || own.offer.selection == null || selected != own.device ||
+            own.device.id != mode.selection.output.id || !freshAuthorized(own.offer, own.device)) return null
+        own.consumed = true; memoryConsent = null
+        return coordinator.start(own.offer.text, own.device.id, { authorized(own.offer, own.device) }, commit, cleanup, mode)
+    }
     fun clear() {
         trace(FullSpeechConsentEvent.CLEAR)
+        val previous = source
         source = null
+        memoryConsent = null
         cancel()
+        if (!confirmation.visible) previous?.memory?.dismissed()
     }
     fun onResume() {
         resumed = true; focused = activity.hasWindowFocus()
@@ -192,11 +216,22 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
             val accepted = freshAuthorized(offer, device)
             confirmation.close()
             if (accepted) {
-                val started = coordinator.start(offer.text, device.id) { authorized(offer, device) }
-                trace(FullSpeechConsentEvent.START_RETURN, offer, device, startAccepted = started != null)
+                val binding = offer.memory
+                if (binding == null) {
+                    val started = coordinator.start(offer.text, device.id) { authorized(offer, device) }
+                    trace(FullSpeechConsentEvent.START_RETURN, offer, device, startAccepted = started != null)
+                } else {
+                    val consent = MemoryConsent(this, offer, device)
+                    memoryConsent = consent
+                    binding.confirmed(consent)
+                }
             } else trace(FullSpeechConsentEvent.REJECTED, offer, device)
             render()
-        }, cancel = { confirmation.close(); render() })
+        }, cancel = {
+            confirmation.close()
+            if (!confirmation.visible && source === offer) offer.memory?.dismissed()
+            render()
+        })
         render()
     }
     private fun trace(

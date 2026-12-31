@@ -62,6 +62,8 @@ internal data class ServiceVoiceCyclePorts(
     val dictationSupervisor: DictationNativeSupervisor,
     val search: ServiceVoiceSearchAdapter,
     val speech: ServiceVoiceSpeechAdapter,
+    val memory: ServiceMemoryAdapter,
+    val memoryUi: ServiceMemoryUiPort,
 )
 
 /** Called once only after the coordinator creates its private issuer/association ledger.

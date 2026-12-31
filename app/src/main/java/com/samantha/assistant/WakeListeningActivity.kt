@@ -22,6 +22,7 @@ import com.samantha.core.WakeServiceSessionPolicy
 class WakeListeningActivity : Activity() {
     private val coordinator get() = (application as SamanthaApplication).wakeCoordinator
     private val cycle get() = (application as SamanthaApplication).serviceVoiceCycleCoordinator
+    private lateinit var memoryLayout: LinearLayout
     private lateinit var serviceMode: CheckBox
     private var serviceSession: ServiceVoiceSession? = null
     private var confirmedServiceMode = false
@@ -86,6 +87,8 @@ class WakeListeningActivity : Activity() {
         refresh.setOnClickListener { refreshRoutes() }
         start.setOnClickListener { askConsent() }
         stop.setOnClickListener { stopCurrent() }
+        memoryLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isSaveEnabled = false }
+        content.findViewById<LinearLayout>(R.id.wake_card).addView(memoryLayout)
         UiStyle.install(this, content)
         refreshRoutes()
     }
@@ -93,10 +96,12 @@ class WakeListeningActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        cycle.attachMemoryUi(this, memoryLayout)
         main.post(update)
     }
 
     override fun onPause() {
+        cycle.detachMemoryUi(this)
         resumed = false
         confirmedSelection = null
         main.removeCallbacks(update)
@@ -112,10 +117,15 @@ class WakeListeningActivity : Activity() {
             consent = null
             return
         }
+        if (cycle.memoryBack(this)) return
         stopCurrent()
         super.onBackPressed()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (::memoryLayout.isInitialized) cycle.memoryFocusChanged(this, hasFocus)
+    }
     private fun refreshRoutes() {
         if (serviceMode.isChecked) {
             if (cycle.snapshot().busy) return

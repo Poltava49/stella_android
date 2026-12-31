@@ -43,6 +43,7 @@ class VoiceInputActivity : Activity() {
     private lateinit var routeMemory: Button
     private lateinit var routeQuestion: Button
     private lateinit var routeStatus: TextView
+    private lateinit var serviceMemoryLayout: LinearLayout
     private lateinit var actionsContainer: LinearLayout
     private val traceContext = VoiceAdmissionTrace.capture()
     private val traceHost: Int? = traceContext?.let { System.identityHashCode(this) }
@@ -197,6 +198,8 @@ class VoiceInputActivity : Activity() {
         }
         layout.addView(actionsContainer)
         installSelectedActions()
+        serviceMemoryLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isSaveEnabled = false }
+        layout.addView(serviceMemoryLayout)
         UiStyle.install(this, layout)
     }
 
@@ -412,11 +415,13 @@ class VoiceInputActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        (application as SamanthaApplication).attachServiceMemoryUi(this, serviceMemoryLayout)
         questionActions?.onResume()
         memoryActions?.onResume()
         acknowledgeWakeTarget()
     }
     override fun onPause() {
+        (application as SamanthaApplication).detachServiceMemoryUi(this)
         retireWakeTarget()
         resumed = false
         if (webPresented) { transcript.text = ""; intentLabel.text = ""; webPresented = false }
@@ -433,6 +438,7 @@ class VoiceInputActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) acknowledgeWakeTarget() else retireWakeTarget()
+        (application as SamanthaApplication).serviceMemoryFocus(this, hasFocus)
         questionActions?.onFocusChanged(hasFocus)
         memoryActions?.onFocusChanged(hasFocus)
         if (!hasFocus && webPresented) { transcript.text = ""; intentLabel.text = ""; webPresented = false }
@@ -442,6 +448,7 @@ class VoiceInputActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (FullSpeechConfirmation.blocksUserActions(this)) return
+        if ((application as SamanthaApplication).serviceMemoryBack(this)) return
         if (memoryActions?.searchBack() == true) return
         super.onBackPressed()
     }

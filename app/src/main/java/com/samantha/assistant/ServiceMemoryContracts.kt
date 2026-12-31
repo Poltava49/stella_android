@@ -27,6 +27,7 @@ internal sealed interface ServiceMemoryUiRead {
 internal sealed interface ServiceMemoryReadConsent
 internal sealed interface ServiceMemoryReadBinding {
     fun confirmed(consent: ServiceMemoryReadConsent)
+    fun dismissed()
 }
 
 /** Notification only: actual addressed readers retain all cleanup and result authority. */
@@ -43,6 +44,10 @@ internal sealed interface ServiceMemoryReadAccess {
     fun beforeSpeak(session: FullSpeechSession, chunk: String, utteranceId: String): Boolean
 }
 
+internal sealed interface ServiceMemoryReadCleanup {
+    val output: ServiceVoiceOutputResult?
+    val cleanup: ServiceVoiceIoSettlement
+}
 internal interface ServiceMemoryUiPort {
     fun present(registration: ServiceVoiceRegistration, request: ServiceMemoryRequest)
     fun takeAction(registration: ServiceVoiceRegistration, action: ServiceMemoryUiAction): ServiceMemoryUiRead?
@@ -54,7 +59,7 @@ internal interface ServiceMemoryUiPort {
         access: ServiceMemoryReadAccess,
     )
     fun readMode(registration: ServiceVoiceRegistration): ServiceVoiceOutputModeObservation?
-    fun takeReadCleanup(registration: ServiceVoiceRegistration): ServiceVoiceOutputResult?
+    fun takeReadCleanup(registration: ServiceVoiceRegistration): ServiceMemoryReadCleanup?
     fun stop(registration: ServiceVoiceRegistration)
 }
 

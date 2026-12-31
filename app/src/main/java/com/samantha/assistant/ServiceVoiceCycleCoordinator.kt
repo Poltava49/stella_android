@@ -3,9 +3,13 @@ package com.samantha.assistant
 import android.app.Activity
 import android.app.Application
 import android.os.Looper
+import com.samantha.core.MemoryEffectBoundary
+import com.samantha.core.MemoryEffectDecision
+import com.samantha.core.FullSpeechSession
 import com.samantha.core.AudioKind
 import com.samantha.core.CommandIntent
 import com.samantha.core.DictationSession
+import com.samantha.core.RouteRole
 import com.samantha.core.RouteEnumeration
 import com.samantha.core.RouteSelection
 import com.samantha.core.RouteSelectionAuthority
@@ -27,14 +31,14 @@ internal class ServiceVoiceCycleCoordinator(
 ) {
     private enum class Phase {
         STARTING, WAKE, WAKE_CLEANUP, COMMAND, PREVIEW_CONFIRM, PREVIEW,
-        SEND_CONFIRM, SEARCH, SPEAK_CONFIRM, SPEAK, STOPPING, OFF, ERROR,
+        SEND_CONFIRM, SEARCH, SPEAK_CONFIRM, SPEAK, MEMORY_REVIEW, MEMORY_IO, MEMORY_RESULTS, MEMORY_READ, STOPPING, OFF, ERROR,
     }
-    private enum class Kind { WAKE, CAPTURE, PROMPT, PREVIEW, SEARCH, SPEAK }
+    private enum class Kind { WAKE, CAPTURE, PROMPT, PREVIEW, SEARCH, SPEAK, MEMORY_UI, MEMORY_IO, MEMORY_READ }
     private class Session : ServiceVoiceSession
     private class Turn : ServiceVoiceTurn
     private class Effect : ServiceVoiceEffectPermit
     private class Current(val session: Session, val turn: Turn, val lookup: Long,
-        val selection: RouteSelection, val cycleDeadline: Long, var phaseDeadline: Long) {
+        val selection: RouteSelection, val activity: Activity, val cycleDeadline: Long, var phaseDeadline: Long) {
         var phase = Phase.STARTING
         var revoked = false
         var reason: ServiceVoiceStop? = null
@@ -42,6 +46,9 @@ internal class ServiceVoiceCycleCoordinator(
         var wakeLookup: Long? = null
         var wakeGeneration: Long? = null
         var active: Registration? = null
+        var memoryRequest: MemoryRequest? = null
+        var memoryUi: Registration? = null
+        var memorySelection: ServiceMemorySelection? = null
         var query: Query? = null
         var result: Result? = null
         var configRevision: Long? = null
@@ -56,6 +63,7 @@ internal class ServiceVoiceCycleCoordinator(
         val capture: ServiceVoiceCapture? = null, val afterPrompt: ServiceVoiceCapture? = null) :
         ServiceVoiceRegistration {
         var entered = false
+        var memoryOffered = false
         var retired = false
         var done = false
         var reservation: DictationServiceReservation? = null
@@ -69,7 +77,7 @@ internal class ServiceVoiceCycleCoordinator(
     // Coordinator-owned semantic decision captured while the actual publication guard is active.
     // Never retain/re-read the actual owner's clearable result or proposal after its callback.
     private class CaptureObservation(val known: Boolean, val current: Boolean,
-        val query: Query?, val confirmation: Boolean, val acknowledgedAt: Long?)
+        val query: Query?, val confirmation: Boolean, val acknowledgedAt: Long?, val memory: CommandIntent? = null)
     private class AccessObservation(val phase: Phase, val facts: WakeAccessFacts?,
         val context: OwnModeContext? = null, val confirmed: Boolean = false)
     private class Permit(val registration: Registration, val identity: Effect,
@@ -152,6 +160,7 @@ internal class ServiceVoiceCycleCoordinator(
     }
     private fun sourceMode(r: Registration): ServiceVoiceModeObservation? = when (r.kind) {
         Kind.CAPTURE -> ports.capture.readMode(r)
+        Kind.MEMORY_READ -> ports.memoryUi.readMode(r)
         Kind.PROMPT, Kind.PREVIEW, Kind.SPEAK -> ports.speech.readMode(r)
         else -> null
     }
@@ -162,7 +171,7 @@ internal class ServiceVoiceCycleCoordinator(
         return when (view) {
             is ServiceVoiceCaptureModeObservation -> r.kind == Kind.CAPTURE &&
                 r.reservation === view.reservation && view.owner == view.reservation.owner
-            is ServiceVoiceOutputModeObservation -> r.kind in setOf(Kind.PROMPT, Kind.PREVIEW, Kind.SPEAK) &&
+            is ServiceVoiceOutputModeObservation -> r.kind in setOf(Kind.PROMPT, Kind.PREVIEW, Kind.SPEAK, Kind.MEMORY_READ) &&
                 r.speechSession === view.session
         }
     }
@@ -175,6 +184,7 @@ internal class ServiceVoiceCycleCoordinator(
             // Record/Work/session before exposing it; a caller-supplied session is never learned here.
             if (view is ServiceVoiceCaptureModeObservation && r.reservation !== view.reservation) return null
             if (view is ServiceVoiceOutputModeObservation) {
+                if (r.kind == Kind.MEMORY_READ) r.entered = true
                 if (r.speechSession == null) r.speechSession = view.session
                 else if (r.speechSession !== view.session) return null
             }
@@ -207,7 +217,10 @@ internal class ServiceVoiceCycleCoordinator(
             return consume(registration, permit, kind, text, null)
         }
     }
-    private val observer = object : ServiceVoicePhaseObserver {
+    private val observer = object : ServiceVoicePhaseObserver, ServiceMemoryObserver {
+        override fun uiAction(registration: ServiceVoiceRegistration, action: ServiceMemoryUiAction) = memoryAction(registration, action)
+        override fun memorySettled(registration: ServiceVoiceRegistration, completion: ServiceMemoryCompletion) = memoryOutcome(registration, completion)
+        override fun readSettled(registration: ServiceVoiceRegistration) = memoryReadOutcome(registration)
         override fun wakeSettled(registration: ServiceVoiceRegistration) = wakeOutcome(registration)
         override fun dictationSettled(registration: ServiceVoiceRegistration,
             outcome: DictationServiceOutcome) = captureOutcome(registration, outcome)
@@ -282,7 +295,7 @@ internal class ServiceVoiceCycleCoordinator(
             if (current != null || sticky || lookupCounter == Long.MAX_VALUE) return null
             val cycle = checked(now, 900000L) ?: return null
             val startup = checked(now, 30000L) ?: return null
-            Current(Session(), Turn(), ++lookupCounter, selection, cycle, minOf(startup, cycle)).also {
+            Current(Session(), Turn(), ++lookupCounter, selection, activity, cycle, minOf(startup, cycle)).also {
                 current = it
                 register(it, Kind.WAKE)
             }
@@ -446,7 +459,9 @@ internal class ServiceVoiceCycleCoordinator(
         }
         // This timestamp observes the real callback, not a delayed control continuation. The actual
         // DictationSession.complete already enforced its original decode deadline before publication.
-        val observation = CaptureObservation(known, completed, query, confirmation, time(r.owner))
+        val memory = if (own && known && completed && r.capture == ServiceVoiceCapture.COMMAND)
+            proposal?.intent?.takeIf { it is CommandIntent.SaveNote || it is CommandIntent.SearchMemory } else null
+        val observation = CaptureObservation(known, completed, query, confirmation, time(r.owner), memory)
         val pending = synchronized(lock) {
             if (r.reservation == null) {
                 if (r.pendingCapture == null) r.pendingCapture = observation
@@ -473,6 +488,8 @@ internal class ServiceVoiceCycleCoordinator(
             stopOwned(c, ServiceVoiceStop.ADMISSION); return }
         when (r.capture) {
             ServiceVoiceCapture.COMMAND -> {
+                val memory = observation.memory
+                if (memory != null) { beginMemory(c, memory, acknowledgedAt); return }
                 val query = observation.query ?: run { stopOwned(c, ServiceVoiceStop.UI); return }
                 prepareQuery(r, query)
             }
@@ -483,6 +500,160 @@ internal class ServiceVoiceCycleCoordinator(
             ServiceVoiceCapture.SPEAK_CONFIRM -> if (observation.confirmation)
                 beginPayloadOutput(c, true, acknowledgedAt) else stopOwned(c, ServiceVoiceStop.UI)
             null -> stopOwned(c, ServiceVoiceStop.ADMISSION)
+        }
+    }
+
+    private inner class MemoryRequest(val owner: Current, override val operation: ServiceMemoryOperation,
+        var argument: String?) : ServiceMemoryRequest {
+        override fun readArgument(): String? = if (memoryVisible(owner)) synchronized(lock) {
+            argument.takeIf { current === owner && !owner.revoked && owner.memoryRequest === this }
+        } else null
+    }
+    private inner class MemoryAccess(private val r: Registration) : ServiceMemoryAccess {
+        override fun check(boundary: MemoryEffectBoundary): MemoryEffectDecision =
+            if (synchronized(lock) { live(r) != null && r.kind == Kind.MEMORY_IO } && memoryVisible(r.owner))
+                MemoryEffectDecision.CURRENT else MemoryEffectDecision.DENIED
+    }
+    private class MemoryMode(private val r: Registration) : ServiceVoiceOutputModeBinding {
+        override val registration: ServiceVoiceRegistration get() = r
+        override val selection: RouteSelection get() = r.owner.selection
+    }
+    private inner class ReadAccess(private val r: Registration, private val ui: Registration,
+        private val selection: ServiceMemorySelection) : ServiceMemoryReadAccess {
+        override val mode: ServiceVoiceOutputModeBinding = MemoryMode(r)
+        override fun isCurrent(): Boolean {
+            if (!synchronized(lock) { live(r) != null && r.owner.memoryUi === ui && r.owner.memorySelection === selection }) return false
+            if (ports.memoryUi.readSelection(ui) !== selection) return false
+            return memoryVisible(r.owner) && synchronized(lock) { live(r) != null && r.owner.memorySelection === selection }
+        }
+        override fun beforeSpeak(session: FullSpeechSession, chunk: String, utteranceId: String): Boolean {
+            if (!isCurrent()) return false
+            val observation = observeAccess(r.owner, requireConfirmed = true) ?: return false
+            val view = observation.context?.observation as? ServiceVoiceOutputModeObservation ?: return false
+            return view.session === session && observation.confirmed && isCurrent()
+        }
+    }
+    /** Exact visible Start Activity is retained; no Activity launch or host migration. */
+    private fun memoryVisible(c: Current): Boolean {
+        if (synchronized(lock) { current !== c || c.revoked }) return false
+        if ((ports.memoryUi as? AndroidServiceMemoryUiPort)?.isAttachedTo(c.activity) == false) {
+            stopOwned(c, ServiceVoiceStop.PRIVACY); return false
+        }
+        val visible = read(c, 5) { ports.platform.observeVisible(c.activity) } ?: return false
+        val observed = observeAccess(c) ?: return false
+        val catalog = read(c, 5) { ports.platform.routes() } ?: return false
+        val now = time(c) ?: return false
+        val catalogValid = catalog.inputs.size <= 128 && catalog.outputs.size <= 128 &&
+            catalog.inputs.all { it.role == RouteRole.INPUT } && catalog.outputs.all { it.role == RouteRole.OUTPUT } &&
+            catalog.inputs.map { it.id }.distinct().size == catalog.inputs.size &&
+            catalog.outputs.map { it.id }.distinct().size == catalog.outputs.size
+        val allowed = catalogValid && catalog.inputs.contains(c.selection.input) && catalog.outputs.contains(c.selection.output) &&
+            visible.foreground == WakePolicy.Foreground.RESUMED &&
+            visible.lock == WakePolicy.Lock.UNLOCKED && visible.screen == WakePolicy.Screen.INTERACTIVE &&
+            visible.permissions == WakePolicy.Permissions.READY && visible.notifications == WakePolicy.Notifications.READY &&
+            fresh(visible, now) && observed.facts?.let { fresh(it, now) } != false &&
+            selections.isCurrent(c.selection) && !RuntimeAdmission.isQuarantined()
+        if (!allowed) stopOwned(c, ServiceVoiceStop.PRIVACY)
+        return allowed && synchronized(lock) { current === c && !c.revoked }
+    }
+    internal fun attachMemoryUi(activity: Activity, layout: android.widget.LinearLayout) {
+        (ports.memoryUi as? AndroidServiceMemoryUiPort)?.attachVisible(activity, layout)
+    }
+    internal fun detachMemoryUi(activity: Activity) {
+        val c = synchronized(lock) { current?.takeIf { it.activity === activity && it.phase in
+            setOf(Phase.MEMORY_REVIEW, Phase.MEMORY_IO, Phase.MEMORY_RESULTS, Phase.MEMORY_READ) } }
+        if (c != null) stopOwned(c, ServiceVoiceStop.PRIVACY)
+        (ports.memoryUi as? AndroidServiceMemoryUiPort)?.detachVisible(activity)
+    }
+    internal fun memoryBack(activity: Activity): Boolean =
+        (ports.memoryUi as? AndroidServiceMemoryUiPort)?.back(activity) == true
+    internal fun memoryFocusChanged(activity: Activity, focused: Boolean) {
+        (ports.memoryUi as? AndroidServiceMemoryUiPort)?.focusChanged(activity, focused)
+    }
+    private fun beginMemory(c: Current, intent: CommandIntent, acknowledgedAt: Long) {
+        if (!memoryVisible(c)) return
+        val r = synchronized(lock) {
+            if (current !== c || c.revoked) return
+            c.memoryRequest = when (intent) {
+                is CommandIntent.SaveNote -> MemoryRequest(c, ServiceMemoryOperation.SAVE, intent.text)
+                is CommandIntent.SearchMemory -> MemoryRequest(c, ServiceMemoryOperation.SEARCH, intent.query)
+                else -> return
+            }
+            c.phase = Phase.MEMORY_REVIEW; c.phaseDeadline = limit(c, acknowledgedAt, 60000L)
+            register(c, Kind.MEMORY_UI).also { c.memoryUi = it }
+        }
+        effect(r) { if (memoryVisible(c)) ports.memoryUi.present(r, checkNotNull(c.memoryRequest)) }
+    }
+    private fun memoryAction(value: ServiceVoiceRegistration, action: ServiceMemoryUiAction) {
+        val r = synchronized(lock) { records[value]?.takeIf { it.kind == Kind.MEMORY_UI && it.owner === current && !it.retired } } ?: return
+        val ui = read(r.owner, 6) { ports.memoryUi.takeAction(value, action) } ?: return
+        val actionAt = time(r.owner) ?: return
+        onControl(r.owner) {
+            val c = r.owner
+            if (!memoryVisible(c)) return@onControl
+            when (ui.decision) {
+                ServiceMemoryUiDecision.CANCEL -> stopOwned(c, ServiceVoiceStop.UI)
+                ServiceMemoryUiDecision.EXECUTE -> {
+                    val next = synchronized(lock) {
+                        if (live(r) !== c || c.phase != Phase.MEMORY_REVIEW) return@onControl
+                        r.done = true; c.phase = Phase.MEMORY_IO; c.phaseDeadline = limit(c, actionAt, 60000L)
+                        register(c, Kind.MEMORY_IO)
+                    }
+                    effect(next) { ports.memory.start(next, checkNotNull(c.memoryRequest), MemoryAccess(next)) }
+                }
+                ServiceMemoryUiDecision.SELECT_NOTE -> {
+                    val selected = ui.selection ?: return@onControl
+                    if (ports.memoryUi.readSelection(r) !== selected) return@onControl
+                    val next = synchronized(lock) {
+                        if (current !== c || c.revoked || c.memoryUi !== r || c.phase != Phase.MEMORY_RESULTS) return@onControl
+                        c.memorySelection = selected; c.phase = Phase.MEMORY_READ
+                        register(c, Kind.MEMORY_READ)
+                    }
+                    effect(next) {
+                        if (memoryVisible(c)) {
+                            checkNotNull(c.host).addMediaPlaybackType()
+                            ports.memoryUi.offerRead(next, selected, ReadAccess(next, r, selected))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    private fun memoryOutcome(value: ServiceVoiceRegistration, completion: ServiceMemoryCompletion) {
+        val r = addressed(value, Kind.MEMORY_IO) ?: return
+        val result = read(r.owner, 6) { ports.memory.takeOutcome(value, completion) } ?: return
+        val acknowledgedAt = time(r.owner)
+        onControl(r.owner) {
+            val c = r.owner
+            val eligible = synchronized(lock) {
+                if (r.done || current !== c) return@onControl
+                r.done = result.cleanup == ServiceVoiceIoSettlement.SETTLED; r.outcome = result
+                liveCompleted(r)
+            }
+            if (!r.done) { stopOwned(c, ServiceVoiceStop.ADMISSION, unknown = true); return@onControl }
+            if (!eligible || acknowledgedAt == null) { finishIfSettled(c); return@onControl }
+            if (!memoryVisible(c)) return@onControl
+            val ui = synchronized(lock) {
+                val ui = c.memoryUi ?: return@onControl
+                c.phase = Phase.MEMORY_RESULTS; c.phaseDeadline = limit(c, acknowledgedAt, 60000L)
+                ui
+            }
+            postMain(c) { if (memoryVisible(c)) ports.memoryUi.showResult(ui, result) }
+        }
+    }
+    private fun memoryReadOutcome(value: ServiceVoiceRegistration) {
+        val r = addressed(value, Kind.MEMORY_READ) ?: return
+        val result = read(r.owner, 3) { ports.memoryUi.takeReadCleanup(value) } ?: return
+        val acknowledgedAt = time(r.owner)
+        onControl(r.owner) {
+            val c = r.owner
+            val eligible = synchronized(lock) {
+                if (r.done || current !== c) return@onControl
+                r.done = result.cleanup == ServiceVoiceIoSettlement.SETTLED && result.output?.cleanup?.known != false; r.outcome = result; liveCompleted(r)
+            }
+            if (!r.done) stopOwned(c, ServiceVoiceStop.ADMISSION, unknown = true)
+            else if (eligible && acknowledgedAt != null) stopOwned(c, ServiceVoiceStop.UI, anchor = acknowledgedAt)
+            else finishIfSettled(c)
         }
     }
 
@@ -679,7 +850,7 @@ internal class ServiceVoiceCycleCoordinator(
             c.phase
         }
         val r = synchronized(lock) { c.active?.takeIf { live(it) === c } }
-        val audioPhase = r != null && r.entered && r.kind in setOf(Kind.CAPTURE, Kind.PROMPT, Kind.PREVIEW, Kind.SPEAK)
+        val audioPhase = r != null && (r.entered || r.kind == Kind.MEMORY_READ) && r.kind in setOf(Kind.CAPTURE, Kind.PROMPT, Kind.PREVIEW, Kind.SPEAK, Kind.MEMORY_READ)
         val context = if (audioPhase) modeContext(checkNotNull(r)) else null
         val hadResource = synchronized(lock) { r?.modeResource != null }
         // Missing/retired proof after a real resource was observed cannot restart setup.
@@ -778,7 +949,7 @@ internal class ServiceVoiceCycleCoordinator(
             if (synchronized(lock) { live(r) == null } || !access(r.owner)) return@postMain
             synchronized(lock) {
                 if (live(r) == null) return@postMain
-                r.entered = true
+                if (r.kind == Kind.MEMORY_READ) r.memoryOffered = true else r.entered = true
             }
             action()
         }
@@ -839,7 +1010,7 @@ internal class ServiceVoiceCycleCoordinator(
                                 }
                             }
                         }
-                    } else access(c)
+                    } else if (phase in setOf(Phase.MEMORY_REVIEW, Phase.MEMORY_IO, Phase.MEMORY_RESULTS, Phase.MEMORY_READ)) memoryVisible(c) else access(c)
                 }
             }
         }
@@ -858,8 +1029,10 @@ internal class ServiceVoiceCycleCoordinator(
                     r.retired = true
                     r.pendingCapture?.query?.text = null
                     (r.outcome as? CaptureObservation)?.query?.text = null
-                    if (!r.entered) r.done = true // Actual no-dispatch fact; queued effects revalidate before entry.
+                    if ((!r.entered && !r.memoryOffered) || r.kind == Kind.MEMORY_UI) r.done = true // Actual no-dispatch fact; queued effects revalidate before entry.
                 }
+                c.memoryRequest?.argument = null
+                c.memorySelection = null
                 c.query?.text = null
                 c.result?.text = null
                 c.query = null
@@ -884,14 +1057,27 @@ internal class ServiceVoiceCycleCoordinator(
     }
     private fun cleanup(c: Current) {
         postMain(c) {
-            val pending = synchronized(lock) { records.values.filter { it.owner === c && !it.done && it.entered } }
+            val pending = synchronized(lock) { records.values.filter { it.owner === c && !it.done && (it.entered || it.memoryOffered) } }
             var fatal: Error? = null
+            val memoryJobs = synchronized(lock) { records.values.filter { it.owner === c && it.kind == Kind.MEMORY_IO && it.done } }
+            memoryJobs.forEach { job ->
+                try { ports.memory.stop(job) } catch (failure: Throwable) {
+                    remember(c, failure, 6); if (failure is Error && fatal == null) fatal = failure
+                }
+            }
+            c.memoryUi?.let { ui ->
+                try { ports.memoryUi.stop(ui) } catch (failure: Throwable) {
+                    remember(c, failure, 6); if (failure is Error) fatal = failure
+                }
+            }
             pending.forEach { r ->
                 try {
                     when (r.kind) {
                         // Exact addressed pending admission/Run; absence of a generation is not no-op.
                         Kind.WAKE -> wake.stopService(r)
                         Kind.CAPTURE -> ports.capture.stop(r)
+                        Kind.MEMORY_IO -> ports.memory.stop(r)
+                        Kind.MEMORY_UI, Kind.MEMORY_READ -> ports.memoryUi.stop(r)
                         Kind.SEARCH -> ports.search.stop(r)
                         Kind.PROMPT, Kind.PREVIEW, Kind.SPEAK -> ports.speech.stop(r)
                     }

@@ -78,6 +78,13 @@ open class SamanthaApplication : Application() {
         }
     }
 
+    internal fun attachServiceMemoryUi(activity: android.app.Activity, layout: android.widget.LinearLayout) {
+        createdCycle?.attachMemoryUi(activity, layout)
+    }
+    internal fun detachServiceMemoryUi(activity: android.app.Activity) { createdCycle?.detachMemoryUi(activity) }
+    internal fun serviceMemoryFocus(activity: android.app.Activity, focused: Boolean) { createdCycle?.memoryFocusChanged(activity, focused) }
+    internal fun serviceMemoryBack(activity: android.app.Activity): Boolean = createdCycle?.memoryBack(activity) == true
+
     /** Inert leaf construction; actual capture/native/search/speech begin only through their owners. */
     internal open fun createServiceVoicePorts(
         lanes: WakeLanes,
@@ -92,6 +99,8 @@ open class SamanthaApplication : Application() {
             factory = { AndroidSpeechDriver(this, lanes.audio) },
             nowMillis = wake.clock,
         )
+        val memoryObserver = observer as ServiceMemoryObserver // Actual cycle object implements both notification interfaces.
+        val memory = AndroidServiceMemoryAdapter(this, memoryObserver)
         return ServiceVoiceCyclePorts(
             clock = wake.clock,
             platform = serviceVoicePlatform,
@@ -105,6 +114,8 @@ open class SamanthaApplication : Application() {
             search = createServiceVoiceSearchAdapter(this, WebSearchCoordinator.get(this),
                 LocalLlmCoordinator.get(this), commit, observer, selections),
             speech = createServiceVoiceSpeechAdapter(speech, commit, observer, selections),
+            memory = memory,
+            memoryUi = AndroidServiceMemoryUiPort(memory, memoryObserver),
         )
     }
 
