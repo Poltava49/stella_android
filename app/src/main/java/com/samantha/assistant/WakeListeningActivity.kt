@@ -8,6 +8,8 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
+import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import com.samantha.core.RouteFamily
@@ -19,6 +21,10 @@ import com.samantha.core.WakeServiceSessionPolicy
 /** Session consent is transient. Only the process coordinator issues route selections. */
 class WakeListeningActivity : Activity() {
     private val coordinator get() = (application as SamanthaApplication).wakeCoordinator
+    private val cycle get() = (application as SamanthaApplication).serviceVoiceCycleCoordinator
+    private lateinit var serviceMode: CheckBox
+    private var serviceSession: ServiceVoiceSession? = null
+    private var confirmedServiceMode = false
     private val main = Handler(Looper.getMainLooper())
     private lateinit var input: Spinner
     private lateinit var output: Spinner
@@ -50,6 +56,17 @@ class WakeListeningActivity : Activity() {
         start = content.findViewById(R.id.wake_start)
         stop = content.findViewById(R.id.wake_stop)
         refresh = content.findViewById(R.id.wake_refresh)
+        serviceMode = CheckBox(this).apply {
+            text = "Голосовой поиск в сервисе"
+            isChecked = intent?.getBooleanExtra(WakeListeningService.MODE_SERVICE, false) == true
+        }
+        content.findViewById<LinearLayout>(R.id.wake_card).addView(serviceMode, 1)
+        serviceMode.setOnCheckedChangeListener { _, _ ->
+            confirmedSelection = null
+            consent?.dismiss()
+            consent = null
+            refreshRoutes()
+        }
         UiStyle.heading(content.findViewById(R.id.wake_title), onCoral = true)
         UiStyle.card(content.findViewById(R.id.wake_card))
         listOf(R.id.wake_explanation, R.id.wake_input_label, R.id.wake_output_label,
@@ -60,7 +77,8 @@ class WakeListeningActivity : Activity() {
         val permissions = content.findViewById<Button>(R.id.wake_permissions)
         UiStyle.button(permissions)
         permissions.setOnClickListener {
-            if (coordinator.snapshot().phase == WakeServiceSessionPolicy.Phase.OFF) {
+            if (if (serviceMode.isChecked) !cycle.snapshot().busy else
+                coordinator.snapshot().phase == WakeServiceSessionPolicy.Phase.OFF) {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO,
                     Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS), 104)
             }
@@ -99,9 +117,11 @@ class WakeListeningActivity : Activity() {
     }
 
     private fun refreshRoutes() {
-        if (coordinator.snapshot().phase != WakeServiceSessionPolicy.Phase.OFF) return
+        if (serviceMode.isChecked) {
+            if (cycle.snapshot().busy) return
+        } else if (coordinator.snapshot().phase != WakeServiceSessionPolicy.Phase.OFF) return
         admissionMessage = null
-        val routes = coordinator.routes()
+        val routes = if (serviceMode.isChecked) cycle.routes() else coordinator.routes()
         inputs = routes.inputs
         outputs = routes.outputs
         fun labels(ports: List<RoutePort>) = ports.map {
@@ -119,8 +139,12 @@ class WakeListeningActivity : Activity() {
     }
 
     private fun askConsent() {
-        if (!resumed || !hasWindowFocus() || consent != null ||
-            coordinator.snapshot().phase != WakeServiceSessionPolicy.Phase.OFF) return
+        if (!resumed || !hasWindowFocus() || consent != null) return
+        val service = serviceMode.isChecked
+        if (service) {
+            if (cycle.snapshot().busy) return
+            WakeListeningService.ensureNotificationChannel(this)
+        } else if (coordinator.snapshot().phase != WakeServiceSessionPolicy.Phase.OFF) return
         val inputPort = inputs.getOrNull(input.selectedItemPosition)
         val outputPort = outputs.getOrNull(output.selectedItemPosition)
         if (inputPort == null || outputPort == null) {
@@ -128,19 +152,30 @@ class WakeListeningActivity : Activity() {
             render()
             return
         }
-        val selected = coordinator.select(inputPort.id, outputPort.id)
+        val selected = if (service) cycle.select(inputPort.id, outputPort.id)
+            else coordinator.select(inputPort.id, outputPort.id)
         if (selected !is RouteSelectionResult.Selected) {
             admissionMessage = R.string.wake_route_unavailable
             render()
             return
         }
-        consent = AlertDialog.Builder(this)
-            .setTitle(R.string.wake_consent_title)
-            .setMessage(R.string.wake_consent)
+        val builder = AlertDialog.Builder(this).setTitle(R.string.wake_consent_title)
+        if (service) builder.setMessage(
+            "Саманта будет ждать голосовой вызов и запишет команду через выбранную гарнитуру, " +
+                "в том числе при заблокированном экране. Голос не подтверждает личность. " +
+                "Отправка поискового запроса, чтение запроса и чтение ответа требуют отдельных " +
+                "голосовых подтверждений. Озвучивание идёт в выбранную гарнитуру. " +
+                "Ожидание вызова — до 10 минут. Команда — до 20 секунд, подтверждение — до 5 секунд. " +
+                "Один цикл не включается повторно. Нажмите Стоп для отмены.")
+        else builder.setMessage(R.string.wake_consent)
+        consent = builder
             .setNegativeButton(R.string.wake_cancel, null)
             .setPositiveButton(R.string.wake_enable) { _, _ ->
                 // A modal dialog still owns focus here. Submit only after our own focus returns.
-                if (resumed) confirmedSelection = selected.selection
+                if (resumed && serviceMode.isChecked == service) {
+                    confirmedServiceMode = service
+                    confirmedSelection = selected.selection
+                }
             }
             .create().also { dialog ->
                 dialog.setOnDismissListener {
@@ -160,6 +195,13 @@ class WakeListeningActivity : Activity() {
         if (!resumed || !hasWindowFocus() || consent != null) return
         val selection = confirmedSelection ?: return
         confirmedSelection = null // Exactly one attempt; denied admission never retries on focus events.
+        if (confirmedServiceMode) {
+            if (!serviceMode.isChecked) return
+            serviceSession = cycle.startFromVisibleUi(this, selection)
+            admissionMessage = if (serviceSession != null) R.string.wake_requesting else R.string.wake_denied
+            render()
+            return
+        }
         val result = coordinator.enableFromVisibleUi(selection, consentAccepted = true)
         admissionMessage = when (result) {
             WakeEnableResult.REQUESTED -> R.string.wake_requesting
@@ -173,12 +215,34 @@ class WakeListeningActivity : Activity() {
         confirmedSelection = null
         consent?.dismiss()
         consent = null
-        coordinator.snapshot().generation?.let { coordinator.stopFromUi(it) }
+        if (serviceMode.isChecked) {
+            cycle.stopFromVisibleUi(this)
+        } else coordinator.snapshot().generation?.let { coordinator.stopFromUi(it) }
         render()
     }
 
     private fun render() {
+        if (serviceMode.isChecked) {
+            val snapshot = cycle.snapshot()
+            val idle = !snapshot.busy && snapshot.phase == "OFF"
+            serviceMode.isEnabled = !snapshot.busy
+            input.isEnabled = idle
+            output.isEnabled = idle
+            refresh.isEnabled = idle
+            start.isEnabled = idle && inputs.isNotEmpty() && outputs.isNotEmpty()
+            stop.isEnabled = snapshot.busy
+            if (snapshot.busy) admissionMessage = null
+            if (!snapshot.busy) serviceSession = null
+            status.setText(admissionMessage ?: when {
+                snapshot.phase == "ERROR" -> R.string.wake_unknown
+                snapshot.busy -> R.string.wake_listening
+                inputs.isEmpty() || outputs.isEmpty() -> R.string.wake_no_headset
+                else -> R.string.wake_off
+            })
+            return
+        }
         val snapshot = coordinator.snapshot()
+        serviceMode.isEnabled = snapshot.phase == WakeServiceSessionPolicy.Phase.OFF
         val idle = snapshot.phase == WakeServiceSessionPolicy.Phase.OFF
         input.isEnabled = idle
         output.isEnabled = idle
