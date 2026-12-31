@@ -18,10 +18,17 @@ import com.samantha.core.RouteFamily
 import com.samantha.core.RouteRole
 import com.samantha.core.WakeServiceSessionPolicy as Policy
 
+/** Raw catalog/mode observations only; never an ownership or readiness authority. */
+internal interface ServiceVoiceRawAudioSource {
+    fun routes(): RouteEnumeration
+    fun mode(): Int?
+}
+
 /** Install once in Application.onCreate before Activity callbacks. No listening is started here. */
 internal class AndroidServiceVoicePlatformPort(
     context: Context,
     private val serviceClock: () -> Long = SystemClock::elapsedRealtime,
+    private val serviceAudio: ServiceVoiceRawAudioSource? = null,
 ) : ServiceVoicePlatformPort {
     private val application = context.applicationContext as Application
     private val wake = AndroidWakePlatformPort(application)
@@ -104,7 +111,7 @@ internal class AndroidServiceVoicePlatformPort(
             val notificationAccess = if (notifications?.areNotificationsEnabled() == true && channel != null &&
                 channel.importance != NotificationManager.IMPORTANCE_NONE)
                 Policy.Notifications.READY else Policy.Notifications.MISSING
-            val ports = wake.routes()
+            val ports = if (serviceAudio == null) wake.routes() else serviceAudio.routes()
             val selection = context.selection
             if (ports.inputs.size > 128 || ports.outputs.size > 128 ||
                 ports.inputs.any { it.role != RouteRole.INPUT } || ports.outputs.any { it.role != RouteRole.OUTPUT } ||
@@ -113,7 +120,8 @@ internal class AndroidServiceVoicePlatformPort(
                 selection.input.family == RouteFamily.OTHER || selection.output.family == RouteFamily.OTHER ||
                 !ports.inputs.contains(selection.input) || !ports.outputs.contains(selection.output))
                 return unavailableServiceFacts()
-            val rawMode = application.getSystemService(AudioManager::class.java)?.mode
+            val rawMode = if (serviceAudio == null) application.getSystemService(AudioManager::class.java)?.mode
+                else serviceAudio.mode()
             val stillForeground = activity != null && !activity.isFinishing && !activity.isDestroyed &&
                 activity.hasWindowFocus() && synchronized(monitor) { resumed.singleOrNull() === activity }
             if (!serviceBindingCurrent(context, observation)) return unavailableServiceFacts()
