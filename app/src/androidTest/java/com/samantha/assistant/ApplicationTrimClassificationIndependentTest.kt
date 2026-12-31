@@ -41,7 +41,7 @@ class ApplicationTrimClassificationIndependentTest {
         val i = InstrumentationRegistry.getInstrumentation(); val context = i.targetContext
         for ((level, stops) in cases) {
             assertFalse(AudioRuntime.isBusy()); assertFalse(InferenceRuntime.isBusy())
-            val cold = Instrumentation.newApplication(TrimColdTestApplication::class.java, context)
+            val cold = Instrumentation.newApplication(TrimColdTestApplication::class.java, context) as TrimColdTestApplication
             val engine = HeldEngine()
             val dir = File(context.noBackupFilesDir, "trim-independent-${UUID.randomUUID()}")
             check(dir.mkdir())
