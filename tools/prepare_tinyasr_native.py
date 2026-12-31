@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from contextvars import ContextVar, Token
+from functools import wraps
 import gzip
 import hashlib
 import json
@@ -24,7 +26,7 @@ import subprocess
 import tarfile
 import threading
 import time
-from typing import Any, Callable, Protocol, cast
+from typing import Any, Callable, ParamSpec, Protocol, TypeVar, cast
 from urllib.parse import urlsplit
 import zipfile
 
@@ -66,9 +68,145 @@ MEASUREMENT = ".samantha-tinyasr-measurement-v1"
 CHUNK = 65536
 
 
-def need(ok: bool, message: str) -> None:
+# Closed reporting metadata only; operation predicates and exception objects stay intact.
+_DIAGNOSTIC_STAGES = {"UNSCOPED", "SOURCE_TREE", "NDK_PREPARATION", "PRE_CARGO"}
+_DIAGNOSTIC_CODES = {
+    "SOURCE_INVENTORY_PIN": "SOURCE_TREE",
+    "SOURCE_FILE_COUNT": "SOURCE_TREE",
+    "NDK_REVISION": "NDK_PREPARATION",
+    "AMBIENT_CARGO_CONFIG": "PRE_CARGO",
+}
+_DIAGNOSTIC_TYPES = {
+    "TimeoutError",
+    "OSError",
+    "ValueError",
+    "RuntimeError",
+    "OtherError",
+}
+_STAGE: ContextVar[str] = ContextVar("tinyasr_diagnostic_stage", default="UNSCOPED")
+_FAILURE: ContextVar[tuple[BaseException, dict[str, Any]] | None] = ContextVar(
+    "tinyasr_diagnostic_failure", default=None
+)
+_Params = ParamSpec("_Params")
+_Return = TypeVar("_Return")
+
+
+def diagnostic_type(error: BaseException) -> str:
+    try:
+        for category in (TimeoutError, OSError, ValueError, RuntimeError):
+            if isinstance(error, category):
+                return category.__name__
+    except BaseException:
+        return "OtherError"
+    return "OtherError"
+
+
+def valid_diagnostic(value: Any, stage: str | None = None) -> bool:
+    if type(value) is not dict or set(value) != {"version", "stage", "code", "type"}:
+        return False
+    if type(value["version"]) is not int or value["version"] != 1:
+        return False
+    if any(type(value[key]) is not str for key in ("stage", "code", "type")):
+        return False
+    if (
+        value["stage"] not in _DIAGNOSTIC_STAGES
+        or value["type"] not in _DIAGNOSTIC_TYPES
+    ):
+        return False
+    if stage is not None and value["stage"] != stage:
+        return False
+    return bool(
+        value["code"] == "UNCLASSIFIED"
+        or (
+            _DIAGNOSTIC_CODES.get(value["code"]) == value["stage"]
+            and value["type"] == "ValueError"
+        )
+    )
+
+
+def error_diagnostic(error: BaseException) -> dict[str, Any]:
+    saved = _FAILURE.get()
+    if saved is not None and saved[0] is error and valid_diagnostic(saved[1]):
+        return dict(saved[1])
+    return {
+        "version": 1,
+        "stage": _STAGE.get(),
+        "code": "UNCLASSIFIED",
+        "type": diagnostic_type(error),
+    }
+
+
+def remember_failure(
+    error: BaseException,
+    code: str = "UNCLASSIFIED",
+    diagnostic: dict[str, Any] | None = None,
+) -> None:
+    # Never invoke arbitrary exception attribute hooks, nor mask the primary object.
+    try:
+        saved = _FAILURE.get()
+        if saved is not None and saved[0] is error:
+            return
+        value = diagnostic if diagnostic is not None else error_diagnostic(error)
+        if (
+            diagnostic is None
+            and _DIAGNOSTIC_CODES.get(code) == value["stage"]
+            and value["type"] == "ValueError"
+        ):
+            value["code"] = code
+        if valid_diagnostic(value):
+            _FAILURE.set((error, dict(value)))
+    except BaseException:
+        return
+
+
+class DiagnosticScope:
+    def __init__(self, stage: str) -> None:
+        self.stage = stage if stage in _DIAGNOSTIC_STAGES else "UNSCOPED"
+        self.token: Token[str] | None = None
+
+    def __enter__(self) -> None:
+        self.token = _STAGE.set(self.stage)
+
+    def __exit__(
+        self, kind: object, error: BaseException | None, trace: object
+    ) -> None:
+        try:
+            if error is not None:
+                remember_failure(error)
+        finally:
+            if self.token is not None:
+                _STAGE.reset(self.token)
+
+
+def diagnostic_stage(
+    stage: str,
+) -> Callable[[Callable[_Params, _Return]], Callable[_Params, _Return]]:
+    def decorate(action: Callable[_Params, _Return]) -> Callable[_Params, _Return]:
+        @wraps(action)
+        def scoped(*args: _Params.args, **kwargs: _Params.kwargs) -> _Return:
+            with DiagnosticScope(stage):
+                return action(*args, **kwargs)
+
+        return scoped
+
+    return decorate
+
+
+def safe_secondary_note(
+    primary: BaseException, prefix: str, secondary: BaseException
+) -> None:
+    try:
+        BaseException.add_note(primary, prefix + diagnostic_type(secondary))
+    except BaseException:
+        return
+
+
+def need(ok: bool, message: str, *, diagnostic_code: str | None = None) -> None:
     if not ok:
-        raise ValueError(message)
+        error = ValueError(message)
+        if diagnostic_code is not None:
+            remember_failure(error, diagnostic_code)
+        raise error
 
 
 def canon(value: Any) -> bytes:
@@ -467,6 +605,7 @@ def bounded_operation(
     """
     if threading.current_thread() is not threading.main_thread():
         raise ValueError("Operation worker requires main thread")
+    stage = _STAGE.get()
     read_fd, write_fd = os.pipe()
     deadline = time.monotonic() + seconds
     pid = os.fork()
@@ -477,10 +616,12 @@ def bounded_operation(
             try:
                 payload = {"ok": True, "result": action()}
             except BaseException as error:
+                diagnostic = error_diagnostic(error)
                 payload = {
                     "ok": False,
-                    "errorType": type(error).__name__,
+                    "errorType": diagnostic["type"],
                     "message": "redacted",
+                    "diagnostic": diagnostic,
                 }
             encoded = json.dumps(payload).encode()
             if len(encoded) > 1048576:
@@ -516,11 +657,37 @@ def bounded_operation(
                 if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
                     raise RuntimeError("Operation worker failed")
                 result = json.loads(raw)
-                if result.get("ok") is not True:
-                    raise ValueError(
-                        "Operation refused: " + result.get("errorType", "UNKNOWN")
-                    )
-                return result["result"]
+                if (
+                    type(result) is dict
+                    and set(result) == {"ok", "result"}
+                    and result["ok"] is True
+                ):
+                    return result["result"]
+                valid = (
+                    type(result) is dict
+                    and set(result) == {"ok", "errorType", "message", "diagnostic"}
+                    and result["ok"] is False
+                    and result["message"] == "redacted"
+                    and valid_diagnostic(result["diagnostic"], stage)
+                    and result["errorType"] == result["diagnostic"]["type"]
+                )
+                diagnostic = (
+                    result["diagnostic"]
+                    if valid
+                    else {
+                        "version": 1,
+                        "stage": stage,
+                        "code": "UNCLASSIFIED",
+                        "type": "ValueError",
+                    }
+                )
+                wrapper_error = ValueError(
+                    "Operation refused: " + diagnostic["type"]
+                    if valid
+                    else "Invalid operation receipt"
+                )
+                remember_failure(wrapper_error, diagnostic=diagnostic)
+                raise wrapper_error
             time.sleep(0.005)
         raise TimeoutError("Absolute worker completion deadline")
     finally:
@@ -1278,6 +1445,7 @@ def installed_toolchain(
     return prefix
 
 
+@diagnostic_stage("SOURCE_TREE")
 def source_tree(
     repo: Path, c: dict[str, Any], cache: Path, limits: dict[str, Any], budget: Deadline
 ) -> Path:
@@ -1294,6 +1462,7 @@ def source_tree(
         checksum(repo / source["manifest"], deadline=budget)
         == source["manifestSha256"],
         "Source inventory pin",
+        diagnostic_code="SOURCE_INVENTORY_PIN",
     )
     verify_file(
         repo / source["lock"],
@@ -1305,7 +1474,7 @@ def source_tree(
     )
     manifest = read_json(repo / source["manifest"])
     files = manifest["files"]
-    need(len(files) == 24, "Exact24 source files")
+    need(len(files) == 24, "Exact24 source files", diagnostic_code="SOURCE_FILE_COUNT")
     base = "tinyasr-" + ENGINE
     tree = cache / "source" / base
     if not tree.exists():
@@ -1370,10 +1539,12 @@ def ndk_closure(root: Path, host: str, budget: Deadline) -> list[dict[str, Any]]
         )
         is not None,
         "NDK revision mismatch",
+        diagnostic_code="NDK_REVISION",
     )
     return result
 
 
+@diagnostic_stage("NDK_PREPARATION")
 def installed_ndk(
     c: dict[str, Any],
     native: dict[str, Any],
@@ -1488,27 +1659,30 @@ def build(
     ndk, ndk_files = installed_ndk(
         c, native, host, sdk, cache, measurement, limits, budget
     )
-    for name in ["target", "logs", "cargo-home", "tmp"]:
-        (cache / name).mkdir(mode=0o700, exist_ok=True)
-    for ancestor in (source, *source.parents):
-        need(
-            not (ancestor / ".cargo/config").exists()
-            and not (ancestor / ".cargo/config.toml").exists(),
-            "Ambient ancestor Cargo configuration refused",
+    with DiagnosticScope("PRE_CARGO"):
+        for name in ["target", "logs", "cargo-home", "tmp"]:
+            (cache / name).mkdir(mode=0o700, exist_ok=True)
+        for ancestor in (source, *source.parents):
+            need(
+                not (ancestor / ".cargo/config").exists()
+                and not (ancestor / ".cargo/config.toml").exists(),
+                "Ambient ancestor Cargo configuration refused",
+                diagnostic_code="AMBIENT_CARGO_CONFIG",
+            )
+        before = snapshot(source, limits["maxDiskBytes"], budget)
+        archive_rows = {}
+        inspections = {}
+        tools = (
+            ndk
+            / "toolchains/llvm/prebuilt"
+            / c["hosts"][host]["ndk"]["hostDirectory"]
+            / "bin"
         )
-    before = snapshot(source, limits["maxDiskBytes"], budget)
-    archive_rows = {}
-    inspections = {}
-    tools = (
-        ndk
-        / "toolchains/llvm/prebuilt"
-        / c["hosts"][host]["ndk"]["hostDirectory"]
-        / "bin"
-    )
     for index, (abi, target) in enumerate(
         zip(("arm64-v8a", "x86_64"), PROFILE["targets"], strict=True)
     ):
-        env = clean_env(prefix, ndk, cache, target)
+        with DiagnosticScope("PRE_CARGO" if index == 0 else "UNSCOPED"):
+            env = clean_env(prefix, ndk, cache, target)
         args = [
             str(prefix / "bin/cargo"),
             "build",
@@ -1792,20 +1966,20 @@ def prepare(
         return result
     except BaseException as error:
         primary = error
+        remember_failure(error)
         try:
             write_json(
                 cache / ("failure-" + action + ".json"),
                 {
                     "version": 1,
                     "phase": action,
-                    "errorType": type(error).__name__,
+                    "errorType": diagnostic_type(error),
                     "status": "FAILED_OR_UNKNOWN_NO_RETRY",
+                    "diagnostic": error_diagnostic(error),
                 },
             )
         except BaseException as receipt_error:
-            error.add_note(
-                "Failure receipt unavailable: " + type(receipt_error).__name__
-            )
+            safe_secondary_note(error, "Failure receipt unavailable: ", receipt_error)
         raise
     finally:
         try:
@@ -1820,7 +1994,7 @@ def prepare(
         except BaseException as secondary:
             if primary is None:
                 raise
-            primary.add_note("Owned lock cleanup failed: " + type(secondary).__name__)
+            safe_secondary_note(primary, "Owned lock cleanup failed: ", secondary)
 
 
 def main() -> int:
@@ -1859,9 +2033,16 @@ def main() -> int:
         print(json.dumps(result, sort_keys=True))
         return 0
     except (OSError, ValueError, RuntimeError, TimeoutError) as error:
+        diagnostic = error_diagnostic(error)
         print(
             "TinyASR preparation refused: "
-            + type(error).__name__
+            + diagnostic_type(error)
+            + "; stage="
+            + diagnostic["stage"]
+            + "; code="
+            + diagnostic["code"]
+            + "; type="
+            + diagnostic["type"]
             + "; no retry or repair",
             file=__import__("sys").stderr,
         )
