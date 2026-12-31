@@ -149,8 +149,33 @@ internal class WakeAssemblyFixture {
         check(FullSpeechEnvironment.factory == null && FullSpeechEnvironment.headsetReader == null)
         check(FullSpeechEnvironment.permissionReader == null && FullSpeechEnvironment.unlockedReader == null)
         originalDecoder = DictationCoordinator.decoder
-        DictationCoordinator.decoder = DictationCoordinator.Decoder { _, pcm, cancelled ->
+        DictationCoordinator.decoder = object : DictationCoordinator.Decoder, DictationObservedDecoderFactory {
+            private val invocationOrdinals = AtomicInteger()
+            private val before = CopyOnWriteArrayList<Pair<Int, DictationNativeSnapshot>>()
+            private val after = CopyOnWriteArrayList<Pair<Int, DictationNativeSnapshot>>()
+        override fun recognize(context: android.content.Context, pcm: com.samantha.core.CapturedPcm,
+            cancelled: () -> Boolean): String = run {
             check(!cancelled()); check(pcm.bytes.isNotEmpty()); decodes.incrementAndGet(); command
+        }
+        override fun create(port: DictationNativeOperationPort): DictationCoordinator.Decoder {
+            val source = this // This exact scoped source-audited body; not an arbitrary delegate.
+            return DictationCoordinator.Decoder { context, pcm, cancelled ->
+                val ordinal = invocationOrdinals.incrementAndGet()
+                before.add(ordinal to port.snapshot())
+                var primary: Throwable? = null
+                try { source.recognize(context, pcm, cancelled) }
+                catch (failure: Throwable) { primary = failure; throw failure }
+                finally {
+                    try { after.add(ordinal to port.snapshot()) }
+                    catch (failure: Throwable) {
+                        val original = primary
+                        if (original == null) throw failure
+                        if (original !== failure) try { original.addSuppressed(failure) }
+                        catch (_: Throwable) { /* Observation must not replace the original body failure. */ }
+                    }
+                }
+            }
+        }
         }
         FullSpeechEnvironment.factory = fullFactory
         FullSpeechEnvironment.headsetReader = catalog
