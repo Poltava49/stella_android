@@ -2,6 +2,12 @@ package com.samantha.core
 
 import kotlin.math.sqrt
 
+/** Immutable data from the actual owner; reading never samples time or advances state. */
+sealed interface AudioSessionTiming {
+    val state: AudioSession.State
+    val startedAtMs: Long
+}
+
 /** Transitions use monotonic milliseconds supplied by the platform. */
 class AudioSession(private val clock: () -> Long) {
     enum class State { Idle, Connecting, Capturing, Error }
@@ -13,6 +19,14 @@ class AudioSession(private val clock: () -> Long) {
     var error: String? = null
         private set
     private var startedAt = 0L
+
+    private class Timing(
+        override val state: State,
+        override val startedAtMs: Long,
+    ) : AudioSessionTiming
+
+    /** Read on the same serialized owner lane as this session's existing operations. */
+    fun timing(): AudioSessionTiming = Timing(state, startedAt)
 
     fun start(permissionsGranted: Boolean, deviceId: Int?, availableIds: Set<Int>) {
         if (state == State.Connecting || state == State.Capturing) return
