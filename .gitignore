@@ -20,3 +20,7 @@ build/
 
 .llm-cache/
 .cxx/
+
+# External TinyASR local inputs; binaries and payloads are never source.
+.native/tinyasr/
+.tinyasr-cache/

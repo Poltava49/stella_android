@@ -52,3 +52,63 @@ tasks.named("preBuild") { dependsOn(prepareLlmAssets) }
 tasks.configureEach {
     if (name.startsWith("configureCMake")) dependsOn(prepareLlmAssets)
 }
+
+// Local, separately prepared inputs only. These tasks never install Rust or fetch payloads.
+val tinyAsrNativeRoot = providers.gradleProperty("tinyAsrNativeRoot")
+    .map { rootProject.file(it) }.orElse(rootProject.file(".native/tinyasr"))
+val tinyAsrInputDir = providers.gradleProperty("tinyAsrInputDir")
+    .map { rootProject.file(it) }.orElse(rootProject.file(".tinyasr-cache/pair"))
+val tinyAsrNativeReceipt = layout.buildDirectory.file("generated/tinyasrVerification/native.json")
+val verifyTinyAsrNativeInputs by tasks.registering(Exec::class) {
+    workingDir(rootProject.projectDir)
+    inputs.file(rootProject.file("config/tinyasr/native-inputs.json"))
+    inputs.file(rootProject.file("tools/verify_tinyasr_inputs.py"))
+    inputs.file(rootProject.file("tools/prepare_tinyasr_assets.py"))
+    inputs.file(file("src/main/cpp/tinyasr/tinyasr.h"))
+    inputs.dir(tinyAsrNativeRoot)
+    outputs.file(tinyAsrNativeReceipt)
+    outputs.upToDateWhen { false }
+    doFirst {
+        commandLine("python3", "-m", "tools.verify_tinyasr_inputs", "native",
+            "--config", rootProject.file("config/tinyasr/native-inputs.json"),
+            "--root", tinyAsrNativeRoot.get(),
+            "--ndk", android.sdkDirectory.resolve("ndk/28.2.13676358"),
+            "--jni-header", file("src/main/cpp/tinyasr/tinyasr.h"),
+            "--receipt", tinyAsrNativeReceipt.get().asFile)
+    }
+}
+val packageTinyAsrAssets by tasks.registering(Exec::class) {
+    workingDir(rootProject.projectDir)
+    inputs.file(rootProject.file("config/tinyasr/model-manifest.json"))
+    inputs.file(rootProject.file("tools/verify_tinyasr_inputs.py"))
+    inputs.file(rootProject.file("tools/prepare_tinyasr_assets.py"))
+    inputs.dir(rootProject.file("licenses/tinyasr"))
+    inputs.dir(tinyAsrInputDir)
+    // Only the verified publisher creates its owned pair; Gradle must not pre-create it.
+    outputs.file(layout.buildDirectory.file("generated/tinyasrVerification/assets.json"))
+    outputs.upToDateWhen { false }
+    doFirst {
+        commandLine("python3", "-m", "tools.verify_tinyasr_inputs", "assets",
+            "--manifest", rootProject.file("config/tinyasr/model-manifest.json"),
+            "--inputs", tinyAsrInputDir.get(), "--notices", rootProject.file("licenses/tinyasr"),
+            "--output", layout.buildDirectory.dir("generated/tinyasrAssets").get().asFile,
+            "--receipt", layout.buildDirectory.file("generated/tinyasrVerification/assets.json").get().asFile)
+    }
+}
+android {
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/tinyasrAssets"))
+    // Explicit AAPT defaults except the .* glob: retain the verified ownership marker.
+    androidResources.ignoreAssetsPatterns.clear()
+    androidResources.ignoreAssetsPatterns += listOf(
+        "!.svn", "!.git", "!.ds_store", "!*.scc", "<dir>_*", "!CVS",
+        "!thumbs.db", "!picasa.ini", "!*~")
+    defaultConfig.externalNativeBuild.cmake.arguments += listOf(
+        "-DSAMANTHA_TINYASR_ROOT=${tinyAsrNativeRoot.get().absolutePath}",
+        "-DSAMANTHA_TINYASR_INPUTS=${rootProject.file("config/tinyasr/native-inputs.json").absolutePath}",
+        "-DSAMANTHA_TINYASR_RECEIPT=${tinyAsrNativeReceipt.get().asFile.absolutePath}")
+}
+tasks.named("preBuild") { dependsOn(packageTinyAsrAssets, verifyTinyAsrNativeInputs) }
+tasks.configureEach {
+    if (name.startsWith("configureCMake")) dependsOn(verifyTinyAsrNativeInputs)
+    if (name.startsWith("merge") && name.endsWith("Assets")) dependsOn(packageTinyAsrAssets)
+}
