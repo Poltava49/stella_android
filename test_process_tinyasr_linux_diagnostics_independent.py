@@ -342,19 +342,60 @@ class LinuxDiagnosticIndependentTest(unittest.TestCase):
                 toy, sdk, cache, output, protocol = self.fixture(
                     "unknown-" + str(index)
                 )
-                with patch.object(subject, "source_tree", side_effect=error):
-                    receipt = self.run_failure(
-                        toy,
-                        sdk,
-                        cache,
-                        output,
-                        protocol,
-                        {},
-                        str(error),
-                        expected_type=type(error),
-                        outer_type=safe_type,
+                if safe_type == "OtherError":
+                    # Observe the real child->parent envelope without changing its bytes.
+                    wire = self.root / "unknown-worker-wire.json"
+                    actual_write = subject.os.write
+
+                    def raise_unknown() -> Any:
+                        raise error
+
+                    def observe_write(fd: int, raw: bytes) -> int:
+                        with wire.open("ab") as stream:
+                            stream.write(raw)
+                        return actual_write(fd, raw)
+
+                    def worker(*args: Any, **kwargs: Any) -> Any:
+                        with patch.object(
+                            subject.os, "write", side_effect=observe_write
+                        ):
+                            return subject.bounded_operation(raise_unknown, 1, 0.1)
+
+                    with patch.object(subject, "source_tree", side_effect=worker):
+                        receipt = self.run_failure(
+                            toy,
+                            sdk,
+                            cache,
+                            output,
+                            protocol,
+                            {},
+                            None,
+                            expected_type=ValueError,
+                            outer_type="ValueError",
+                        )
+                    envelope = json.loads(wire.read_bytes())
+                    self.assertEqual(
+                        {"ok", "errorType", "message", "diagnostic"}, set(envelope)
                     )
-                self.assertIs(error, self.last_failure)
+                    self.assertIs(False, envelope["ok"])
+                    self.assertEqual("OtherError", envelope["errorType"])
+                    self.assertEqual("redacted", envelope["message"])
+                    self.assertNotIn("PRIVATE_", wire.read_text())
+                    self.assertNotIn(str(self.root), wire.read_text())
+                else:
+                    with patch.object(subject, "source_tree", side_effect=error):
+                        receipt = self.run_failure(
+                            toy,
+                            sdk,
+                            cache,
+                            output,
+                            protocol,
+                            {},
+                            str(error),
+                            expected_type=type(error),
+                            outer_type=safe_type,
+                        )
+                    self.assertIs(error, self.last_failure)
                 self.assertEqual(
                     {
                         "version": 1,
