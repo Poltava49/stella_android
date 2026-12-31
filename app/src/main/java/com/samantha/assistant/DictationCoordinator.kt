@@ -153,12 +153,20 @@ internal object DictationCoordinator {
         it.token == token && it.snapshot.phase !in terminal
     }
 
+    private fun observeStop(session: DictationSession) {
+        val op = synchronized(this) {
+            nativeOperation?.takeIf { it.binding.session === session && !it.finished }
+        } ?: return
+        op.supervisor.observePendingStop(op.binding, DictationNativeStop.CANCEL)
+    }
+
     fun discard(session: DictationSession, traceReason: VoiceAdmissionReason? = null) {
+        var failure: Throwable? = null
+        try { observeStop(session) } catch (error: Throwable) { failure = error }
         val effects = synchronized(this) {
             deliveries.remove(session)?.clear()
             val held = publications.remove(session)
             val op = nativeOperation?.takeIf { it.binding.session === session }
-            op?.binding?.fence?.revoke()
             if (traceReason != null) observeCancellation(session, traceReason)
             if (candidate === session) {
                 candidate = null; candidateOwner = null; clearObservation(session)
@@ -169,16 +177,16 @@ internal object DictationCoordinator {
             }
             held to op
         }
-        var failure: Throwable? = null
+        // Original fact/anchor adoption precedes potentially blocking publication callbacks.
+        effects.second?.let { op ->
+            val registration = synchronized(this) { op.registration }
+            if (registration != null) try { op.supervisor.stop(registration, DictationNativeStop.CANCEL) }
+            catch (error: Throwable) { failure = retain(failure, error) }
+        }
         effects.first?.let { held ->
             try { held.gate.authority.revokePublication(held.publication) }
             catch (error: Throwable) { failure = retain(failure, error) }
             try { held.gate.authority.closePublication(held.publication) }
-            catch (error: Throwable) { failure = retain(failure, error) }
-        }
-        effects.second?.let { op ->
-            val registration = synchronized(this) { op.registration }
-            if (registration != null) try { op.supervisor.stop(registration, DictationNativeStop.CANCEL) }
             catch (error: Throwable) { failure = retain(failure, error) }
         }
         try { releaseIfSettled() } catch (error: Throwable) { failure = retain(failure, error) }
@@ -228,6 +236,16 @@ internal object DictationCoordinator {
             catch (error: Throwable) { failure = retain(failure, error) }
         } finally { synchronized(this) { if (admission === held) admission = null } }
         failure?.let { throw it }
+    }
+
+    @Synchronized
+    internal fun matchesPendingNativeOperation(binding: DictationNativeBinding,
+        supervisor: DictationNativeSupervisor): Boolean {
+        val op = nativeOperation ?: return false
+        return op.binding === binding && op.supervisor === supervisor && !op.finished &&
+            admission === op.held && current === binding.session && owner == binding.owner &&
+            binding.token == binding.session.token && binding.gate === op.held.gate &&
+            binding.lease === op.held.lease && binding.publication === op.held.publication
     }
 
     @Synchronized
@@ -281,15 +299,24 @@ internal object DictationCoordinator {
     }
 
     fun cancel(session: DictationSession, traceReason: VoiceAdmissionReason = VoiceAdmissionReason.EXTERNAL_CANCEL) {
-        val changed = session.cancel(session.token)
-        discard(session, if (changed) traceReason else null)
-        AudioDiagnosticService.cancelDictation(session.token)
+        var failure: Throwable? = null
+        try { observeStop(session) } catch (error: Throwable) { failure = error }
+        var changed = false
+        try { changed = session.cancel(session.token) } catch (error: Throwable) { failure = retain(failure, error) }
+        try { discard(session, if (changed) traceReason else null) }
+        catch (error: Throwable) { failure = retain(failure, error) }
+        try { AudioDiagnosticService.cancelDictation(session.token) }
+        catch (error: Throwable) { failure = retain(failure, error) }
+        failure?.let { throw it }
     }
 
     fun reject(token: Long, error: DictationError) {
         val session = synchronized(this) { current?.takeIf { it.token == token } } ?: return
-        session.fail(token, error)
-        discard(session)
+        var failure: Throwable? = null
+        try { observeStop(session) } catch (caught: Throwable) { failure = caught }
+        try { session.fail(token, error) } catch (caught: Throwable) { failure = retain(failure, caught) }
+        try { discard(session) } catch (caught: Throwable) { failure = retain(failure, caught) }
+        failure?.let { throw it }
     }
 
     fun decode(context: Context, session: DictationSession, pcm: CapturedPcm) {

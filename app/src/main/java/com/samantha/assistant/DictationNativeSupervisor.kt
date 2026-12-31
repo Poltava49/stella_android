@@ -36,6 +36,58 @@ internal class DictationNativeFence {
     private val stopped = AtomicBoolean(false)
     val revoked: Boolean get() = stopped.get()
     fun revoke() { stopped.set(true) }
+
+    internal interface StopObservation {
+        val reason: DictationNativeStop
+        val at: Long?
+        val failure: Throwable?
+    }
+    private class FirstStop(val issuer: Any, val binding: DictationNativeBinding,
+        override val reason: DictationNativeStop, override val at: Long?,
+        override val failure: Throwable?) : StopObservation
+    private var firstStop: FirstStop? = null
+    private var clockIssuer: Any? = null
+    private var clockBinding: DictationNativeBinding? = null
+    private var lastClock: Long? = null
+
+    @Synchronized
+    internal fun observation(issuer: Any, binding: DictationNativeBinding): StopObservation? =
+        firstStop?.takeIf { it.issuer === issuer && it.binding === binding }
+
+    /** Called under supervisor clock serialization; clock itself holds no fence/record monitor. */
+    internal fun observeStop(issuer: Any, binding: DictationNativeBinding, reason: DictationNativeStop,
+        clock: () -> Long): StopObservation {
+        observation(issuer, binding)?.let { return it }
+        var at: Long? = null
+        var failure: Throwable? = null
+        try {
+            val now = clock()
+            observeClock(issuer, binding, now)
+            val anchor = if (reason == DictationNativeStop.TIMEOUT) binding.decodeDeadlineMillis else now
+            check(anchor >= 0 && anchor <= Long.MAX_VALUE - 5000L) { "Dictation stop deadline overflow" }
+            at = now
+        } catch (error: Throwable) { failure = error }
+        return synchronized(this) {
+            val previous = firstStop
+            if (previous != null) {
+                check(previous.issuer === issuer && previous.binding === binding)
+                previous
+            } else FirstStop(issuer, binding, reason, at, failure).also {
+                firstStop = it
+                stopped.set(true)
+            }
+        }
+    }
+
+    @Synchronized
+    internal fun observeClock(issuer: Any, binding: DictationNativeBinding, now: Long) {
+        check((clockIssuer == null || clockIssuer === issuer) &&
+            (clockBinding == null || clockBinding === binding)) { "Foreign dictation clock" }
+        check(now >= 0 && (lastClock == null || now >= checkNotNull(lastClock))) { "Invalid dictation clock" }
+        clockIssuer = issuer
+        clockBinding = binding
+        lastClock = now
+    }
 }
 
 internal data class DictationNativeBinding(
@@ -108,6 +160,7 @@ internal class DictationNativeSupervisor(
         var decodeExit: Long? = null
         var cleanupAnchor: Long? = null
         var stop: DictationNativeStop? = null
+        var pendingStopAdopted = false
         var unknown = false
         var settling = false
         var finalizerActive = false
@@ -126,14 +179,17 @@ internal class DictationNativeSupervisor(
         r.registration = registration
         // ROOT associates this exact immutable binding before calling register.
         if (!DictationCoordinator.matchesNativeOperation(registration, null) ||
-            binding.token != binding.session.token || binding.fence.revoked ||
+            binding.token != binding.session.token ||
+            (binding.fence.revoked && binding.fence.observation(this, binding) == null) ||
             binding.session.decodeDeadlineMillis != binding.decodeDeadlineMillis ||
             binding.session.snapshot.phase != com.samantha.core.DictationPhase.DECODING ||
             !binding.gate.canExecute(binding.lease) || binding.gate.publication(binding.lease) !== binding.publication) {
             throw java.util.concurrent.CancellationException("Foreign dictation binding")
         }
         r.admitted = true
+        adoptPendingStop(r)
         val now = fresh(r)
+        expire(r, now)
         if (now >= binding.decodeDeadlineMillis) stopAt(r, DictationNativeStop.TIMEOUT, binding.decodeDeadlineMillis)
         schedule(r)
         return registration
@@ -147,7 +203,11 @@ internal class DictationNativeSupervisor(
                 synchronized(r.lock) { r.worker = Thread.currentThread() }
                 var entryFailure: Throwable? = null
                 try {
-                    if (!entry(r, null)) stopAt(r, DictationNativeStop.ADMISSION_LOSS, fresh(r))
+                    if (!entry(r, null)) {
+                        val now = fresh(r)
+                        expire(r, now)
+                        stopAt(r, DictationNativeStop.ADMISSION_LOSS, now)
+                    }
                 } catch (failure: Throwable) { entryFailure = failure; failClosed(r, failure) }
                 // Always reach ROOT's own finally/wipe, even for a stale queued job.
                 // ROOT checks fence/current/session/lease BEFORE beginUse.
@@ -207,11 +267,31 @@ internal class DictationNativeSupervisor(
         }
     }
 
+    internal fun observePendingStop(binding: DictationNativeBinding, reason: DictationNativeStop) {
+        if (!DictationCoordinator.matchesPendingNativeOperation(binding, this)) return
+        val observation = synchronized(clockLock) {
+            if (!DictationCoordinator.matchesPendingNativeOperation(binding, this)) return
+            binding.fence.observeStop(this, binding, reason, nowMillis)
+        }
+        observation.failure?.let { throw it }
+    }
+
     fun stop(registration: DictationNativeRegistration, reason: DictationNativeStop): Boolean {
         val r = ownedOrNull(registration) ?: return false
         if (synchronized(r.lock) { r.stop != null || r.settleReturned }) return false
-        val now = fresh(r)
-        return stopAt(r, reason, if (reason == DictationNativeStop.TIMEOUT) r.binding.decodeDeadlineMillis else now)
+        try { observePendingStop(r.binding, reason) }
+        catch (failure: Throwable) {
+            try { adoptPendingStop(r) } catch (secondary: Throwable) { retain(failure, secondary) }
+            throw failure
+        }
+        val adopted = adoptPendingStop(r)
+        val observation = r.binding.fence.observation(this, r.binding)
+        val at = observation?.at
+        if (at != null) {
+            val now = synchronized(r.lock) { if (r.hasClock) maxOf(at, r.lastClock) else at }
+            expire(r, now)
+        }
+        return adopted
     }
 
     fun snapshot(registration: DictationNativeRegistration): DictationNativeSnapshot = observedSnapshot(own(registration))
@@ -309,6 +389,7 @@ internal class DictationNativeSupervisor(
     }
     private fun entry(r: Record, attempt: com.samantha.core.UseAttempt?): Boolean {
         try {
+        adoptPendingStop(r)
         if (r.binding.fence.revoked) return false
         val now = fresh(r)
         if (now >= r.binding.decodeDeadlineMillis) {
@@ -323,9 +404,11 @@ internal class DictationNativeSupervisor(
             } catch (failure: Throwable) { failClosed(r, failure); throw failure }
     }
     private fun fresh(r: Record): Long {
+        adoptPendingStop(r)
         try {
             return synchronized(clockLock) {
                 val now = nowMillis()
+                r.binding.fence.observeClock(this, r.binding, now)
                 synchronized(r.lock) {
                     check(now >= 0 && (!r.hasClock || now >= r.lastClock)) { "Invalid dictation clock" }
                     r.hasClock = true
@@ -335,6 +418,32 @@ internal class DictationNativeSupervisor(
             }
         } catch (failure: Throwable) { failClosed(r, failure); throw failure }
     }
+    private fun adoptPendingStop(r: Record): Boolean {
+        val observation = r.binding.fence.observation(this, r.binding) ?: return false
+        observation.failure?.let { failure ->
+            synchronized(r.lock) { if (r.controlFailure == null) r.controlFailure = failure }
+            // Permanent failed first observation: never substitute timestamp zero or current time.
+            if (r.admitted) {
+                if (uncertain(r)) quarantine(r, failure)
+                else revoke(r, observation.reason, failure)
+            }
+            throw failure
+        }
+        val original = if (observation.reason == DictationNativeStop.TIMEOUT)
+            r.binding.decodeDeadlineMillis else checkNotNull(observation.at)
+        val first = synchronized(r.lock) {
+            if (r.pendingStopAdopted) false else {
+                r.pendingStopAdopted = true
+                val existing = r.cleanupAnchor
+                r.cleanupAnchor = if (existing == null) original else minOf(existing, original)
+                if (r.stop == null) r.stop = observation.reason
+                true
+            }
+        }
+        if (first) revoke(r, observation.reason, null)
+        return first
+    }
+
     private fun anchor(r: Record, value: Long) = synchronized(r.lock) {
         if (r.cleanupAnchor == null) {
             check(value >= 0 && value <= Long.MAX_VALUE - CLEANUP_MILLIS) { "Dictation cleanup deadline overflow" }
@@ -342,6 +451,7 @@ internal class DictationNativeSupervisor(
         }
     }
     private fun stopAt(r: Record, reason: DictationNativeStop, value: Long): Boolean {
+        if (adoptPendingStop(r)) return true
         val first = synchronized(r.lock) {
             if (r.stop != null || r.settleReturned) false else { r.stop = reason; true }
         }
@@ -381,7 +491,9 @@ internal class DictationNativeSupervisor(
         synchronized(r.lock) { if (r.controlFailure == null) r.controlFailure = primary }
         if (!r.admitted) return
         val now = synchronized(r.lock) { if (r.hasClock) r.lastClock else 0L }
-        try { anchor(r, now) } catch (secondary: Throwable) { retain(primary, secondary) }
+        if (r.binding.fence.observation(this, r.binding)?.failure == null) {
+            try { anchor(r, now) } catch (secondary: Throwable) { retain(primary, secondary) }
+        }
         if (uncertain(r)) {
             try { quarantine(r, primary) } catch (secondary: Throwable) { retain(primary, secondary) }
         } else {
