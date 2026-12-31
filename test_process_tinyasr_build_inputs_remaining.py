@@ -30,9 +30,9 @@ PINS = {
     "tools/prepare_tinyasr_assets.py": "d82cd2e22ebdd7f5937c5597fa1cfff691d3e1e2feb18d9bad78549fa9aedf0d",
     "licenses/tinyasr/ENGINE-Apache-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "licenses/tinyasr/MODEL-Apache-2.0.txt": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
-    "licenses/tinyasr/NOTICE.md": "dd949beb7bc4ffbe4486d2b5776424a3a817cb2b91f74a895bd2d4b9b58889c8",
+    "licenses/tinyasr/NOTICE.md": "12c106e207a342b6de914e9723176c96015ffa134adccfbfeca99ef4b9f110f9",
     "licenses/tinyasr/Silero-MIT.txt": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
-    "licenses/tinyasr/provenance.json": "7942fb187ce5ff7de10d5636c459276163c74d028bf5fbf24f9d71c46529109d",
+    "licenses/tinyasr/provenance.json": "ae0857e62651f6229bd0aa03ec52f7f14643435f8705484f10e11fa5b495d1c4",
     "licenses/ASR-NOTICES.md": "caeb929a0f24f57925c58ea904d6c1fa00e2474c461dd62986c37b73a1aac0f3",
 }
 RAW = {
