@@ -497,7 +497,13 @@ class H2IdentityPublicationIndependentTest(unittest.TestCase):
             self.assertEqual(24, counts["final"])
             self.assertLessEqual(len(entries), 238)
             self.assertLessEqual(x["clock"].now, 1200)
-            self.assertEqual(18, len(x["c"].saved))
+            expected = {f"checkpoint-{i:03}.json" for i in range(18)} | {
+                "run.json",
+                "collection.json",
+            }
+            self.assertEqual(expected, set(x["c"].saved))
+            self.assertEqual(18, result["checkpoint_count"])
+            self.assertEqual(expected, set(result["files"]))
             for phase in ("identity", "publisher", "final"):
                 with self.assertRaises(h2_budget.BudgetRefusal):
                     x["c"].budget.reserve(phase, ["synthetic-forbidden-extra"])
