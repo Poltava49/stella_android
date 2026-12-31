@@ -8,6 +8,8 @@ internal class SummaryAccess private constructor(
     private val freshAllowed: (() -> Boolean)? = null,
 ) {
     @Volatile private var active = true
+    /** Pure owned revocation state; never invokes the lease or fresh external guard. */
+    internal val locallyActive: Boolean get() = active
     fun allowed(): Boolean = try { active && lease.isValid && (freshAllowed?.invoke() ?: true) } catch (_: RuntimeException) { false }
     fun revoke() { active = false }
     override fun toString() = "SummaryAccess"

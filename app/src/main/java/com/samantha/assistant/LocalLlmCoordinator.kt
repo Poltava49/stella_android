@@ -86,6 +86,7 @@ internal class LocalLlmCoordinator internal constructor(
         var phase = SummaryPhase.ACTIVE
         var cancelled = false
         var contentAllowed = true
+        var sourceRevoked = false
         var outputLimit = false
         var progressQueued = false
         var settlement: SummarySettlement? = null
@@ -284,8 +285,12 @@ internal class LocalLlmCoordinator internal constructor(
             request.progressQueued = true
             val current = checkNotNull(request.current)
             postSummaryPublication(current, request) {
+                val access = request.access
+                val allowed = access.allowed() // External source/route/Binder reads, outside lock.
                 val eligible = synchronized(lock) {
-                    summaryCurrentLocked(request) && request.phase != SummaryPhase.DELIVERED && request.phase != SummaryPhase.WITHDRAWN
+                    val bound = cacheSummaryAccessLocked(current, request, access, allowed)
+                    if (!summaryEpochMatchesLocked(request)) request.contentAllowed = false
+                    bound && request.phase != SummaryPhase.DELIVERED && request.phase != SummaryPhase.WITHDRAWN
                 }
                 if (eligible) try { request.listener(request.ticket, SummaryEvent.WithdrawalRequested) }
                 catch (_: RuntimeException) { /* Progress never consumes the settled-final latch. */ }
@@ -305,12 +310,35 @@ internal class LocalLlmCoordinator internal constructor(
             lastAcceptedJobByOwner[request.owner] === request.current
     private fun summaryEpochMatchesLocked(request: SummaryRequest): Boolean =
         request.epoch.global == cancellationEpoch && request.epoch.owner == ownerEpochs[request.owner]
+    /** Local identities and cached revocation only; no source predicate, clock or Binder call. */
+    private fun summaryBindingLocked(current: Job, request: SummaryRequest, access: SummaryAccess): Boolean =
+        current.owner == request.owner && request.current === current && current.summary === request &&
+            request.access === access && summaryCurrentLocked(request)
+    private fun cacheSummaryAccessLocked(current: Job, request: SummaryRequest,
+        access: SummaryAccess, allowed: Boolean): Boolean {
+        if (!summaryBindingLocked(current, request, access)) return false
+        if (!allowed || !access.locallyActive) request.sourceRevoked = true
+        return true
+    }
+    private fun summaryWorkAllowed(current: Job, request: SummaryRequest): Boolean {
+        val access = request.access
+        val allowed = access.allowed() // External facts first; never read under LocalLlm.lock.
+        return synchronized(lock) {
+            cacheSummaryAccessLocked(current, request, access, allowed) && job === current &&
+                request.phase == SummaryPhase.ACTIVE && summaryEpochMatchesLocked(request) &&
+                !request.sourceRevoked && access.locallyActive && request.contentAllowed &&
+                !request.cancelled && !current.cancelled.get() && inference.canExecute(current.lease)
+        }
+    }
+    private fun summaryFinalCurrentLocked(current: Job, request: SummaryRequest, access: SummaryAccess): Boolean =
+        summaryBindingLocked(current, request, access) && request.phase == SummaryPhase.SETTLED_UNDELIVERED &&
+            current.workerDone && current.pendingCloses == 0 && current.publicationSettled && request.settlement != null
     private fun summaryTerminalLocked(request: SummaryRequest): SummaryTerminal? {
         val settled = request.settlement ?: return SummaryTerminal.EngineFailure
         return when {
             !settled.cleanupSucceeded -> SummaryTerminal.CleanupUnknown
             request.outputLimit -> SummaryTerminal.OutputLimit
-            !summaryEpochMatchesLocked(request) || !request.access.allowed() -> SummaryTerminal.Withdrawn
+            !summaryEpochMatchesLocked(request) || request.sourceRevoked || !request.access.locallyActive -> SummaryTerminal.Withdrawn
             request.cancelled || !request.contentAllowed -> SummaryTerminal.Cancelled
             settled.result == Status.LIMIT -> SummaryTerminal.GenerationLimit
             settled.result == Status.OVERFLOW -> SummaryTerminal.ResourceLimit
@@ -320,10 +348,17 @@ internal class LocalLlmCoordinator internal constructor(
         }
     }
     private fun deliverSummary(request: SummaryRequest) {
+        // Called only inside RuntimePublicationLane's actual receipt attempt.
+        val current = synchronized(lock) {
+            request.current?.takeIf { summaryFinalCurrentLocked(it, request, request.access) }
+        } ?: return
+        val access = request.access
         var owned: ByteArray? = null
         try {
+            val allowedBeforeDecode = access.allowed() // External reads outside the policy lock.
             val preliminary = synchronized(lock) {
-                if (!summaryCurrentLocked(request) || request.phase != SummaryPhase.SETTLED_UNDELIVERED) return
+                if (!summaryFinalCurrentLocked(current, request, access) ||
+                    !cacheSummaryAccessLocked(current, request, access, allowedBeforeDecode)) return
                 owned = request.pendingBytes
                 request.pendingBytes = null
                 summaryTerminalLocked(request)
@@ -336,8 +371,10 @@ internal class LocalLlmCoordinator internal constructor(
                         .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(owned ?: ByteArray(0))).toString()
                 } catch (_: java.nio.charset.CharacterCodingException) { decodingFailed = true; null }
             }
+            val allowedBeforeFinish = access.allowed() // Recheck after decode, still outside lock.
             val terminal = synchronized(lock) {
-                if (!summaryCurrentLocked(request) || request.phase != SummaryPhase.SETTLED_UNDELIVERED) return
+                if (!summaryFinalCurrentLocked(current, request, access) ||
+                    !cacheSummaryAccessLocked(current, request, access, allowedBeforeFinish)) return
                 val final = summaryTerminalLocked(request) ?: when {
                     decodingFailed -> SummaryTerminal.EngineFailure
                     else -> SummaryTerminal.Generated(decoded ?: "")
@@ -346,14 +383,14 @@ internal class LocalLlmCoordinator internal constructor(
                 final
             }
             try { request.listener(request.ticket, SummaryEvent.Finished(terminal)) } catch (_: RuntimeException) {
-                // One settled delivery; no retry and no mutation of physical cleanup.
+                // Non-text Withdrawn remains a guarded final; it does not assert cleanup/OFF.
             }
         } finally { owned?.fill(0) }
     }
 
     private fun checkSummaryAccess(current: Job, request: SummaryRequest) {
         checkCancellation(current)
-        if (!request.access.allowed()) {
+        if (!summaryWorkAllowed(current, request)) {
             cancelSummary(request.owner, request.ticket)
             throw CancellationException()
         }
@@ -365,7 +402,7 @@ internal class LocalLlmCoordinator internal constructor(
         var primary: Throwable? = null
         try {
             checkSummaryAccess(current, request)
-            use(current) { store.verify { current.cancelled.get() || !inference.canExecute(current.lease) || !request.access.allowed() } }
+            use(current) { store.verify { !summaryWorkAllowed(current, request) } }
             checkSummaryAccess(current, request)
             engine = use(current) { engineFactory().also { engine = it; synchronized(lock) { current.engine = it } } }
             checkSummaryAccess(current, request)
@@ -381,11 +418,14 @@ internal class LocalLlmCoordinator internal constructor(
             val generateObservation = MemoryResourceProbe.generateBegin()
             val result = use(current) { checkNotNull(engine).generate(handle, prompt) { borrowed ->
                 try {
+                    val access = request.access
+                    val allowed = access.allowed() // External guard before accepting this borrowed prefix.
                     var cancel = false
                     synchronized(lock) {
-                        if (!current.cancelled.get() && inference.canExecute(current.lease) &&
-                            summaryCurrentLocked(request) && summaryEpochMatchesLocked(request) &&
-                            request.contentAllowed && request.access.allowed()) {
+                        if (cacheSummaryAccessLocked(current, request, access, allowed) && job === current &&
+                            request.phase == SummaryPhase.ACTIVE && summaryEpochMatchesLocked(request) &&
+                            !request.sourceRevoked && access.locallyActive && !request.cancelled &&
+                            !current.cancelled.get() && inference.canExecute(current.lease) && request.contentAllowed) {
                             if (borrowed.size > 4096) {
                                 request.outputLimit = true
                                 request.contentAllowed = false
