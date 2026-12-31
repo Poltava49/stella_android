@@ -27,6 +27,7 @@ class DictationSession(val token: Long, private val nowMillis: () -> Long) {
     private var phaseStartedAt = nowMillis()
     private var sampleCount = 0
     private var buffer: ByteArray? = ByteArray(MAX_PCM_BYTES)
+    private var captureReleaseReceipt: CapturedPcm? = null
 
     val snapshot: DictationSnapshot
         @Synchronized get() = DictationSnapshot(phase, error, stopCause, sampleCount)
@@ -37,6 +38,18 @@ class DictationSession(val token: Long, private val nowMillis: () -> Long) {
             try { Math.addExact(phaseStartedAt, DECODE_TIMEOUT_MILLIS) }
             catch (_: ArithmeticException) { null }
         }
+
+    /** Identity of the actual successful transfer; observing it never reads the clock. */
+    @Synchronized
+    fun matchesCaptureRelease(pcm: CapturedPcm): Boolean = captureReleaseReceipt === pcm
+
+    /** Release the receipt reference only; the transferred bytes remain decoder-owned. */
+    @Synchronized
+    fun dropCaptureReleaseReceipt(pcm: CapturedPcm): Boolean {
+        if (captureReleaseReceipt !== pcm) return false
+        captureReleaseReceipt = null
+        return true
+    }
 
     @Synchronized
     fun confirmRoute(requestToken: Long): Boolean {
@@ -104,6 +117,7 @@ class DictationSession(val token: Long, private val nowMillis: () -> Long) {
         buffer = null
         phase = DictationPhase.DECODING
         phaseStartedAt = now
+        captureReleaseReceipt = captured
         return captured
     }
 
@@ -121,6 +135,7 @@ class DictationSession(val token: Long, private val nowMillis: () -> Long) {
             return null
         }
         phase = DictationPhase.COMPLETED
+        captureReleaseReceipt = null
         return DictationProposal(text, CommandParser.parse(text), checkNotNull(stopCause))
     }
 
@@ -169,6 +184,7 @@ class DictationSession(val token: Long, private val nowMillis: () -> Long) {
     }
 
     private fun clearOwnedBuffer() {
+        captureReleaseReceipt = null
         buffer?.fill(0)
         buffer = null
     }
