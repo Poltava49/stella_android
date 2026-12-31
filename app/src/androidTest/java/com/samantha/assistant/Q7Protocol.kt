@@ -1,6 +1,5 @@
 package com.samantha.assistant
 
-import com.samantha.core.LocalAnswerPolicy
 import com.samantha.core.SummarySourceData
 import com.samantha.core.WebSearchQuery
 import com.samantha.core.WebSearchSummaryPolicy
@@ -53,7 +52,7 @@ internal object Q7Protocol {
     }
     fun promptPins(fixtures: List<Fixture>): JSONArray = JSONArray().apply {
         fixtures.forEach { fixture ->
-            val wrapped = LocalAnswerPolicy.prompt(fixture.prompt.question)
+            val wrapped = fixture.prompt.renderModelPrompt()
             try {
                 put(JSONObject().put("id", fixture.id)
                     .put("canonical_question_sha256", hash(fixture.prompt.question.toByteArray(Charsets.UTF_8)))

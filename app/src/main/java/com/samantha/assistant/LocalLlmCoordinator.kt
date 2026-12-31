@@ -32,6 +32,7 @@ internal class LocalLlmCoordinator internal constructor(
     private val inference: InferenceOwnership = InferenceRuntime.ownership,
     private val promptBuilder: (String) -> ByteArray = LocalAnswerPolicy::prompt,
     private val summaryFinalDeliveryReceiver: ((Runnable) -> Unit)? = null,
+    private val summaryPromptBuilder: (WebSummaryPrompt) -> ByteArray = WebSummaryPrompt::renderModelPrompt,
 ) {
     internal interface Engine {
         fun create(): Long
@@ -230,7 +231,7 @@ internal class LocalLlmCoordinator internal constructor(
         observation: VoiceAdmissionTraceContext? = VoiceAdmissionTrace.capture(), traceHost: Int? = null): SummaryAdmission {
         check(Looper.myLooper() === Looper.getMainLooper())
         val epoch = epochFor(owner) ?: return SummaryAdmission.Rejected(SummaryRejection.NO_OWNER)
-        val bytes = try { promptBuilder(prompt.question) } catch (_: Exception) {
+        val bytes = try { summaryPromptBuilder(prompt) } catch (_: Exception) {
             return SummaryAdmission.Rejected(SummaryRejection.INVALID_PROMPT)
         }
         val allowed = try { authority.allowed() } catch (failure: Throwable) {
