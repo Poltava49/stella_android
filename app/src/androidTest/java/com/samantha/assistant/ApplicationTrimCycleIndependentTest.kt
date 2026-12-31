@@ -11,14 +11,13 @@ import android.os.*
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.rule.GrantPermissionRule
 import androidx.test.runner.AndroidJUnitRunner
 import com.samantha.core.*
 import java.io.File
 import java.util.concurrent.*
 import java.util.concurrent.atomic.*
 import org.junit.Assert.*
-import org.junit.Rule
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -187,8 +186,15 @@ internal class TrimCycleLeaves(private val app: TrimCycleTestApplication, privat
 /** Each selector needs TrimCycleTestRunner + fresh process. Controlled source, not Android FGS proof. */
 @RunWith(AndroidJUnit4::class)
 class ApplicationTrimCycleIndependentTest {
-    @get:Rule val permissions: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO,
-        Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
+    @Before fun grantDeclaredPermissionsThroughPlatform() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.POST_NOTIFICATIONS).forEach { permission ->
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, permission)
+            assertEquals(PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(permission))
+        }
+    }
     @Test(timeout = 45000) fun TV02UiHiddenAloneRetainsActualCycle() = exercise(20)
     @Test(timeout = 45000) fun TV03RunningLowStopsActualCycle() = exercise(10)
     @Test(timeout = 45000) fun TV03RunningCriticalStopsActualCycle() = exercise(15)
