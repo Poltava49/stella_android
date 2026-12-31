@@ -38,6 +38,7 @@ internal class AndroidServiceVoiceCaptureAdapter(
         @Volatile var captureFinished = false
         val state = CaptureState()
         var delegate: CaptureDelegate? = null
+        var modeBinding: ModeBinding? = null
         var timer: Runnable? = null
     }
     private val phases = IdentityHashMap<ServiceVoiceRegistration, Phase>()
@@ -133,10 +134,12 @@ internal class AndroidServiceVoiceCaptureAdapter(
             }
             phase.state.captureResourcesAcquired = true
             val binding = Binding(phase)
+            val modeBinding = ModeBinding(phase, reservation)
+            synchronized(this) { phase.modeBinding = modeBinding }
             val delegate = CaptureDelegate(context, worker, backend, reservation.owner,
-                AudioCaptureOwnership(AudioRuntime.ownership), AudioSession(SystemClock::elapsedRealtime),
-                phase.state, coordinator, phase.host, binding)
-            phase.delegate = delegate
+                AudioCaptureOwnership(AudioRuntime.ownership), AudioSession(modeBinding.clock),
+                phase.state, coordinator, phase.host, binding, modeBinding)
+            synchronized(this) { phase.delegate = delegate }
             if (!permitted(phase, reservation.session, reservation.owner)) {
                 delegate.finish("Диктовка отменена")
                 return
@@ -155,6 +158,35 @@ internal class AndroidServiceVoiceCaptureAdapter(
             } catch (secondary: Throwable) { retain(failure, secondary) }
             try { stop(phase.registration) } catch (secondary: Throwable) { retain(failure, secondary) }
             throw failure
+        }
+    }
+
+    private class ModeBinding(
+        private val phase: Phase,
+        override val reservation: DictationServiceReservation,
+    ) : ServiceVoiceCaptureModeBinding {
+        override val registration get() = phase.registration
+        override val selection get() = phase.selection
+        override val clock: () -> Long = SystemClock::elapsedRealtime
+    }
+
+    override fun readMode(registration: ServiceVoiceRegistration): ServiceVoiceCaptureModeObservation? {
+        val retained = synchronized(this) {
+            val phase = phases[registration] ?: return null
+            val reservation = phase.reservation ?: return null
+            val delegate = phase.delegate ?: return null
+            val binding = phase.modeBinding ?: return null
+            if (current !== phase || phase.retired || phase.captureFinished ||
+                binding.reservation !== reservation || phase.state.voice !== reservation.session) return null
+            Triple(phase, delegate, binding)
+        }
+        val (phase, delegate, binding) = retained
+        val view = delegate.readServiceMode() ?: return null
+        return synchronized(this) {
+            if (phases[registration] !== phase || current !== phase || phase.retired || phase.captureFinished ||
+                phase.delegate !== delegate || phase.modeBinding !== binding || phase.reservation !== binding.reservation ||
+                view.registration !== registration || view.reservation !== binding.reservation ||
+                view.selection !== phase.selection || view.owner != binding.reservation.owner) null else view
         }
     }
 

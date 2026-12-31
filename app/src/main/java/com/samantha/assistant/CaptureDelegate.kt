@@ -6,6 +6,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import com.samantha.core.AudioSession
+import com.samantha.core.UseAttempt
 import com.samantha.core.UseCompletion
 import com.samantha.core.DictationError
 import com.samantha.core.DictationPhase
@@ -28,6 +29,7 @@ internal class CaptureDelegate(
     private val coordinator: CaptureCoordinator,
     private val host: CaptureHost,
     private val service: ServiceVoiceCaptureBinding? = null,
+    private val mode: ServiceVoiceCaptureModeBinding? = null,
 ) {
     private val backend = factory.create(context, worker)
     private var recorder: CaptureRecorder? = null
@@ -38,6 +40,107 @@ internal class CaptureDelegate(
     private var callbackRegistered = false
     private var communicationListenerRegistered = false
     private val samples = ShortArray(1600)
+
+    private class Resource : ServiceVoiceModeResource
+    private class Report(
+        override val beginMs: Long, override val endMs: Long,
+        override val recording: Boolean, override val sessionId: Int,
+        override val ownConfiguration: CaptureConfiguration?,
+        configurations: List<CaptureConfiguration>, override val routedInput: CapturePort?,
+        override val communicationOutput: CapturePort?,
+    ) : ServiceVoiceCaptureReport {
+        override val activeConfigurations: List<CaptureConfiguration> =
+            java.util.Collections.unmodifiableList(ArrayList(configurations))
+    }
+    private data class ModeView(
+        override val registration: ServiceVoiceRegistration,
+        override val resource: ServiceVoiceModeResource,
+        override val selection: com.samantha.core.RouteSelection,
+        override val reservation: DictationServiceReservation,
+        override val owner: Long,
+        override val stage: ServiceVoiceModeStage,
+        override val setupStartMs: Long, override val setupDeadlineMs: Long,
+        override val activeUse: UseAttempt? = null,
+        override val modeUse: UseAttempt? = null, override val modeCompletion: UseCompletion? = null,
+        override val modeSetConfirmed: Boolean = false,
+        override val focusUse: UseAttempt? = null, override val focusCompletion: UseCompletion? = null,
+        override val focusGranted: Boolean = false,
+        override val lost: Boolean = false, override val report: ServiceVoiceCaptureReport? = null,
+    ) : ServiceVoiceCaptureModeObservation
+    private enum class ModeOperation { OTHER, MODE, FOCUS }
+    private val resource = Resource()
+    @Volatile private var modeView: ModeView? = null
+
+    /** Cached owner publication only: no clock, recorder, Binder or worker wait. */
+    fun readServiceMode(): ServiceVoiceCaptureModeObservation? {
+        val binding = mode ?: return null
+        val view = modeView ?: return null
+        if (binding.reservation !== view.reservation || state.voice !== view.reservation.session ||
+            owner != view.owner || binding.registration !== view.registration) return null
+        return if (state.destroyed || state.handedOff) view.copy(stage = ServiceVoiceModeStage.REVOKED, lost = true)
+        else view
+    }
+    private fun revokeMode() {
+        modeView = modeView?.copy(stage = ServiceVoiceModeStage.REVOKED, lost = true)
+    }
+    private fun initializeMode() {
+        val binding = mode ?: return
+        check(binding.reservation.session === state.voice && binding.reservation.owner == owner)
+        val timing = session.timing()
+        check(timing.state == AudioSession.State.Connecting && timing.startedAtMs >= 0)
+        modeView = ModeView(binding.registration, resource, binding.selection, binding.reservation,
+            binding.reservation.owner, ServiceVoiceModeStage.NOT_STARTED, timing.startedAtMs,
+            Math.addExact(timing.startedAtMs, 5_000L))
+    }
+    private fun samePort(port: CapturePort?, expected: com.samantha.core.RoutePort): Boolean {
+        if (port == null || port.id != expected.id) return false
+        val family = when (port.type) {
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> com.samantha.core.RouteFamily.SCO
+            AudioDeviceInfo.TYPE_BLE_HEADSET -> com.samantha.core.RouteFamily.BLE_HEADSET
+            AudioDeviceInfo.TYPE_WIRED_HEADSET -> com.samantha.core.RouteFamily.WIRED_HEADSET
+            AudioDeviceInfo.TYPE_USB_HEADSET -> com.samantha.core.RouteFamily.USB_HEADSET
+            else -> com.samantha.core.RouteFamily.OTHER
+        }
+        return family == expected.family && if (expected.role == com.samantha.core.RouteRole.INPUT) port.source else port.sink
+    }
+    private fun probeMode(active: CaptureRecorder) {
+        val binding = mode ?: return
+        modeView = modeView?.let { if (it.lost) it else it.copy(stage = ServiceVoiceModeStage.ROUTE_PROBING) }
+        val report = operation {
+            val begin = binding.clock()
+            val recording = active.recording()
+            val id = active.sessionId()
+            val own = active.ownConfiguration()
+            val configurations = backend.activeConfigurations().toList()
+            val input = active.routedInput()
+            val output = backend.communicationOutput()
+            Report(begin, binding.clock(), recording, id, own, configurations, input, output)
+        }
+        modeView = modeView?.let { view ->
+            val selection = view.selection
+            val own = report.ownConfiguration
+            val matching = report.activeConfigurations.filter { it.sessionId == report.sessionId }
+            val input = report.routedInput
+            val output = report.communicationOutput
+            val consistent = report.beginMs >= 0 && report.endMs >= report.beginMs && report.recording &&
+                report.sessionId > 0 && own != null && own.sessionId == report.sessionId && !own.silenced &&
+                samePort(own.input, selection.input) && matching.size == 1 && matching.single() == own &&
+                samePort(input, selection.input) && samePort(output, selection.output)
+            view.copy(report = report, stage = if (!view.lost && view.modeSetConfirmed && view.focusGranted && consistent)
+                ServiceVoiceModeStage.CONFIRMED else if (view.lost) ServiceVoiceModeStage.REVOKED
+                else ServiceVoiceModeStage.ROUTE_PROBING)
+        }
+    }
+    private fun modeReadReady(): Boolean {
+        val binding = mode ?: return true
+        val view = modeView ?: return false
+        val report = view.report ?: return false
+        val now = binding.clock()
+        return !view.lost && view.stage == ServiceVoiceModeStage.CONFIRMED &&
+            view.modeCompletion == UseCompletion.CURRENT && view.focusCompletion == UseCompletion.CURRENT &&
+            report.beginMs >= 0 && report.endMs >= report.beginMs && now >= report.endMs &&
+            now - report.beginMs <= 1_000L
+    }
 
     private fun checkWorker() {
         check(Looper.myLooper() === worker.looper) { "Capture delegate requires its worker" }
@@ -53,7 +156,7 @@ internal class CaptureDelegate(
                     return
                 }
                 val dictation = state.voice
-                if (dictation != null && (!capturePermitted(dictation) ||
+                if (dictation != null && ((mode == null && !capturePermitted(dictation)) ||
                         !host.permissionsGranted() || coordinator.find(dictation.token) !== dictation)) {
                     finish("Диктовка отменена")
                     return
@@ -65,7 +168,21 @@ internal class CaptureDelegate(
                     finish(session.error ?: "Истёк лимит")
                     return
                 }
+                if (mode != null) {
+                    probeMode(active)
+                    if (!modeReadReady()) {
+                        samples.fill(0)
+                        worker.postDelayed(this, 100)
+                        return
+                    }
+                    if (dictation == null || !capturePermitted(dictation) || !modeReadReady()) { finish("Диктовка отменена"); return }
+                }
                 val count = operation { active.read(samples, 0, samples.size) }
+                // A held read must pass against its original pre-read report before any new probe.
+                if (mode != null && (!modeReadReady() || dictation == null || !capturePermitted(dictation) || !modeReadReady())) {
+                    finish("Диктовка отменена")
+                    return
+                }
                 if (count < 0) {
                     finish("Ошибка чтения микрофона")
                     return
@@ -85,9 +202,11 @@ internal class CaptureDelegate(
                     finish("Android отключил микрофон для этой сессии")
                     return
                 }
+                if (mode != null) probeMode(active)
                 // Access can change while a non-blocking read or route observation is in flight.
-                if (dictation != null && (!capturePermitted(dictation) ||
-                        !host.permissionsGranted() || coordinator.find(dictation.token) !== dictation)) {
+                if (dictation != null && (!modeReadReady() || !capturePermitted(dictation) ||
+                        !host.permissionsGranted() || coordinator.find(dictation.token) !== dictation ||
+                        (mode != null && (!capturePermitted(dictation) || !modeReadReady())))) {
                     finish("Диктовка отменена")
                     return
                 }
@@ -142,7 +261,46 @@ internal class CaptureDelegate(
     }
 
     /** No action runs under the gate monitor; partial resources must enter the ledger here. */
-    private fun <T> operation(action: () -> T): T {
+    private fun <T> operation(kind: ModeOperation = ModeOperation.OTHER, action: () -> T): T {
+        if (mode == null) return legacyOperation(action)
+        val own = owner ?: throw IllegalStateException("Audio owner unavailable")
+        val attempt = ownership.beginUse(own) ?: throw IllegalStateException("Audio admission denied")
+        modeView = modeView?.let { view -> view.copy(activeUse = attempt,
+            stage = if (view.lost) ServiceVoiceModeStage.REVOKED else when (kind) {
+                ModeOperation.MODE -> ServiceVoiceModeStage.MODE_SETTING
+                ModeOperation.FOCUS -> ServiceVoiceModeStage.FOCUS_REQUESTING
+                else -> view.stage
+            }, modeUse = if (kind == ModeOperation.MODE) attempt else view.modeUse,
+            focusUse = if (kind == ModeOperation.FOCUS) attempt else view.focusUse) }
+        var primary: Throwable? = null
+        var succeeded = false
+        var value: Any? = null
+        try { return action().also { value = it; succeeded = true } }
+        catch (failure: Throwable) { primary = failure; throw failure }
+        finally {
+            var completion: UseCompletion? = null
+            try { completion = ownership.finishUse(attempt) }
+            catch (failure: Throwable) {
+                if (primary == null) { primary = failure; throw failure }
+                primary?.let { original -> if (original !== failure) try { original.addSuppressed(failure) } catch (_: Throwable) { } }
+            } finally {
+                modeView = modeView?.let { view ->
+                    val lost = view.lost || primary != null || completion != UseCompletion.CURRENT
+                    view.copy(activeUse = null, lost = lost,
+                        stage = if (lost) ServiceVoiceModeStage.REVOKED else if (kind == ModeOperation.MODE)
+                            ServiceVoiceModeStage.MODE_CONFIRMED else if (kind == ModeOperation.FOCUS && succeeded && value == true)
+                            ServiceVoiceModeStage.ROUTE_PROBING else view.stage,
+                        modeCompletion = if (kind == ModeOperation.MODE) completion else view.modeCompletion,
+                        modeSetConfirmed = if (kind == ModeOperation.MODE) succeeded && completion == UseCompletion.CURRENT else view.modeSetConfirmed,
+                        focusCompletion = if (kind == ModeOperation.FOCUS) completion else view.focusCompletion,
+                        focusGranted = if (kind == ModeOperation.FOCUS) succeeded && value == true && completion == UseCompletion.CURRENT else view.focusGranted)
+                }
+            }
+            if (primary == null && completion != UseCompletion.CURRENT) throw IllegalStateException("Audio admission revoked")
+        }
+    }
+
+    private fun <T> legacyOperation(action: () -> T): T {
         val own = owner ?: throw IllegalStateException("Audio owner unavailable")
         val attempt = ownership.beginUse(own) ?: throw IllegalStateException("Audio admission denied")
         var primary: Throwable? = null
@@ -167,16 +325,18 @@ internal class CaptureDelegate(
                 finish("Нет разрешений или выбранная гарнитура недоступна")
                 return
             }
+            initializeMode()
             headset = available.first { it.id == deviceId }
             host.publish(AudioDiagnosticService.Snapshot("Подключение микрофона гарнитуры…", true))
             operation { wakeLock = host.newWakeLock() }
             operation { checkNotNull(wakeLock).acquire(610_000L) }
             operation { previousMode = backend.mode() }
-            operation { backend.setMode(AudioManager.MODE_IN_COMMUNICATION) }
-            if (!operation {
+            operation(ModeOperation.MODE) { backend.setMode(AudioManager.MODE_IN_COMMUNICATION) }
+            if (!operation(ModeOperation.FOCUS) {
                     focusRequested = true
                     backend.requestFocus { change ->
                         checkWorker()
+                        if (change < 0) revokeMode()
                         if (change < 0 && recorder != null && !state.handedOff && !state.destroyed &&
                             owner?.let { ownership.canExecute(it) } == true) {
                             finish("Микрофон остановлен из-за другого аудиоприложения")
@@ -190,6 +350,7 @@ internal class CaptureDelegate(
                 callbackRegistered = true
                 backend.registerDevices { removed ->
                     checkWorker()
+                    if (removed.any { it == headset?.id }) revokeMode()
                     if (!state.destroyed && owner?.let { ownership.canExecute(it) } == true &&
                         removed.any { it == headset?.id }) finish("Гарнитура отключена")
                 }
@@ -198,6 +359,7 @@ internal class CaptureDelegate(
                 communicationListenerRegistered = true
                 backend.registerCommunication { device ->
                     checkWorker()
+                    if (device?.id != headset?.id) revokeMode()
                     if (!state.destroyed && owner?.let { ownership.canExecute(it) } == true &&
                         session.state == AudioSession.State.Capturing && device?.id != headset?.id) {
                         finish("Аудиомаршрут изменился")
@@ -236,6 +398,7 @@ internal class CaptureDelegate(
 
     /** Attempt every release independently; ASR requires all steps to succeed. */
     private fun cleanup(): Boolean {
+        revokeMode()
         val ownerToken = owner ?: return false
         worker.removeCallbacks(poll)
         var released = true
@@ -334,6 +497,7 @@ internal class CaptureDelegate(
     fun finish(message: String) {
         checkWorker()
         if (state.destroyed) return
+        revokeMode()
         state.voice?.let {
             if (it.snapshot.phase !in setOf(DictationPhase.FAILED, DictationPhase.CANCELLED)) {
                 it.fail(it.token, DictationError.CAPTURE_ERROR)
