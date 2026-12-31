@@ -3,15 +3,22 @@ package com.samantha.assistant
 import android.os.Looper
 
 /** Issued on main from a binding-owned whole-results lease; worker reads are pure. */
-internal class SummaryAccess private constructor(private val lease: WebSearchCoordinator.SourceAuthority) {
+internal class SummaryAccess private constructor(
+    private val lease: WebSearchCoordinator.SourceAuthority,
+    private val freshAllowed: (() -> Boolean)? = null,
+) {
     @Volatile private var active = true
-    fun allowed(): Boolean = try { active && lease.isValid } catch (_: RuntimeException) { false }
+    fun allowed(): Boolean = try { active && lease.isValid && (freshAllowed?.invoke() ?: true) } catch (_: RuntimeException) { false }
     fun revoke() { active = false }
     override fun toString() = "SummaryAccess"
     companion object {
         internal fun issueForBinding(lease: WebSearchCoordinator.SourceAuthority): SummaryAccess {
             check(Looper.myLooper() === Looper.getMainLooper())
             return SummaryAccess(lease)
+        }
+        internal fun issueForBinding(lease: WebSearchCoordinator.SourceAuthority, freshAllowed: () -> Boolean): SummaryAccess {
+            check(Looper.myLooper() === Looper.getMainLooper())
+            return SummaryAccess(lease, freshAllowed)
         }
     }
 }
