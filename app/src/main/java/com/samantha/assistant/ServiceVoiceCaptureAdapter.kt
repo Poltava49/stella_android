@@ -183,7 +183,9 @@ internal class AndroidServiceVoiceCaptureAdapter(
         val (phase, delegate, binding) = retained
         val view = delegate.readServiceMode() ?: return null
         return synchronized(this) {
-            if (phases[registration] !== phase || current !== phase || phase.retired || phase.captureFinished ||
+            val latest = delegate.readServiceMode()
+            if (latest == null || latest.resource !== view.resource || (!view.lost && latest.lost) ||
+                phases[registration] !== phase || current !== phase || phase.retired || phase.captureFinished ||
                 phase.delegate !== delegate || phase.modeBinding !== binding || phase.reservation !== binding.reservation ||
                 view.registration !== registration || view.reservation !== binding.reservation ||
                 view.selection !== phase.selection || view.owner != binding.reservation.owner) null else view
