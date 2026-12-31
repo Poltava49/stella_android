@@ -143,6 +143,10 @@ internal object DictationCoordinator {
             TinyAsrModelAssets(context.applicationContext).prepare(cancelled)
         }, port)
     }
+    /** Wiring reads return the existing process-owned objects; no new pool or authority. */
+    internal val serviceObservedFactory: DictationObservedDecoderFactory get() = productionFactory
+    internal val serviceNativeSupervisor: DictationNativeSupervisor get() = productionSupervisor
+
     internal fun interface Decoder {
         fun recognize(context: Context, pcm: CapturedPcm, cancelled: () -> Boolean): String
     }
