@@ -1,5 +1,5 @@
 .PHONY: setup format check process-check
-PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_llm_assets.py
+PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_llm_assets.py test_h2_budget_author.py test_h2_budget_independent.py tests/quality/h2_budget_independent
 
 setup:
 	uv sync --locked

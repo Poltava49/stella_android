@@ -1,35 +1,44 @@
 """Three independent actual code counterexamples on immutable21c58; fake IO/time."""
 
-import copy, importlib.util, json, pathlib, shutil, sys, unittest, tempfile
+from typing import Any
+import copy
+import importlib.util
+import pathlib
+import shutil
+import sys
+import unittest
+import tempfile
 from unittest.mock import patch
 
-ROOT = pathlib.Path(__file__).resolve().parent
-TARGET = ROOT.parents[2] / "tools/quality"
-spec = importlib.util.spec_from_file_location("fixture107", ROOT / "green_fixture.py")
-fx = importlib.util.module_from_spec(spec)
+ROOT: Any = pathlib.Path(__file__).resolve().parent
+TARGET: Any = ROOT.parents[2] / "tools/quality"
+spec: Any = importlib.util.spec_from_file_location(
+    "fixture107", ROOT / "green_fixture.py"
+)
+fx: Any = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = fx
 spec.loader.exec_module(fx)
-OBS = {}
+OBS: Any = {}
 
 
 class Suite(unittest.TestCase):
-    def setUp(self):
-        self._temp = tempfile.TemporaryDirectory(prefix="h2-fences-")
+    def setUp(self) -> None:
+        self._temp: Any = tempfile.TemporaryDirectory(prefix="h2-fences-")
         self.addCleanup(self._temp.cleanup)
-        self.path = pathlib.Path(self._temp.name).resolve()
+        self.path: Any = pathlib.Path(self._temp.name).resolve()
 
-    def test_late_dispatch_is_refused_before_launcher(self):
+    def test_late_dispatch_is_refused_before_launcher(self) -> None:
         with fx.fixture(TARGET, self.path / "late") as x:
             x["clock"].publisher_due = None
-            original = x["ctl"]._save
+            original: Any = x["ctl"]._save
 
-            def save(path, obj):
+            def save(path: Any, obj: Any) -> Any:
                 original(path, obj)
                 if path.name == "invocation.intent.json":
                     x["clock"].advance(1201)
 
             with patch.object(x["ctl"], "_save", save):
-                result = x["c"].run()
+                result: Any = x["c"].run()
             OBS["late"] = {
                 "launches": x["launches"],
                 "result": result,
@@ -37,21 +46,20 @@ class Suite(unittest.TestCase):
             }
             self.assertEqual([], x["launches"], "forbidden launch after original1200")
 
-    def test_full_PREPARING_cannot_lose_known_pin(self):
+    def test_full_PREPARING_cannot_lose_known_pin(self) -> None:
         with fx.fixture(TARGET, self.path / "nullable") as x:
-            c = x["c"]
+            c: Any = x["c"]
             c.phase = "poll"
-            h = {"process": x["Process"]()}
+            h: Any = {"process": x["Process"]()}
             c.collect_committed(h)
-            changed = copy.deepcopy(x["initial"])
+            changed: Any = copy.deepcopy(x["initial"])
             changed["pins"]["app_apk_sha256"] = None
             x["remote_overrides"]["checkpoint-002.json"] = fx.enc(changed)
             x["remote_overrides"]["run.json"] = fx.enc(changed)
-            # Unchanged validator accepts PREPARING progression; collector must preserve knownpin.
             c.validate_checkpoints(
                 [fx.enc(x["history"][0]), fx.enc(x["history"][1]), fx.enc(changed)]
             )
-            error = None
+            error: Any = None
             try:
                 c.collect_committed(h)
             except x["ctl"].CollectionFailure as e:
@@ -65,9 +73,9 @@ class Suite(unittest.TestCase):
                 error, "collector accepted previously known app pin becoming None"
             )
 
-    def test_loaded_dependency_digest_must_be_checked(self):
+    def test_loaded_dependency_digest_must_be_checked(self) -> None:
         with fx.fixture(TARGET, self.path / "dependency") as x:
-            mirror = x["evidence"] / "tool-source-mirror"
+            mirror: Any = x["evidence"] / "tool-source-mirror"
             mirror.mkdir()
             for name in (
                 "h2_control.py",
@@ -76,12 +84,11 @@ class Suite(unittest.TestCase):
                 "h2_budget.py",
             ):
                 shutil.copyfile(TARGET / name, mirror / name)
-            budget = mirror / "h2_budget.py"
+            budget: Any = mirror / "h2_budget.py"
             budget.write_bytes(
                 budget.read_bytes().replace(b'"publisher": 46', b'"publisher": 1')
             )
-            # Only source-file observation location changes. Actual load_packet is unmodified.
-            error = None
+            error: Any = None
             with (
                 patch.object(x["col"], "__file__", str(mirror / "h2_collector.py")),
                 patch.object(x["col"].h2_budget, "__file__", str(budget)),

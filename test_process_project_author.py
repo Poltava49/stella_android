@@ -16,7 +16,7 @@ import yaml
 from tools.process.project import main, validate_project
 
 MAKE = """.PHONY: setup format check process-check
-PYTHON_FILES := checks.py test_checks.py tools test_process*.py
+PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_h2_budget_author.py test_h2_budget_independent.py tests/quality/h2_budget_independent
 setup:
 \tuv sync --locked
 format: setup
@@ -102,7 +102,8 @@ class ProjectAuthorTests(unittest.TestCase):
         path = self.root / "Makefile"
         path.write_text(
             MAKE.replace(
-                "PYTHON_FILES := checks.py test_checks.py tools test_process*.py\n", ""
+                "PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_h2_budget_author.py test_h2_budget_independent.py tests/quality/h2_budget_independent\n",
+                "",
             )
         )
         self.assert_path_error("Makefile")

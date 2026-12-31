@@ -28,7 +28,7 @@ ROLES = {
     "integrator": OPS,
 }
 WORKFLOW = ".github/workflows/check.yml"
-PYTHON_FILES = "PYTHON_FILES := checks.py test_checks.py tools test_process*.py"
+PYTHON_FILES = "PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_h2_budget_author.py test_h2_budget_independent.py tests/quality/h2_budget_independent"
 
 
 class PolicyLoader(yaml.SafeLoader):

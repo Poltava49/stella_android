@@ -1,18 +1,30 @@
 """Finite independent #107 execution; actual product functions, fake IO/time only."""
 
-import collections, concurrent.futures, copy, importlib.util, json, pathlib, socket, subprocess, sys, threading, time, unittest
+from typing import Any
+import tempfile
+import collections
+import concurrent.futures
+import copy
+import importlib.util
+import json
+import pathlib
+import sys
+import threading
+import unittest
 from unittest.mock import patch
 
-ROOT = pathlib.Path(__file__).resolve().parent
-TARGET = ROOT.parents[2] / "tools/quality"
-spec = importlib.util.spec_from_file_location("fixture107", ROOT / "green_fixture.py")
-fx = importlib.util.module_from_spec(spec)
+ROOT: Any = pathlib.Path(__file__).resolve().parent
+TARGET: Any = ROOT.parents[2] / "tools/quality"
+spec: Any = importlib.util.spec_from_file_location(
+    "fixture107", ROOT / "green_fixture.py"
+)
+fx: Any = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = fx
 spec.loader.exec_module(fx)
 sys.path.insert(0, str(TARGET.parents[1]))
-from tools.quality import h2_budget as b, h2_control as ctl
+from tools.quality import h2_budget as b, h2_control as ctl  # noqa: E402
 
-CAPS = {
+CAPS: Any = {
     "preflight": 15,
     "launch": 1,
     "identity": 2,
@@ -21,39 +33,41 @@ CAPS = {
     "checkpoint": 18,
     "final": 24,
 }
-GREEN = {}
+GREEN: Any = {}
 
 
 class Suite(unittest.TestCase):
-    def setUp(self):
-        self._temp = tempfile.TemporaryDirectory(prefix="h2-independent-")
+    def setUp(self) -> None:
+        self._temp: Any = tempfile.TemporaryDirectory(prefix="h2-independent-")
         self.addCleanup(self._temp.cleanup)
-        self.path = pathlib.Path(self._temp.name).resolve()
-        self.number = 0
+        self.path: Any = pathlib.Path(self._temp.name).resolve()
+        self.number: Any = 0
 
-    def fixture(self):
+    def fixture(self) -> Any:
         self.number += 1
         return fx.fixture(TARGET, self.path / f"fixture-{self.number:03}")
 
-    def direct(self, x):
+    def direct(self, x: Any) -> Any:
         x["c"].phase = "poll"
         return {"process": x["Process"]()}
 
-    def terminal(self, x):
+    def terminal(self, x: Any) -> Any:
         x["publisher"].append({"success": True})
         x["clock"].now = 1150
         x["c"].phase = "final"
         return {"process": x["Process"]()}
 
-    def phases(self, c):
+    def phases(self, c: Any) -> Any:
         return collections.Counter(
-            json.loads((p / "reservation.json").read_bytes())["phase"]
-            for p in c.budget.journal.glob("command-*")
+            (
+                json.loads((p / "reservation.json").read_bytes())["phase"]
+                for p in c.budget.journal.glob("command-*")
+            )
         )
 
-    def test_B01_B02_actual_dispatch_caps(self):
-        budget = b.Budget(self.path / "commands", {"run": "independent"})
-        seen = []
+    def test_B01_B02_actual_dispatch_caps(self) -> None:
+        budget: Any = b.Budget(self.path / "commands", {"run": "independent"})
+        seen: Any = []
         for phase, n in CAPS.items():
             for i in range(n):
                 ctl.command(
@@ -76,30 +90,30 @@ class Suite(unittest.TestCase):
         self.assertEqual(len(seen), 238)
         self.assertEqual(budget.entries()[1], CAPS)
 
-    def test_B03_concurrent_reservations_unique(self):
+    def test_B03_concurrent_reservations_unique(self) -> None:
         for first, second in [
             ("poll", "publisher"),
             ("publisher", "poll"),
             ("checkpoint", "final"),
             ("final", "checkpoint"),
         ]:
-            budget = b.Budget(self.path / (first + "-" + second), {"run": "same"})
-            gate = threading.Barrier(2)
+            budget: Any = b.Budget(self.path / (first + "-" + second), {"run": "same"})
+            gate: Any = threading.Barrier(2)
 
-            def run(phase):
+            def run(phase: Any) -> Any:
                 gate.wait(timeout=2)
                 return [budget.reserve(phase, ["fake", str(i)]).name for i in range(8)]
 
             with concurrent.futures.ThreadPoolExecutor(2) as pool:
-                a = pool.submit(run, first)
-                z = pool.submit(run, second)
-                names = a.result() + z.result()
+                a: Any = pool.submit(run, first)
+                z: Any = pool.submit(run, second)
+                names: Any = a.result() + z.result()
             self.assertEqual(len(set(names)), 16)
 
-    def test_B04_unknown_timeout_failed_stay_consumed(self):
-        path = self.path / "commands"
-        binding = {"run": "r", "packet": "p", "source": "s"}
-        budget = b.Budget(path, binding)
+    def test_B04_unknown_timeout_failed_stay_consumed(self) -> None:
+        path: Any = self.path / "commands"
+        binding: Any = {"run": "r", "packet": "p", "source": "s"}
+        budget: Any = b.Budget(path, binding)
         for raw in [
             ctl.RawResult(b"o\xff", b"e\xfe", None, 1, True),
             ctl.RawResult(b"o", b"e", 17, 2),
@@ -111,32 +125,32 @@ class Suite(unittest.TestCase):
                 )
         self.assertEqual(len(b.Budget(path, binding).entries()[0]), 3)
         for key in binding:
-            changed = dict(binding)
+            changed: Any = dict(binding)
             changed[key] = "other"
             with self.assertRaises(b.BudgetRefusal):
                 b.Budget(path, changed)
 
-    def test_B05_old_and_missing_reservation_refused(self):
-        old = self.path / "old"
+    def test_B05_old_and_missing_reservation_refused(self) -> None:
+        old: Any = self.path / "old"
         old.mkdir()
         for i in range(256):
             (old / f"command-{i:03}").mkdir()
         with self.assertRaises(b.BudgetRefusal):
             b.Budget(old, {"new": "binding"})
         self.assertFalse((old / "binding.json").exists())
-        other = self.path / "incomplete"
-        budget = b.Budget(other, {"same": "binding"})
+        other: Any = self.path / "incomplete"
+        budget: Any = b.Budget(other, {"same": "binding"})  # noqa: F841
         (other / "command-000").mkdir()
         with self.assertRaises((b.BudgetRefusal, FileNotFoundError)):
             b.Budget(other, {"same": "binding"})
 
-    def test_B06_B07_B09_B17_B20_same_causal_full_publisher_GREEN(self):
+    def test_B06_B07_B09_B17_B20_same_causal_full_publisher_GREEN(self) -> None:
         global GREEN
         with self.fixture() as x:
-            result = x["c"].run()
-            phases = self.phases(x["c"])
-            calls = x["calls"]
-            clock = x["clock"]
+            result: Any = x["c"].run()
+            phases: Any = self.phases(x["c"])
+            calls: Any = x["calls"]
+            clock: Any = x["clock"]
             self.assertIsNone(result["collector_error"])
             self.assertTrue(result["terminal_collected"])
             self.assertEqual(result["wait_result"]["state"], "COMPLETED")
@@ -148,16 +162,18 @@ class Suite(unittest.TestCase):
             self.assertEqual(x["publisher"][0]["remote_count"], 18)
             self.assertEqual(x["publisher"][0]["receipt"]["state"], "PUBLISHED")
             self.assertEqual(clock.now, 1170)
-            polls = [
+            polls: Any = [
                 c["t"]
                 for c in calls
                 if "test" in c["argv"] and c["argv"][-1].endswith("/run.json")
             ]
             self.assertEqual(polls, [0, 1, 2, 4, 8, 16, 30, *range(60, 1141, 30)])
-            cpreads = collections.Counter(
-                c["argv"][-1].rsplit("/", 1)[1]
-                for c in calls
-                if "cat" in c["argv"] and "checkpoint-" in c["argv"][-1]
+            cpreads: Any = collections.Counter(
+                (
+                    c["argv"][-1].rsplit("/", 1)[1]
+                    for c in calls
+                    if "cat" in c["argv"] and "checkpoint-" in c["argv"][-1]
+                )
             )
             self.assertEqual(set(cpreads.values()), {2})
             self.assertEqual(x["c"].latest["results"], x["old"]["results"])
@@ -172,15 +188,15 @@ class Suite(unittest.TestCase):
                 "fixture_path": str(x["evidence"]),
             }
 
-    def test_B08_fixed_schedule_skip_and_launch_anchor(self):
-        s = b.Schedule(100, 1300)
+    def test_B08_fixed_schedule_skip_and_launch_anchor(self) -> None:
+        s: Any = b.Schedule(100, 1300)
         self.assertEqual(s.next(100), 100)
         self.assertEqual(s.next(101), 101)
         self.assertEqual(s.next(102), 102)
         self.assertEqual(s.next(117), 130)
         s = b.Schedule(500, 1200)
-        seen = []
-        now = 500
+        seen: Any = []
+        now: Any = 500
         while (at := s.next(now)) is not None:
             seen.append(at)
             now = at
@@ -188,11 +204,11 @@ class Suite(unittest.TestCase):
             seen, [500 + x for x in [0, 1, 2, 4, 8, 16, 30, *range(60, 691, 30)]]
         )
 
-    def test_B10_exit_before_first_between_after_last_slot(self):
+    def test_B10_exit_before_first_between_after_last_slot(self) -> None:
         for exit_at in (0, 25, 1150):
             with self.fixture() as x:
                 x["publisher"].append({"success": True})
-                clock = x["clock"]
+                clock: Any = x["clock"]
                 x["clock"].publisher_due = None
                 x["remote_overrides"].update(
                     {
@@ -217,21 +233,21 @@ class Suite(unittest.TestCase):
                     "poll",
                     lambda self: 0 if clock.now >= exit_at else None,
                 ):
-                    result = x["c"].run()
+                    result: Any = x["c"].run()
                 self.assertTrue(result["terminal_collected"])
                 self.assertLessEqual(result["elapsed_seconds"], 1170)
 
-    def test_B11_B12_B13_cache_future_partial_not_read(self):
+    def test_B11_B12_B13_cache_future_partial_not_read(self) -> None:
         with self.fixture() as x:
-            h = self.direct(x)
-            c = x["c"]
+            h: Any = self.direct(x)
+            c: Any = x["c"]
             c.collect_committed(h)
-            before = len(x["calls"])
+            before: Any = len(x["calls"])
             x["remote_overrides"]["checkpoint-002.json"] = b"partial invalid"
             c.collect_committed(h)
             self.assertEqual(len(x["calls"]) - before, 2)
             self.assertFalse(
-                any(a["argv"][-1].endswith("checkpoint-002.json") for a in x["calls"])
+                any((a["argv"][-1].endswith("checkpoint-002.json") for a in x["calls"]))
             )
             x["remote_overrides"]["checkpoint-003.json"] = b"also partial"
             c.collect_committed(h)
@@ -245,11 +261,11 @@ class Suite(unittest.TestCase):
             self.assertEqual(len(c.saved), 4)
             self.assertEqual(self.phases(c)["checkpoint"], 4)
 
-    def test_B14_B16_bad_anchors_names_count(self):
+    def test_B14_B16_bad_anchors_names_count(self) -> None:
         for kind in ("rollback", "gap", "missing", "foreign", "duplicate", "nineteen"):
             with self.fixture() as x:
-                c = x["c"]
-                h = self.direct(x)
+                c: Any = x["c"]
+                h: Any = self.direct(x)
                 c.collect_committed(h)
                 if kind == "rollback":
                     x["remote_overrides"]["run.json"] = fx.enc(x["history"][0])
@@ -261,7 +277,7 @@ class Suite(unittest.TestCase):
                 elif kind == "missing":
                     x["remote_overrides"]["run.json"] = fx.enc(x["history"][2])
                 elif kind == "foreign":
-                    a = copy.deepcopy(x["history"][1])
+                    a: Any = copy.deepcopy(x["history"][1])
                     a["run_id"] = "a" * 32
                     x["remote_overrides"]["run.json"] = fx.enc(a)
                 elif kind == "duplicate":
@@ -277,31 +293,31 @@ class Suite(unittest.TestCase):
                 with self.assertRaises((ctl.CollectionFailure, ValueError, KeyError)):
                     c.collect_committed(h)
 
-    def test_B15_changed_all_nonnull_pins(self):
-        keys = [k for k in ctl.PIN_FIELDS if k != "prompts"] + [
+    def test_B15_changed_all_nonnull_pins(self) -> None:
+        keys: Any = [k for k in ctl.PIN_FIELDS if k != "prompts"] + [
             (i, k)
             for i in range(7)
             for k in ("canonical_question_sha256", "wrapped_prompt_sha256")
         ]
         for key in keys:
             with self.fixture() as x:
-                h = self.direct(x)
-                c = x["c"]
+                h: Any = self.direct(x)
+                c: Any = x["c"]
                 c.collect_committed(h)
-                changed = copy.deepcopy(x["history"][2])
+                changed: Any = copy.deepcopy(x["history"][2])
                 if isinstance(key, tuple):
                     changed["pins"]["prompts"][key[0]][key[1]] = "0" * 64
                 else:
-                    val = changed["pins"][key]
+                    val: Any = changed["pins"][key]
                     changed["pins"][key] = (
-                        val + 1 if type(val) in (int, float) else ("0" * len(val))
+                        val + 1 if type(val) in (int, float) else "0" * len(val)
                     )
                 x["remote_overrides"]["checkpoint-002.json"] = fx.enc(changed)
                 x["remote_overrides"]["run.json"] = fx.enc(changed)
                 with self.assertRaises((ctl.CollectionFailure, ValueError)):
                     c.collect_committed(h)
 
-    def test_B18_real_publisher_negatives(self):
+    def test_B18_real_publisher_negatives(self) -> None:
         for kind in (
             "destination",
             "symlink",
@@ -312,7 +328,7 @@ class Suite(unittest.TestCase):
             "consumed",
         ):
             with self.fixture() as x:
-                c = x["c"]
+                c: Any = x["c"]
                 self.direct(x)
                 c.collect_committed({"process": x["Process"]()})
                 x["clock"].now = 600
@@ -331,7 +347,7 @@ class Suite(unittest.TestCase):
                     x["publication_at_600"]()
                 self.assertFalse((c.work / "root-approval-confirmed.json").exists())
 
-    def test_B19_bad_identity_and_46_publication_failpoints(self):
+    def test_B19_bad_identity_and_46_publication_failpoints(self) -> None:
         for opts in (
             {"ps": b"bad 10001 com.samantha.assistant\n"},
             {"ps": b"3333 bad com.samantha.assistant\n"},
@@ -345,25 +361,25 @@ class Suite(unittest.TestCase):
                     x["c"].observe_live_identity()
         for step in range(1, 47):
             with self.fixture() as x:
-                c = x["c"]
+                c: Any = x["c"]
                 self.direct(x)
                 c.collect_committed({"process": x["Process"]()})
                 x["clock"].now = 600
                 x["launches"].append({})
-                start = len(x["calls"])
+                start: Any = len(x["calls"])
                 x["options"]["failure_at"] = start + 2 + step
                 with self.assertRaises((RuntimeError, ValueError)):
                     x["publication_at_600"]()
                 self.assertEqual(len(x["calls"]), start + 2 + step)
                 self.assertFalse((c.work / "root-approval-confirmed.json").exists())
-                last = sorted((c.work / "commands").glob("command-*"))[-1]
-                receipt = json.loads((last / "result.json").read_bytes())
+                last: Any = sorted((c.work / "commands").glob("command-*"))[-1]
+                receipt: Any = json.loads((last / "result.json").read_bytes())
                 self.assertEqual(receipt["state"], "UNKNOWN")
                 self.assertIsNone(receipt["error_type"])
                 self.assertEqual((last / "stdout.raw").read_bytes(), b"partial\xff")
                 self.assertEqual((last / "stderr.raw").read_bytes(), b"error\xfe")
 
-    def test_B21_final_byte_changes_collection_mismatches(self):
+    def test_B21_final_byte_changes_collection_mismatches(self) -> None:
         for kind in (
             "whitespace",
             "deleted",
@@ -374,10 +390,10 @@ class Suite(unittest.TestCase):
             "pins",
         ):
             with self.fixture() as x:
-                c = x["c"]
-                h = self.direct(x)
+                c: Any = x["c"]
+                h: Any = self.direct(x)
                 c.collect_committed(h)
-                handle = self.terminal(x)
+                handle: Any = self.terminal(x)
                 if kind == "whitespace":
                     x["remote_overrides"]["checkpoint-000.json"] = (
                         fx.enc(x["history"][0]) + b" "
@@ -390,8 +406,8 @@ class Suite(unittest.TestCase):
                         "checkpoint-002.json",
                     ]
                 else:
-                    report = json.loads(x["remote_files"]()["collection.json"])
-                    k = {
+                    report: Any = json.loads(x["remote_files"]()["collection.json"])
+                    k: Any = {
                         "digest": "run_json_sha256",
                         "state": "state",
                         "count": "checkpoint_count",
@@ -407,16 +423,16 @@ class Suite(unittest.TestCase):
                 with self.assertRaises((ctl.CollectionFailure, ValueError)):
                     c.collect_committed(handle, final=True)
 
-    def test_B22_insufficient_final_time(self):
+    def test_B22_insufficient_final_time(self) -> None:
         for at in (1199.5, 1200, 1201):
             with self.fixture() as x:
-                c = x["c"]
-                handle = self.terminal(x)
+                c: Any = x["c"]
+                handle: Any = self.terminal(x)
                 x["clock"].now = at
-                original = c.runner
+                original: Any = c.runner
 
-                def delayed(argv, t):
-                    r = original(argv, t)
+                def delayed(argv: Any, t: Any) -> Any:
+                    r: Any = original(argv, t)
                     x["clock"].advance(x["clock"].now + 1)
                     return r
 
@@ -424,24 +440,26 @@ class Suite(unittest.TestCase):
                 with self.assertRaises(ctl.CollectionFailure):
                     c.collect_committed(handle, final=True)
                 self.assertFalse((c.work / "collection.json").exists())
-                self.assertTrue(all(call["t"] < 1200 for call in x["calls"]))
+                self.assertTrue(all((call["t"] < 1200 for call in x["calls"])))
 
-    def test_B23_clock_and_save_failure_no_retry(self):
+    def test_B23_clock_and_save_failure_no_retry(self) -> None:
         with self.fixture() as x:
-            c = x["c"]
+            c: Any = x["c"]
             c.clock_seen = 10
             x["clock"].now = 9
             with self.assertRaises(ctl.CollectionFailure):
                 c.call(["fake"])
             self.assertEqual(x["calls"], [])
         for stage in ("before", "after"):
-            budget = b.Budget(self.path / stage, {"r": "same"})
-            seen = []
-            original = ctl._save
+            budget: Any = b.Budget(self.path / stage, {"r": "same"})
+            seen: Any = []
+            original: Any = ctl._save
 
-            def broken(path, value):
-                if (path.name == "intent.json" and stage == "before") or (
-                    path.name == "result.json" and stage == "after"
+            def broken(path: Any, value: Any) -> Any:
+                if (
+                    path.name == "intent.json"
+                    and stage == "before"
+                    or (path.name == "result.json" and stage == "after")
                 ):
                     raise OSError("synthetic IO fail")
                 original(path, value)
@@ -460,7 +478,7 @@ class Suite(unittest.TestCase):
             self.assertEqual(len(seen), 0 if stage == "before" else 1)
             self.assertEqual(len(budget.entries()[0]), 1)
 
-    def test_B24_unchanged_sources_and_limits(self):
+    def test_B24_unchanged_sources_and_limits(self) -> None:
         self.assertEqual(b.CAPS, CAPS)
         self.assertEqual(list(b.OFFSETS), [0, 1, 2, 4, 8, 16, 30, *range(60, 1141, 30)])
         for name, digest in {

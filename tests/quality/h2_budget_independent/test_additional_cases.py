@@ -1,46 +1,59 @@
 """Nine remaining literal P cases; official IO/time/runner ports, no external work."""
 
-import collections, concurrent.futures, copy, importlib.util, json, os, pathlib, sys, tempfile, threading, unittest
+from typing import Any
+import collections
+import concurrent.futures
+import copy
+import importlib.util
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import threading
+import unittest
 from unittest.mock import patch
 
-ROOT = pathlib.Path(__file__).resolve().parent
-TARGET = ROOT.parents[2] / "tools/quality"
-spec = importlib.util.spec_from_file_location(
+ROOT: Any = pathlib.Path(__file__).resolve().parent
+TARGET: Any = ROOT.parents[2] / "tools/quality"
+spec: Any = importlib.util.spec_from_file_location(
     "portable107fixture", ROOT / "green_fixture.py"
 )
-fx = importlib.util.module_from_spec(spec)
+fx: Any = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = fx
 spec.loader.exec_module(fx)
-OBS = {}
+OBS: Any = {}
 
 
 class Suite(unittest.TestCase):
-    def setUp(self):
-        override = os.environ.get("H2_107_EVIDENCE_ROOT")
+    def setUp(self) -> None:
+        override: Any = os.environ.get("H2_107_EVIDENCE_ROOT")
         if override:
-            self.path = pathlib.Path(override).resolve() / self._testMethodName
+            self.path: Any = pathlib.Path(override).resolve() / self._testMethodName
             self.path.mkdir()
         else:
-            self._temp = tempfile.TemporaryDirectory(prefix="h2-additional-")
+            self._temp: Any = tempfile.TemporaryDirectory(prefix="h2-additional-")
             self.addCleanup(self._temp.cleanup)
             self.path = pathlib.Path(self._temp.name).resolve()
-        self.number = 0
+        self.number: Any = 0
 
-    def fixture(self, **kwargs):
+    def fixture(self, **kwargs: Any) -> Any:
         self.number += 1
         return fx.fixture(TARGET, self.path / f"fixture-{self.number:03}", **kwargs)
 
-    def phases(self, c):
+    def phases(self, c: Any) -> Any:
         return collections.Counter(
-            json.loads((p / "reservation.json").read_bytes())["phase"]
-            for p in c.budget.journal.glob("command-*")
+            (
+                json.loads((p / "reservation.json").read_bytes())["phase"]
+                for p in c.budget.journal.glob("command-*")
+            )
         )
 
-    def test_B04_actual_unknown_launch_and_same_bound_resume(self):
+    def test_B04_actual_unknown_launch_and_same_bound_resume(self) -> None:
         with self.fixture() as x:
-            invoked = []
+            invoked: Any = []
 
-            def unknown(argv, out, err):
+            def unknown(argv: Any, out: Any, err: Any) -> Any:
                 invoked.append(argv)
                 out.write(b"launch-out\xff")
                 err.write(b"launch-err\xfe")
@@ -56,7 +69,7 @@ class Suite(unittest.TestCase):
                     budget=x["c"].budget,
                     original_deadline=x["c"].deadline,
                 )
-            receipt = caught.exception.receipt
+            receipt: Any = caught.exception.receipt
             self.assertEqual(receipt["state"], "UNKNOWN")
             self.assertEqual(receipt["error_type"], "OSError")
             self.assertEqual(
@@ -66,12 +79,12 @@ class Suite(unittest.TestCase):
                 pathlib.Path(receipt["stderr_path"]).read_bytes(), b"launch-err\xfe"
             )
             self.assertEqual(len(invoked), 1)
-            resumed = x["col"].Collector(
+            resumed: Any = x["col"].Collector(
                 x["packet"], x["work"], runner=x["runner"], resume=True
             )
             self.assertEqual(resumed.budget.entries()[1]["launch"], 1)
             self.assertEqual(resumed.deadline, 1200)
-            before = {
+            before: Any = {
                 p.name: fx.sha(p.read_bytes())
                 for p in x["journal"].iterdir()
                 if p.is_file()
@@ -103,17 +116,17 @@ class Suite(unittest.TestCase):
                 "replay_refused_no_raw_overwrite": True,
             }
 
-    def test_B05_full_old_256_receipts_and_incompatible_phase(self):
+    def test_B05_full_old_256_receipts_and_incompatible_phase(self) -> None:
         from tools.quality import h2_budget as budget, h2_control as ctl
 
-        old = self.path / "old"
+        old: Any = self.path / "old"
         old.mkdir()
-        before = {}
+        before: Any = {}
         for i in range(256):
-            p = old / f"command-{i:03}"
+            p: Any = old / f"command-{i:03}"
             p.mkdir()
-            raw = b"completed-old-fixture\xff"
-            paths = {
+            raw: Any = b"completed-old-fixture\xff"
+            paths: Any = {
                 key + "_path": str(p / name)
                 for key, name in [
                     ("intent", "intent.json"),
@@ -122,7 +135,7 @@ class Suite(unittest.TestCase):
                     ("result", "result.json"),
                 ]
             }
-            argv = ["synthetic-old", str(i)]
+            argv: Any = ["synthetic-old", str(i)]
             (p / "intent.json").write_bytes(
                 fx.enc(
                     {
@@ -135,7 +148,7 @@ class Suite(unittest.TestCase):
             )
             (p / "stdout.raw").write_bytes(raw)
             (p / "stderr.raw").write_bytes(b"")
-            result = dict(
+            result: Any = dict(
                 paths,
                 argv=argv,
                 state="COMPLETED",
@@ -157,12 +170,12 @@ class Suite(unittest.TestCase):
         self.assertEqual(len(list(old.glob("command-*"))), 256)
         for name, digest in before.items():
             self.assertEqual(fx.sha((old / name).read_bytes()), digest)
-        denials = []
+        denials: Any = []
         for kind in ("foreign-phase", "over-phase"):
-            path = self.path / kind
-            b = budget.Budget(path, {"run": "same"})
-            entry = b.reserve("preflight", ["synthetic"])
-            r = json.loads((entry / "reservation.json").read_bytes())
+            path: Any = self.path / kind
+            b: Any = budget.Budget(path, {"run": "same"})
+            entry: Any = b.reserve("preflight", ["synthetic"])
+            r: Any = json.loads((entry / "reservation.json").read_bytes())
             r["phase"] = "foreign" if kind == "foreign-phase" else "launch"
             (entry / "reservation.json").write_bytes(fx.enc(r))
             if kind == "over-phase":
@@ -170,7 +183,7 @@ class Suite(unittest.TestCase):
                 p.mkdir()
                 r = dict(r, index=1)
                 (p / "reservation.json").write_bytes(fx.enc(r))
-            calls = []
+            calls: Any = []
             with self.assertRaises(ctl.CollectionFailure) as error:
                 ctl.command(
                     ["no-dispatch"],
@@ -188,34 +201,34 @@ class Suite(unittest.TestCase):
             "phase_denials": denials,
         }
 
-    def test_B08_actual_preflight_delay_anchors_actual_launch(self):
+    def test_B08_actual_preflight_delay_anchors_actual_launch(self) -> None:
         with self.fixture() as x:
-            c = x["c"]
-            original = c.runner
-            delayed = []
+            c: Any = x["c"]
+            original: Any = c.runner
+            delayed: Any = []
 
-            def run(argv, timeout):
-                response = original(argv, timeout)
+            def run(argv: Any, timeout: Any) -> Any:
+                response: Any = original(argv, timeout)
                 if "test" in argv and argv[-1].endswith("/" + x["run"]):
                     delayed.append((x["clock"].now, 11))
                     x["clock"].advance(11)
                 return response
 
             c.runner = run
-            result = c.run()
+            result: Any = c.run()
             self.assertIsNone(result["collector_error"])
             self.assertTrue(result["terminal_collected"])
             self.assertEqual(delayed, [(0, 11)])
             self.assertEqual(x["launches"][0]["t"], 11)
-            intent = json.loads((c.work / "collector.intent.json").read_bytes())
-            launched = json.loads(
+            intent: Any = json.loads((c.work / "collector.intent.json").read_bytes())
+            launched: Any = json.loads(
                 (x["journal"] / "invocation.launched.json").read_bytes()
             )
             self.assertEqual(intent["start_monotonic"], 0)
             self.assertEqual(intent["deadline_monotonic"], 1200)
             self.assertEqual(launched["started_monotonic"], 11)
             self.assertEqual(launched["deadline_monotonic"], 1200)
-            polls = [
+            polls: Any = [
                 r["t"]
                 for r in x["calls"]
                 if "test" in r["argv"] and r["argv"][-1].endswith("/run.json")
@@ -233,13 +246,13 @@ class Suite(unittest.TestCase):
                 "phases": dict(self.phases(c)),
             }
 
-    def test_B09_between_slot_local_approval_appears_and_changes(self):
+    def test_B09_between_slot_local_approval_appears_and_changes(self) -> None:
         with self.fixture() as x:
-            events = []
-            clock = x["clock"]
-            original = clock.advance
+            events: Any = []
+            clock: Any = x["clock"]
+            original: Any = clock.advance
 
-            def advance(t):
+            def advance(t: Any) -> Any:
                 for at, raw in (
                     (0.5, b"first-synthetic-local-note"),
                     (1.5, b"changed-synthetic-local-note"),
@@ -251,11 +264,11 @@ class Suite(unittest.TestCase):
                 original(t)
 
             clock.advance = advance
-            result = x["c"].run()
+            result: Any = x["c"].run()
             self.assertIsNone(result["collector_error"])
             self.assertTrue(result["terminal_collected"])
             self.assertEqual([r["at"] for r in events], [0.5, 1.5])
-            polls = [
+            polls: Any = [
                 r["t"]
                 for r in x["calls"]
                 if "test" in r["argv"] and r["argv"][-1].endswith("/run.json")
@@ -270,25 +283,25 @@ class Suite(unittest.TestCase):
                 "result": result,
             }
 
-    def test_B11_absent_then_nullable000_then_full001_through_polls(self):
+    def test_B11_absent_then_nullable000_then_full001_through_polls(self) -> None:
         with self.fixture(initial_options={"initial_absence_sequence": True}) as x:
-            result = x["c"].run()
+            result: Any = x["c"].run()
             self.assertIsNone(result["collector_error"])
             self.assertTrue(result["terminal_collected"])
-            observed = []
-            exists = []
+            observed: Any = []
+            exists: Any = []
             for p in sorted((x["c"].work / "commands").glob("command-*")):
-                rpath = p / "result.json"
+                rpath: Any = p / "result.json"
                 if not rpath.exists():
                     continue
-                r = json.loads(rpath.read_bytes())
-                argv = r["argv"]
-                phase = json.loads((p / "reservation.json").read_bytes())["phase"]
+                r: Any = json.loads(rpath.read_bytes())
+                argv: Any = r["argv"]
+                phase: Any = json.loads((p / "reservation.json").read_bytes())["phase"]
                 if phase == "poll" and argv[-1].endswith("/run.json"):
                     if "test" in argv:
                         exists.append(r["returncode"])
                     elif "cat" in argv:
-                        raw = json.loads((p / "stdout.raw").read_bytes())
+                        raw: Any = json.loads((p / "stdout.raw").read_bytes())
                         observed.append(raw["pins"]["app_apk_sha256"])
             self.assertEqual(exists[:3], [1, 0, 0])
             self.assertEqual(observed[:2], [None, x["pins"]["app_apk_sha256"]])
@@ -301,24 +314,24 @@ class Suite(unittest.TestCase):
                 "result": result,
             }
 
-    def test_B13_publish003_after_run_read_before_ls(self):
+    def test_B13_publish003_after_run_read_before_ls(self) -> None:
         with self.fixture(initial_options={"published_count": 2}) as x:
-            c = x["c"]
+            c: Any = x["c"]
             c.phase = "poll"
-            handle = {"process": x["Process"]()}
+            handle: Any = {"process": x["Process"]()}
             c.collect_committed(handle)
-            original = c.runner
-            changes = []
+            original: Any = c.runner
+            changes: Any = []
 
-            def run(argv, timeout):
-                response = original(argv, timeout)
+            def run(argv: Any, timeout: Any) -> Any:
+                response: Any = original(argv, timeout)
                 if not changes and "cat" in argv and argv[-1].endswith("/run.json"):
                     x["options"]["published_count"] = 4
                     changes.append("003-published-after-captured001")
                 return response
 
             c.runner = run
-            before = len(x["calls"])
+            before: Any = len(x["calls"])
             c.collect_committed(handle)
             self.assertEqual(len(c.saved), 2)
             self.assertEqual(len(x["calls"]) - before, 2)
@@ -333,24 +346,26 @@ class Suite(unittest.TestCase):
                 "next_poll_reads_only002_003": True,
             }
 
-    def test_B15_attempt_order_terminal_negatives_receive_complete_cached_prefix(self):
-        results = []
+    def test_B15_attempt_order_terminal_negatives_receive_complete_cached_prefix(
+        self,
+    ) -> None:
+        results: Any = []
         for kind in ("attempt-reset", "missing-running-checkpoint", "terminal-resume"):
-            count = 4 if kind == "attempt-reset" else 3
+            count: Any = 4 if kind == "attempt-reset" else 3
             with self.fixture(initial_options={"published_count": count}) as x:
-                c = x["c"]
+                c: Any = x["c"]
                 c.phase = "poll"
-                handle = {"process": x["Process"]()}
+                handle: Any = {"process": x["Process"]()}
                 if kind == "terminal-resume":
-                    stopped = copy.deepcopy(x["initial"])
+                    stopped: Any = copy.deepcopy(x["initial"])
                     stopped["state"] = "STOPPED"
                     x["remote_overrides"]["checkpoint-002.json"] = fx.enc(stopped)
                     x["remote_overrides"]["run.json"] = fx.enc(stopped)
                 c.collect_committed(handle)
-                cached = [c.saved[f"checkpoint-{i:03}.json"] for i in range(count)]
-                last = c.latest
+                cached: Any = [c.saved[f"checkpoint-{i:03}.json"] for i in range(count)]
+                last: Any = c.latest
                 if kind == "attempt-reset":
-                    raw = fx.enc(x["history"][2]) + b" "
+                    raw: Any = fx.enc(x["history"][2]) + b" "
                 elif kind == "missing-running-checkpoint":
                     raw = fx.enc(x["history"][4])
                 else:
@@ -364,7 +379,7 @@ class Suite(unittest.TestCase):
                 ) as validated:
                     with self.assertRaises(ValueError) as error:
                         c.collect_committed(handle)
-                supplied = validated.call_args.args[0]
+                supplied: Any = validated.call_args.args[0]
                 self.assertEqual(supplied[:-1], cached)
                 self.assertEqual(supplied[-1], raw)
                 self.assertEqual(c.latest, last)
@@ -378,11 +393,13 @@ class Suite(unittest.TestCase):
                 )
         OBS["B15"] = results
 
-    def test_B17_concurrent_collector_intrusion_and_actual_protected_publisher(self):
+    def test_B17_concurrent_collector_intrusion_and_actual_protected_publisher(
+        self,
+    ) -> None:
         with self.fixture() as x:
-            c = x["c"]
+            c: Any = x["c"]
             c.phase = "poll"
-            handle = {"process": x["Process"]()}
+            handle: Any = {"process": x["Process"]()}
             c.collect_committed(handle)
             for _ in range(130):
                 c.call(["git", "-C", str(x["repo"]), "status", "--porcelain"])
@@ -392,11 +409,11 @@ class Suite(unittest.TestCase):
             self.assertEqual(self.phases(c)["checkpoint"], 18)
             x["clock"].now = 600
             x["launches"].append({})
-            entered = threading.Event()
-            release = threading.Event()
-            blocked = []
+            entered: Any = threading.Event()
+            release: Any = threading.Event()
+            blocked: Any = []
 
-            def publisher_runner(argv, timeout):
+            def publisher_runner(argv: Any, timeout: Any) -> Any:
                 if not blocked and argv[0] == "git":
                     blocked.append(True)
                     entered.set()
@@ -405,11 +422,11 @@ class Suite(unittest.TestCase):
 
             x["options"]["publisher_runner"] = publisher_runner
             with concurrent.futures.ThreadPoolExecutor(1) as pool:
-                future = pool.submit(x["publication_at_600"])
+                future: Any = pool.submit(x["publication_at_600"])
                 try:
                     self.assertTrue(entered.wait(2))
-                    before = len(x["calls"])
-                    denials = []
+                    before: Any = len(x["calls"])
+                    denials: Any = []
                     for phase in ("poll", "checkpoint"):
                         with self.assertRaises(x["ctl"].CollectionFailure) as error:
                             c.call(
@@ -439,14 +456,14 @@ class Suite(unittest.TestCase):
                 "protected_publisher46_and_final24": True,
             }
 
-    def test_B18_actual_publisher_serial_mismatch(self):
+    def test_B18_actual_publisher_serial_mismatch(self) -> None:
         with self.fixture(serial="synthetic-unowned-serial") as x:
-            c = x["c"]
+            c: Any = x["c"]
             c.phase = "poll"
             c.collect_committed({"process": x["Process"]()})
             x["clock"].now = 600
             x["launches"].append({})
-            before = len(x["calls"])
+            before: Any = len(x["calls"])
             with self.assertRaises(x["ctl"].CollectionFailure) as error:
                 x["publication_at_600"]()
             self.assertEqual(error.exception.receipt["reason"], "APPROVAL_OWNED_SERIAL")
