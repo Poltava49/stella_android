@@ -26,8 +26,9 @@ class TinyAsrZipPreflightIndependentTest(unittest.TestCase):
             + struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, 0, 0, 0, 0, 0)
         )
         self.assertEqual(42, len(metadata))
+        temporary_parent = Path(tempfile.gettempdir()).resolve(strict=True)
         with tempfile.TemporaryDirectory(
-            prefix="pn03-safe-boundary-", dir="/private/tmp"
+            prefix="pn03-safe-boundary-", dir=temporary_parent
         ) as temporary:
             root = Path(temporary)
             archive = root / "metadata-only.bin"
