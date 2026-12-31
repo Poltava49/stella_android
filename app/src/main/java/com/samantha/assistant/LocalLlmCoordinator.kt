@@ -492,15 +492,16 @@ internal class LocalLlmCoordinator internal constructor(
                 throw failure
             }
         }
-        // A held final retains its existing reservation, never an open publication attempt.
-        val dispatched = AtomicBoolean(false)
-        val delivery = if (final) Runnable {
-            check(Looper.myLooper() === Looper.getMainLooper())
-            if (dispatched.compareAndSet(false, true)) dispatch()
-        } else null
         var accepted = false
         var primary: Throwable? = null
         try {
+            // Allocation failure must discard the already reserved final through this finally.
+            // A held final retains its reservation, never an open publication attempt.
+            val dispatched = if (final) AtomicBoolean(false) else null
+            val delivery = if (dispatched != null) Runnable {
+                check(Looper.myLooper() === Looper.getMainLooper())
+                if (dispatched.compareAndSet(false, true)) dispatch()
+            } else null
             accepted = main.post {
                 if (delivery == null) dispatch()
                 else try {
@@ -509,7 +510,7 @@ internal class LocalLlmCoordinator internal constructor(
                 } catch (failure: Throwable) {
                     // Once dispatched, the actual lane owns ACK even if delivery is deferred.
                     // A receiver failure before dispatch revokes a queued copy of this exact task.
-                    if (dispatched.compareAndSet(false, true)) try { discard() }
+                    if (dispatched?.compareAndSet(false, true) == true) try { discard() }
                     catch (cleanup: Throwable) {
                         if (cleanup !== failure) failure.addSuppressed(cleanup)
                     }
