@@ -52,6 +52,7 @@ class AndroidMigrationIndependentTests(unittest.TestCase):
         self.make_path.write_text(text)
         obj = copy.deepcopy(self.workflow)
         obj["jobs"] = {"check": obj["jobs"]["check"]}
+        del obj["jobs"]["check"]["if"]
         self.write_workflow(obj)
 
     def test_android_profile_accepts_full_union_and_is_nonmutating(self) -> None:

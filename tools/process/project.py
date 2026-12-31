@@ -118,7 +118,12 @@ def _workflow(data: bytes, *, android: bool = False) -> bool:
     if type(jobs) is not dict or "check" not in jobs:
         return False
     job = jobs["check"]
-    if type(job) is not dict or set(job) != {"runs-on", "timeout-minutes", "steps"}:
+    job_keys = {"runs-on", "timeout-minutes", "steps"}
+    if android:
+        job_keys.add("if")
+    if type(job) is not dict or set(job) != job_keys:
+        return False
+    if android and job["if"] != android_policy.NORMAL_JOB_IF:
         return False
     if (
         job["runs-on"] != "ubuntu-24.04"

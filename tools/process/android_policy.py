@@ -8,6 +8,10 @@ from typing import Any
 from .common import canonical
 
 MARKERS = ("app/build.gradle.kts", "settings.gradle.kts", "gradlew")
+NORMAL_JOB_IF = (
+    "github.event_name != 'workflow_dispatch' || "
+    "vars.TINYASR_LINUX_BOOTSTRAP_PROTOCOL_SHA256 == ''"
+)
 PYTHON_FILES = "PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_llm_assets.py test_prepare_tinyasr_assets.py test_verify_tinyasr_inputs_independent.py test_prepare_tinyasr_native.py"
 SOURCES = "checks,tools.process,tools.prepare_asr_assets,tools.prepare_llm_assets,tools.prepare_tinyasr_assets,tools.verify_tinyasr_inputs,tools.prepare_tinyasr_native"
 RECIPES = {
@@ -22,6 +26,7 @@ RECIPES = {
 }
 JOBS = {
     "android": {
+        "if": NORMAL_JOB_IF,
         "runs-on": "ubuntu-24.04",
         "steps": [
             {
@@ -59,6 +64,7 @@ JOBS = {
         "timeout-minutes": 25,
     },
     "ui": {
+        "if": NORMAL_JOB_IF,
         "runs-on": "ubuntu-24.04",
         "steps": [
             {
