@@ -50,6 +50,9 @@ class ProjectAuthorTests(unittest.TestCase):
         (self.root / "Makefile").write_text(MAKE)
         self.registry = self.root / "agents/tools.json"
         self.workflow = self.root / ".github/workflows/check.yml"
+        obj: Any = yaml.safe_load(self.workflow.read_text())
+        del obj["jobs"]["check"]["if"]
+        self.workflow.write_text(yaml.safe_dump(obj))
 
     def assert_path_error(self, path: str) -> None:
         errors = validate_project(self.root)

@@ -66,6 +66,9 @@ class AndroidPolicyAuthorTests(unittest.TestCase):
         self.assertTrue(validate_project(self.root))
         for name in ("app/build.gradle.kts", "settings.gradle.kts", "gradlew"):
             (self.root / name).unlink()
+        obj: Any = yaml.safe_load(self.workflow.read_text())
+        del obj["jobs"]["check"]["if"]
+        self.workflow.write_text(yaml.safe_dump(obj))
         self.assertEqual(validate_project(self.root), [])
 
     def test_make_required_commands_and_phony(self) -> None:

@@ -19,7 +19,7 @@ class RustRuntimeNoticesAuthorTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.notices = Path(self.temporary.name) / "notices"
+        self.notices = Path(self.temporary.name).resolve() / "notices"
         self.notices.mkdir()
         shutil.copytree(NOTICES / "rust-1.99.1", self.notices / "rust-1.99.1")
         self.provenance = json.loads((NOTICES / "provenance.json").read_text())
