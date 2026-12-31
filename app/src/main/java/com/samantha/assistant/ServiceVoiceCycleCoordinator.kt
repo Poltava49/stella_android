@@ -1,164 +1,803 @@
 package com.samantha.assistant
 
+import android.app.Activity
 import android.app.Application
+import android.os.Looper
+import com.samantha.core.CommandIntent
+import com.samantha.core.DictationProposal
+import com.samantha.core.DictationSession
+import com.samantha.core.RouteEnumeration
+import com.samantha.core.RouteSelection
 import com.samantha.core.RouteSelectionAuthority
+import com.samantha.core.RouteSelectionResult
+import com.samantha.core.UseCompletion
 import com.samantha.core.WebSearchController
+import com.samantha.core.WebSearchQuery
+import com.samantha.core.WakeServiceSessionPolicy as WakePolicy
+import java.security.MessageDigest
 import java.util.IdentityHashMap
+import java.util.Locale
 
-/** Standalone inert policy patch by stream99_process; actual UI/leaf integration remains OPEN. */
+/** Actual cycle policy patch by stream99_process; leaf implementations retain their own authority. */
 internal class ServiceVoiceCycleCoordinator(
     application: Application,
-    lanes: WakeLanes,
-    selections: RouteSelectionAuthority,
+    private val lanes: WakeLanes,
+    private val selections: RouteSelectionAuthority,
     ports: ServiceVoiceCyclePortsFactory,
 ) {
     private enum class Phase {
         STARTING, WAKE, WAKE_CLEANUP, COMMAND, PREVIEW_CONFIRM, PREVIEW,
         SEND_CONFIRM, SEARCH, SPEAK_CONFIRM, SPEAK, STOPPING, OFF, ERROR,
     }
+    private enum class Kind { WAKE, CAPTURE, PROMPT, PREVIEW, SEARCH, SPEAK }
     private class Session : ServiceVoiceSession
     private class Turn : ServiceVoiceTurn
-    private class Registration : ServiceVoiceRegistration
     private class Effect : ServiceVoiceEffectPermit
-    private class Current(val session: Session, val turn: Turn, val route: Any,
-        val cycleDeadline: Long, var phase: Phase, var phaseDeadline: Long) {
+    private class Current(val session: Session, val turn: Turn, val lookup: Long,
+        val selection: RouteSelection, val cycleDeadline: Long, var phaseDeadline: Long) {
+        var phase = Phase.STARTING
         var revoked = false
         var reason: ServiceVoiceStop? = null
+        var host: ServiceVoiceServiceHost? = null
+        var wakeLookup: Long? = null
+        var wakeGeneration: Long? = null
+        var active: Registration? = null
+        var query: Query? = null
+        var result: Result? = null
+        var configRevision: Long? = null
         var cleanupAnchor: Long? = null
-        var failure: Throwable? = null
+        var cleanupDeadline: Long? = null
+        var unknown = false
+        var quarantineRequested = false
+        val failures = arrayOfNulls<Throwable>(7)
+        fun remember(failure: Throwable, slot: Int) { if (failures[slot] == null) failures[slot] = failure }
     }
-    private class Association(val current: Current, val registration: Registration,
-        val phase: Phase, val actualLeaf: Any)
-    private class Permit(val association: Association, val identity: Effect,
-        val kind: ServiceVoiceEffect, val payload: Any, val deadline: Long) {
+    private class Registration(val owner: Current, val kind: Kind, val phase: Phase,
+        val capture: ServiceVoiceCapture? = null, val afterPrompt: ServiceVoiceCapture? = null) :
+        ServiceVoiceRegistration {
+        var entered = false
+        var retired = false
+        var done = false
+        var reservation: DictationServiceReservation? = null
+        var outcome: Any? = null
+        var pendingCapture: Pair<DictationServiceResult, Long>? = null
+        var permit: Permit? = null
+        var request: WebSearchController.Request? = null
+    }
+    private class Permit(val registration: Registration, val identity: Effect,
+        val kind: ServiceVoiceEffect, val payload: Payload, val deadline: Long) {
         var consumed = false
     }
-
-    /** Pure private state: no external clocks, authority, cleanup or callbacks under its lock. */
-    private class Policy {
-        var current: Current? = null
-            private set
-        var stickyFailure: Throwable? = null
-            private set
-        private var lastTime: Long? = null
-        private val registrations = IdentityHashMap<ServiceVoiceRegistration, Association>()
-        private val permits = IdentityHashMap<ServiceVoiceEffectPermit, Permit>()
-        fun snapshot() = ServiceVoiceCycleSnapshot(
-            current?.phase?.name ?: if (stickyFailure == null) Phase.OFF.name else Phase.ERROR.name,
-            current?.reason, current != null,
-        )
-        fun association(value: ServiceVoiceRegistration): Association? =
-            registrations[value]?.takeIf { it.registration === value && it.current === current &&
-                !it.current.revoked && it.phase == it.current.phase }
-        fun permit(registration: ServiceVoiceRegistration, identity: ServiceVoiceEffectPermit,
-            kind: ServiceVoiceEffect, payload: Any): Permit? {
-            val entry = association(registration) ?: return null
-            return permits[identity]?.takeIf { it.identity === identity && it.association === entry &&
-                !it.consumed && it.kind == kind && it.payload === payload }
+    private abstract class Payload(val owner: Current, text: String) {
+        var text: String? = text
+        val length: Int
+        val digest: String
+        init {
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            try {
+                length = bytes.size
+                digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                    .joinToString("") { "%02x".format(it.toInt() and 255) }
+            } finally { bytes.fill(0) }
         }
-        fun consume(candidate: Permit, now: Long): Boolean {
-            val owner = candidate.association.current
-            if (current !== owner || association(candidate.association.registration) !== candidate.association ||
-                permits[candidate.identity] !== candidate || candidate.consumed) return false
-            if (!observe(owner, now)) return false
-            if (now >= candidate.deadline || now >= owner.phaseDeadline || now >= owner.cycleDeadline) {
-                revoke(owner, ServiceVoiceStop.DEADLINE)
-                anchor(owner, now)
-                return false
-            }
-            candidate.consumed = true
-            permits.remove(candidate.identity)
-            return true
-        }
-        fun revoke(owner: Current, reason: ServiceVoiceStop): Boolean {
-            if (current !== owner || owner.revoked) return false
-            owner.revoked = true
-            owner.reason = reason
-            owner.phase = Phase.STOPPING
-            permits.clear()
-            registrations.clear()
-            return true
-        }
-        fun anchor(owner: Current, now: Long) {
-            if (current !== owner || owner.cleanupAnchor != null || !observe(owner, now)) return
-            owner.cleanupAnchor = now
-            owner.phaseDeadline = try { minOf(Math.addExact(now, 5000L), owner.cycleDeadline) }
-            catch (failure: ArithmeticException) { fail(owner, failure); Long.MIN_VALUE }
-        }
-        fun fail(owner: Current, failure: Throwable) {
-            if (current !== owner) return
-            if (owner.failure == null) owner.failure = failure
-            if (stickyFailure == null) stickyFailure = failure
-            owner.revoked = true
-            owner.phase = Phase.ERROR
-            permits.clear()
-            registrations.clear()
-        }
-        private fun observe(owner: Current, now: Long): Boolean {
-            val previous = lastTime
-            if (now < 0 || (previous != null && now < previous)) {
-                fail(owner, IllegalStateException("Invalid service cycle clock"))
-                return false
-            }
-            lastTime = now
-            return true
-        }
-        // No visible admission/registration/permit issuer or cleanup setter is installed.
-        // Real UI/leaf integration must bind actual receipts before adding issuance.
-        // Local records cannot announce OFF, release shared owners or reset UNKNOWN.
     }
-
-    private val lock = Any()
-    private val policy = Policy()
-    private val commits = object : ServiceVoiceEffectCommitGate {
-        override fun consumeSearch(registration: ServiceVoiceRegistration,
-            request: WebSearchController.Request, permit: ServiceVoiceEffectPermit): Boolean {
-            val candidate = synchronized(lock) {
-                policy.permit(registration, permit, ServiceVoiceEffect.SEARCH_SEND, request)
-            } ?: return false
-            val now = sample(candidate.association.current) ?: return false
-            return synchronized(lock) { policy.consume(candidate, now) }
+    private inner class Query(owner: Current, text: String) : Payload(owner, text), ServiceVoiceQuery {
+        override val utf8Sha256 get() = digest
+        override val utf8Length get() = length
+        override fun readText(): String? = synchronized(lock) {
+            text.takeIf { current === owner && !owner.revoked && owner.query === this }
         }
+    }
+    private inner class Result(owner: Current, text: String) : Payload(owner, text), ServiceVoiceResult {
+        override val utf8Sha256 get() = digest
+        override val utf8Length get() = length
+        override fun readText(): String? = synchronized(lock) {
+            text.takeIf { current === owner && !owner.revoked && owner.result === this }
+        }
+    }
+    private inner class CaptureAccess(private val registration: Registration) : ServiceVoiceCaptureAccess {
+        override fun permits(session: DictationSession, owner: Long): Boolean {
+            val c = synchronized(lock) {
+                val own = live(registration) ?: return false
+                val actual = registration.reservation ?: return false
+                if (actual.session !== session || actual.owner != owner) return false
+                own
+            }
+            return access(c) && synchronized(lock) {
+                live(registration) === c && registration.reservation?.let {
+                    it.session === session && it.owner == owner
+                } == true
+            }
+        }
+    }
+    private val app = application
+    private val lock = Any()
+    private var current: Current? = null
+    private var lookupCounter = 0L
+    private var lastTime: Long? = null
+    private var sticky = false
+    private var terminalReason: ServiceVoiceStop? = null
+    // Live authorization and addressed late cleanup are deliberately different ledgers.
+    private val records = IdentityHashMap<ServiceVoiceRegistration, Registration>()
+    private val permits = IdentityHashMap<ServiceVoiceEffectPermit, Permit>()
+
+    private val commit = object : ServiceVoiceEffectCommitGate {
+        override fun consumeSearch(registration: ServiceVoiceRegistration,
+            request: WebSearchController.Request, permit: ServiceVoiceEffectPermit): Boolean =
+            consume(registration, permit, ServiceVoiceEffect.SEARCH_SEND, request.query.value, request)
         override fun consumeSpeech(registration: ServiceVoiceRegistration,
             text: String, permit: ServiceVoiceEffectPermit): Boolean {
-            // String/type/effect enum alone never proves an actual immutable output-plan binding.
-            return false
+            val kind = synchronized(lock) { permits[permit]?.kind } ?: return false
+            if (kind != ServiceVoiceEffect.QUERY_PREVIEW && kind != ServiceVoiceEffect.RESULT_SPEECH) return false
+            return consume(registration, permit, kind, text, null)
         }
     }
     private val observer = object : ServiceVoicePhaseObserver {
-        override fun wakeSettled(registration: ServiceVoiceRegistration) = unassociated(registration)
+        override fun wakeSettled(registration: ServiceVoiceRegistration) = wakeOutcome(registration)
         override fun dictationSettled(registration: ServiceVoiceRegistration,
-            outcome: DictationServiceOutcome) = unassociated(registration)
-        override fun searchSettled(registration: ServiceVoiceRegistration) = unassociated(registration)
-        override fun outputSettled(registration: ServiceVoiceRegistration) = unassociated(registration)
+            outcome: DictationServiceOutcome) = captureOutcome(registration, outcome)
+        override fun searchSettled(registration: ServiceVoiceRegistration) = searchOutcome(registration)
+        override fun outputSettled(registration: ServiceVoiceRegistration) = outputOutcome(registration)
         override fun interrupted(registration: ServiceVoiceRegistration, reason: ServiceVoiceStop) {
-            val owner = synchronized(lock) { policy.association(registration)?.current } ?: return
-            revoke(owner, reason)
+            val c = synchronized(lock) { records[registration]?.let { live(it) } } ?: return
+            stopOwned(c, reason)
         }
     }
-    // Exactly once; reentrant callbacks encounter empty ledgers and never sample clock.
-    // No returned platform/capture/native/search/speech port is called by construction.
-    private val ports = ports.create(commits, observer)
-    fun snapshot(): ServiceVoiceCycleSnapshot = synchronized(lock) { policy.snapshot() }
+    // Reentrant factory callbacks find empty ledgers. No clock or effect port is called by factory wiring.
+    private val ports = ports.create(commit, observer)
+    private inner class WakeBinding : ServiceVoiceWakeBinding {
+        override val registration: ServiceVoiceRegistration? get() = synchronized(lock) {
+            current?.active?.takeIf { it.kind == Kind.WAKE && live(it) != null }
+        }
+        override val observer: ServiceVoicePhaseObserver get() = this@ServiceVoiceCycleCoordinator.observer
+    }
+    private val binding = WakeBinding()
+    private val sharedWakeLeaves = ports.wake.capture === ports.captureBackend &&
+        ports.wake.native === ports.wakeNative
+    private val wake = WakeCoordinator(app, lanes, ports.wake.copy(platform = boundWakePlatform()), selections,
+        service = binding)
+
+    private fun boundWakePlatform(): WakePlatformPort = object : WakeOwnModePlatformPort {
+        override fun accessFacts(): WakeAccessFacts = ports.wake.platform.accessFacts()
+        override fun accessFacts(current: WakeOwnModeContext?): WakeModeAccessFacts {
+            val actual = ports.wake.platform
+            return if (actual is WakeOwnModePlatformPort) actual.accessFacts(current)
+            else WakeModeAccessFacts(actual.accessFacts(), WakeModeClassification.UNKNOWN)
+        }
+        override fun routes(): RouteEnumeration = ports.wake.platform.routes()
+        override fun startService(requestId: Long) {
+            val c = synchronized(lock) {
+                val own = current ?: return
+                val r = own.active ?: return
+                if (live(r) !== own || r.kind != Kind.WAKE || own.wakeLookup != null) return
+                own.wakeLookup = requestId
+                own
+            }
+            try { ports.platform.startService(c.lookup) }
+            catch (failure: Throwable) { failed(c, failure, 0) }
+        }
+    }
+
+    fun routes(): RouteEnumeration = wake.routes()
+    fun select(inputId: Int, outputId: Int): RouteSelectionResult = wake.select(inputId, outputId)
+    fun snapshot(): ServiceVoiceCycleSnapshot = synchronized(lock) {
+        val c = current
+        ServiceVoiceCycleSnapshot(c?.phase?.name ?: if (sticky) Phase.ERROR.name else Phase.OFF.name,
+            c?.reason ?: terminalReason, c != null)
+    }
+    fun startFromVisibleUi(activity: Activity, selection: RouteSelection): ServiceVoiceSession? {
+        if (Looper.myLooper() !== lanes.main.looper) return null
+        if (synchronized(lock) { current != null || sticky } || !sharedWakeLeaves) return null
+        val facts = ports.platform.observeVisible(activity)
+        if (facts.foreground != WakePolicy.Foreground.RESUMED || facts.lock != WakePolicy.Lock.UNLOCKED ||
+            facts.screen != WakePolicy.Screen.INTERACTIVE || facts.permissions != WakePolicy.Permissions.READY ||
+            facts.notifications != WakePolicy.Notifications.READY || facts.interruption != WakePolicy.Interruption.CLEAR ||
+            !selections.isCurrent(selection) || RuntimeAdmission.isQuarantined() ||
+            AudioRuntime.isBusy() || InferenceRuntime.isBusy()) return null
+        val now = initialTime() ?: return null
+        val c = synchronized(lock) {
+            if (current != null || sticky || lookupCounter == Long.MAX_VALUE) return null
+            val cycle = checked(now, 900000L) ?: return null
+            val startup = checked(now, 30000L) ?: return null
+            Current(Session(), Turn(), ++lookupCounter, selection, cycle, minOf(startup, cycle)).also {
+                current = it
+                register(it, Kind.WAKE)
+            }
+        }
+        val r = checkNotNull(c.active)
+        synchronized(lock) { r.entered = true }
+        try {
+            if (wake.enableFromVisibleUi(selection, true) != WakeEnableResult.REQUESTED) {
+                synchronized(lock) { r.done = true }
+                stopOwned(c, ServiceVoiceStop.ADMISSION)
+                return null
+            }
+            // The retained actual wake owner keeps its original startup/listening/native deadlines.
+            // Cycle watches its parent cap without renewing or duplicating those child deadlines.
+            synchronized(lock) {
+                if (current === c && !c.revoked && (c.phase == Phase.STARTING || c.phase == Phase.WAKE))
+                    c.phaseDeadline = c.cycleDeadline
+            }
+            schedule(c)
+        } catch (failure: Throwable) { failed(c, failure, 0); return null }
+        return c.session
+    }
+
+    fun serviceStarted(lookupId: Long, host: ServiceVoiceServiceHost) {
+        val c = synchronized(lock) {
+            current?.takeIf { it.lookup == lookupId && !it.revoked && it.host == null && it.wakeLookup != null }
+                ?.also { it.host = host }
+        } ?: return
+        try {
+            val generation = wake.snapshot().generation
+            synchronized(lock) { if (current === c) c.wakeGeneration = generation }
+            wake.serviceStarted(checkNotNull(c.wakeLookup), host)
+        } catch (failure: Throwable) { failed(c, failure, 0) }
+    }
+    fun serviceStop(lookupId: Long, host: ServiceVoiceServiceHost) {
+        val c = synchronized(lock) { current?.takeIf { it.lookup == lookupId && it.host === host } } ?: return
+        stopOwned(c, ServiceVoiceStop.NOTIFICATION)
+    }
+    fun serviceDestroyed(host: ServiceVoiceServiceHost) {
+        val c = synchronized(lock) { current?.takeIf { it.host === host } } ?: return
+        var fatal: Error? = null
+        try { wake.serviceDestroyed(host) } catch (failure: Throwable) {
+            remember(c, failure, 0)
+            if (failure is Error) fatal = failure
+        }
+        stopOwned(c, ServiceVoiceStop.DESTROYED)
+        fatal?.let { throw it }
+    }
     fun stop(session: ServiceVoiceSession, reason: ServiceVoiceStop) {
-        val owner = synchronized(lock) { policy.current?.takeIf { it.session === session } } ?: return
-        revoke(owner, reason)
+        val c = synchronized(lock) { current?.takeIf { it.session === session } } ?: return
+        stopOwned(c, reason)
     }
-    private fun unassociated(registration: ServiceVoiceRegistration) {
-        synchronized(lock) { policy.association(registration) } ?: return
-        // Notification alone never proves paired wake/108/search/output cleanup.
-        // Actual operation-bound consumption belongs to separately scoped leaf adapters.
+    internal fun stopFromVisibleUi(activity: Activity) {
+        if (Looper.myLooper() !== lanes.main.looper) return
+        val facts = ports.platform.observeVisible(activity)
+        if (facts.foreground != WakePolicy.Foreground.RESUMED || !activity.hasWindowFocus()) return
+        val c = synchronized(lock) { current } ?: return
+        stopOwned(c, ServiceVoiceStop.UI)
     }
-    private fun sample(owner: Current): Long? = try { ports.clock() }
-    catch (failure: Throwable) {
-        synchronized(lock) { policy.fail(owner, failure) }
+    private fun addressed(value: ServiceVoiceRegistration, vararg kinds: Kind): Registration? = synchronized(lock) {
+        records[value]?.takeIf { !it.done && it.owner === current && it.kind in kinds }
+    }
+    private fun live(r: Registration): Current? = current?.takeIf {
+        r.owner === it && !r.retired && !r.done && !it.revoked && it.active === r && phaseMatches(r, it)
+    }
+    private fun phaseMatches(r: Registration, c: Current): Boolean =
+        if (r.kind == Kind.WAKE) c.phase == Phase.STARTING || c.phase == Phase.WAKE || c.phase == Phase.WAKE_CLEANUP
+        else r.phase == c.phase
+    private fun register(c: Current, kind: Kind, capture: ServiceVoiceCapture? = null,
+        afterPrompt: ServiceVoiceCapture? = null): Registration =
+        Registration(c, kind, c.phase, capture, afterPrompt).also { records[it] = it; c.active = it }
+    private fun liveCompleted(r: Registration): Boolean = current === r.owner && !r.owner.revoked &&
+        !r.retired && r.owner.active === r && phaseMatches(r, r.owner)
+
+    private fun wakeOutcome(value: ServiceVoiceRegistration) {
+        val r = addressed(value, Kind.WAKE) ?: return
+        val result = read(r.owner, 0) { wake.takeServiceWakeOutcome(value) } ?: return
+        val known = result.audioLease == ServiceVoiceLeaseSettlement.RELEASED &&
+            result.inferenceLease == ServiceVoiceLeaseSettlement.RELEASED &&
+            (result.audioCleanup == null || result.audioCleanup?.release == CaptureRelease.CONFIRMED) &&
+            (result.decoderCleanup == null || result.decoderCleanup?.release == StreamRelease.CONFIRMED)
+        val matched = known && result.audioCleanup != null && result.decoderCleanup != null && result.keyword == "саманта"
+        onControl(r.owner) {
+            synchronized(lock) { if (r.done) return@onControl; r.outcome = result; r.done = known }
+            if (!known) { stopOwned(r.owner, ServiceVoiceStop.ADMISSION, unknown = true); return@onControl }
+            if (synchronized(lock) { liveCompleted(r) }) {
+                if (!matched) stopOwned(r.owner, ServiceVoiceStop.ADMISSION)
+                else {
+                    synchronized(lock) { if (liveCompleted(r)) r.owner.phase = Phase.WAKE_CLEANUP }
+                    beginCapture(r.owner, ServiceVoiceCapture.COMMAND)
+                }
+            } else finishIfSettled(r.owner)
+        }
+    }
+    private fun beginCapture(c: Current, mode: ServiceVoiceCapture) {
+        val now = time(c) ?: return
+        if (!access(c) || expired(c, now)) return
+        val r = synchronized(lock) {
+            if (current !== c || c.revoked) return
+            c.phase = when (mode) {
+                ServiceVoiceCapture.COMMAND -> Phase.COMMAND
+                ServiceVoiceCapture.PREVIEW_CONFIRM -> Phase.PREVIEW_CONFIRM
+                ServiceVoiceCapture.SEND_CONFIRM -> Phase.SEND_CONFIRM
+                ServiceVoiceCapture.SPEAK_CONFIRM -> Phase.SPEAK_CONFIRM
+            }
+            if (mode == ServiceVoiceCapture.COMMAND) c.phaseDeadline = c.cycleDeadline
+            register(c, Kind.CAPTURE, mode)
+        }
+        effect(r) {
+            val host = synchronized(lock) { c.host } ?: run { stopOwned(c, ServiceVoiceStop.DESTROYED); return@effect }
+            val reservation = ports.capture.reserve(r, mode, c.selection, CaptureAccess(r), host)
+            if (reservation == null) { stopOwned(c, ServiceVoiceStop.ADMISSION); return@effect }
+            val pending = synchronized(lock) {
+                r.reservation = reservation
+                r.pendingCapture.also { r.pendingCapture = null }
+            }
+            if (synchronized(lock) { live(r) != null }) ports.capture.start(r) else ports.capture.stop(r)
+            if (pending != null) onControl(c) { processCapture(r, pending.first, pending.second) }
+        }
+    }
+    private fun captureOutcome(value: ServiceVoiceRegistration, outcome: DictationServiceOutcome) {
+        val r = addressed(value, Kind.CAPTURE) ?: return
+        // The take occurs synchronously within #108's original guarded publication callback.
+        val result = read(r.owner, 1) { ports.capture.takeOutcome(value, outcome) } ?: return
+        val now = time(r.owner)
+        if (now == null) {
+            synchronized(lock) { r.outcome = result; r.done = result.cleanup == DictationServiceCleanup.KNOWN }
+            finishIfSettled(r.owner)
+            return
+        }
+        val pending = synchronized(lock) {
+            if (r.reservation == null) {
+                if (r.pendingCapture == null) r.pendingCapture = result to now
+                true
+            } else false
+        }
+        if (!pending) onControl(r.owner) { processCapture(r, result, now) }
+    }
+    private fun processCapture(r: Registration, result: DictationServiceResult, acknowledgedAt: Long) {
+        val c = r.owner
+        val known = result.cleanup == DictationServiceCleanup.KNOWN
+        val eligible = synchronized(lock) {
+            if (r.done || current !== c) return
+            r.outcome = result
+            r.done = known
+            liveCompleted(r)
+        }
+        if (!known) { stopOwned(c, ServiceVoiceStop.ADMISSION, unknown = true); return }
+        if (!eligible) { finishIfSettled(c); return }
+        if (expired(c, acknowledgedAt) || !access(c)) return
+        val proposal = result.proposal
+        if (result.completion != UseCompletion.CURRENT || proposal == null) {
+            stopOwned(c, ServiceVoiceStop.ADMISSION); return
+        }
+        when (r.capture) {
+            ServiceVoiceCapture.COMMAND -> prepareQuery(r, proposal)
+            ServiceVoiceCapture.PREVIEW_CONFIRM -> if (exact(proposal.text, "повтори запрос"))
+                beginPayloadOutput(c, false, acknowledgedAt) else stopOwned(c, ServiceVoiceStop.UI)
+            ServiceVoiceCapture.SEND_CONFIRM -> if (exact(proposal.text, "отправить поиск"))
+                beginSearch(c, acknowledgedAt) else stopOwned(c, ServiceVoiceStop.UI)
+            ServiceVoiceCapture.SPEAK_CONFIRM -> if (exact(proposal.text, "озвучь результат"))
+                beginPayloadOutput(c, true, acknowledgedAt) else stopOwned(c, ServiceVoiceStop.UI)
+            null -> stopOwned(c, ServiceVoiceStop.ADMISSION)
+        }
+    }
+
+    private fun prepareQuery(r: Registration, proposal: DictationProposal) {
+        val c = r.owner
+        val intent = proposal.intent as? CommandIntent.SearchWeb
+        val query = intent?.query?.let(WebSearchQuery::validate)
+        if (query == null) { stopOwned(c, ServiceVoiceStop.UI); return }
+        postMain(c) {
+            val revision = WebSearchCoordinator.get(app).settingsStatus().revision
+            onControl(c) {
+                if (!access(c)) return@onControl
+                synchronized(lock) {
+                    if (!liveCompleted(r)) return@onControl
+                    c.query = Query(c, query.value)
+                    c.configRevision = revision
+                }
+                prompt(c, ServiceVoicePrompt.ASK_PREVIEW, ServiceVoiceCapture.PREVIEW_CONFIRM)
+            }
+        }
+    }
+    private fun prompt(c: Current, prompt: ServiceVoicePrompt, next: ServiceVoiceCapture) {
+        val now = time(c) ?: return
+        if (expired(c, now) || !access(c)) return
+        val r = synchronized(lock) {
+            if (current !== c || c.revoked) return
+            c.phase = when (next) {
+                ServiceVoiceCapture.PREVIEW_CONFIRM -> Phase.PREVIEW_CONFIRM
+                ServiceVoiceCapture.SEND_CONFIRM -> Phase.SEND_CONFIRM
+                ServiceVoiceCapture.SPEAK_CONFIRM -> Phase.SPEAK_CONFIRM
+                else -> return
+            }
+            c.phaseDeadline = limit(c, now, 60000L)
+            register(c, Kind.PROMPT, afterPrompt = next)
+        }
+        effect(r) {
+            checkNotNull(c.host).addMediaPlaybackType()
+            ports.speech.prompt(r, prompt, c.selection)
+        }
+    }
+    private fun beginPayloadOutput(c: Current, result: Boolean, consentAt: Long) {
+        if (!access(c)) return
+        val r = synchronized(lock) {
+            if (current !== c || c.revoked) return
+            val payload: Payload = (if (result) c.result else c.query) ?: return
+            c.phase = if (result) Phase.SPEAK else Phase.PREVIEW
+            c.phaseDeadline = limit(c, consentAt, 60000L)
+            register(c, if (result) Kind.SPEAK else Kind.PREVIEW).also {
+                issue(it, if (result) ServiceVoiceEffect.RESULT_SPEECH else ServiceVoiceEffect.QUERY_PREVIEW,
+                    payload, consentAt)
+            }
+        }
+        effect(r) {
+            checkNotNull(c.host).addMediaPlaybackType()
+            val permit = checkNotNull(r.permit).identity
+            if (result) ports.speech.result(r, checkNotNull(c.result), permit, c.selection)
+            else ports.speech.preview(r, checkNotNull(c.query), permit, c.selection)
+        }
+    }
+    private fun beginSearch(c: Current, consentAt: Long) {
+        if (!access(c)) return
+        val r = synchronized(lock) {
+            if (current !== c || c.revoked) return
+            val query = c.query ?: return
+            c.phase = Phase.SEARCH
+            // Original transport/summary owners retain their own unchanged deadlines.
+            c.phaseDeadline = c.cycleDeadline
+            register(c, Kind.SEARCH).also { issue(it, ServiceVoiceEffect.SEARCH_SEND, query, consentAt) }
+        }
+        effect(r) { ports.search.start(r, checkNotNull(c.query), c.selection, checkNotNull(r.permit).identity) }
+    }
+    private fun searchOutcome(value: ServiceVoiceRegistration) {
+        val r = addressed(value, Kind.SEARCH) ?: return
+        val result = read(r.owner, 2) { ports.search.takeOutcome(value) } ?: return
+        onControl(r.owner) {
+            val c = r.owner
+            val eligible = synchronized(lock) {
+                if (r.done || current !== c) return@onControl
+                r.done = result.cleanup == ServiceVoiceIoSettlement.SETTLED
+                r.outcome = result
+                liveCompleted(r)
+            }
+            // This addressed view comes from the actual adapter's retained IO AND summary receipt.
+            // A notification or nullable text alone is never settlement evidence.
+            if (result.cleanup != ServiceVoiceIoSettlement.SETTLED) {
+                stopOwned(c, ServiceVoiceStop.ADMISSION, unknown = true); return@onControl
+            }
+            if (!eligible) { finishIfSettled(c); return@onControl }
+            if (!access(c)) return@onControl
+            val actualRequest = synchronized(lock) { r.request }
+            val text = result.text
+            if (actualRequest == null || result.request !== actualRequest || text == null ||
+                text.isBlank() || text.length > 2048) {
+                stopOwned(c, ServiceVoiceStop.ADMISSION); return@onControl
+            }
+            synchronized(lock) { if (liveCompleted(r)) c.result = Result(c, text) else return@onControl }
+            prompt(c, ServiceVoicePrompt.ASK_SPEAK, ServiceVoiceCapture.SPEAK_CONFIRM)
+        }
+    }
+    private fun outputOutcome(value: ServiceVoiceRegistration) {
+        val r = addressed(value, Kind.PROMPT, Kind.PREVIEW, Kind.SPEAK) ?: return
+        val result = read(r.owner, 3) { ports.speech.takeCleanup(value) } ?: return
+        // Anchor at actual acknowledged output cleanup, never at delayed control execution.
+        val acknowledgedAt = time(r.owner)
+        onControl(r.owner) {
+            val c = r.owner
+            val known = result.cleanup.known
+            val eligible = synchronized(lock) {
+                if (r.done || current !== c) return@onControl
+                r.outcome = result
+                r.done = known
+                liveCompleted(r)
+            }
+            if (!known) { stopOwned(c, ServiceVoiceStop.ADMISSION, unknown = true); return@onControl }
+            if (!eligible || acknowledgedAt == null) { finishIfSettled(c); return@onControl }
+            if (!access(c) || expired(c, acknowledgedAt)) return@onControl
+            when (r.kind) {
+                Kind.PROMPT -> {
+                    val mode = r.afterPrompt ?: run { stopOwned(c, ServiceVoiceStop.ADMISSION); return@onControl }
+                    synchronized(lock) { c.phaseDeadline = limit(c, acknowledgedAt, 45000L) }
+                    beginCapture(c, mode)
+                }
+                Kind.PREVIEW -> prompt(c, ServiceVoicePrompt.ASK_SEND, ServiceVoiceCapture.SEND_CONFIRM)
+                Kind.SPEAK -> stopOwned(c, ServiceVoiceStop.UI, anchor = acknowledgedAt)
+                else -> Unit
+            }
+        }
+    }
+    private fun issue(r: Registration, kind: ServiceVoiceEffect, payload: Payload, consentAt: Long) {
+        check(live(r) != null && r.permit == null && payload.owner === r.owner)
+        val permit = Permit(r, Effect(), kind, payload, minOf(limit(r.owner, consentAt, 1000L), r.owner.phaseDeadline))
+        r.permit = permit
+        permits[permit.identity] = permit
+    }
+    private fun consume(value: ServiceVoiceRegistration, identity: ServiceVoiceEffectPermit,
+        kind: ServiceVoiceEffect, text: String, request: WebSearchController.Request?): Boolean {
+        val p = synchronized(lock) {
+            val r = records[value] ?: return false
+            if (live(r) == null) return false
+            permits[identity]?.takeIf { it.registration === r && it.identity === identity &&
+                it.kind == kind && !it.consumed && it.payload.owner === r.owner }
+        } ?: return false
+        val c = p.registration.owner
+        if (!access(c)) return false
+        val actual = text.toByteArray(Charsets.UTF_8)
+        val matches = try {
+            actual.size == p.payload.length &&
+                MessageDigest.getInstance("SHA-256").digest(actual).joinToString("") {
+                    "%02x".format(it.toInt() and 255)
+                } == p.payload.digest && p.payload.text == text
+        } finally { actual.fill(0) }
+        if (!matches) { stopOwned(c, ServiceVoiceStop.ADMISSION); return false }
+        val now = time(c) ?: return false
+        var expiredPermit = false
+        var wrongRequest = false
+        val consumed = synchronized(lock) {
+            if (live(p.registration) !== c || permits[identity] !== p || p.consumed) return false
+            if (request != null && (kind != ServiceVoiceEffect.SEARCH_SEND ||
+                    request.credentialRevision != c.configRevision || p.registration.request != null)) {
+                wrongRequest = true
+                false
+            } else if (now >= p.deadline || now >= c.phaseDeadline || now >= c.cycleDeadline) {
+                expiredPermit = true
+                false
+            } else {
+                p.consumed = true
+                permits.remove(identity)
+                if (request != null) p.registration.request = request
+                true
+            }
+        }
+        if (wrongRequest) stopOwned(c, ServiceVoiceStop.ADMISSION)
+        else if (expiredPermit) stopOwned(c, ServiceVoiceStop.DEADLINE)
+        return consumed
+    }
+
+    private fun access(c: Current): Boolean {
+        val phase = synchronized(lock) {
+            if (current !== c || c.revoked) return false
+            c.phase
+        }
+        val now = time(c) ?: return false
+        if (expired(c, now)) return false
+        if (RuntimeAdmission.isQuarantined() || !selections.isCurrent(c.selection)) {
+            stopOwned(c, ServiceVoiceStop.ADMISSION); return false
+        }
+        // Wake's existing actual owner/context classifier remains authoritative in its own phase.
+        if (phase == Phase.STARTING || phase == Phase.WAKE) return true
+        val facts = read(c, 5) { ports.platform.observeCurrent() } ?: return false
+        val reason = when {
+            facts.access.permissions != WakePolicy.Permissions.READY -> ServiceVoiceStop.PERMISSION
+            facts.access.notifications != WakePolicy.Notifications.READY -> ServiceVoiceStop.PERMISSION
+            facts.access.interruption != WakePolicy.Interruption.CLEAR -> ServiceVoiceStop.CALL
+            facts.mode != WakeModeClassification.NORMAL -> ServiceVoiceStop.ADMISSION
+            else -> null
+        }
+        // Phase-owned COMMUNICATION proof is still OPEN. Never coerce UNKNOWN to CLEAR/NORMAL.
+        if (reason != null) { stopOwned(c, reason); return false }
+        return synchronized(lock) { current === c && !c.revoked }
+    }
+    private fun expired(c: Current, now: Long): Boolean {
+        val deadline = synchronized(lock) {
+            if (current !== c || c.revoked) return true
+            minOf(c.phaseDeadline, c.cycleDeadline)
+        }
+        if (now < deadline) return false
+        stopOwned(c, ServiceVoiceStop.DEADLINE, anchor = deadline)
+        return true
+    }
+    private fun effect(r: Registration, action: () -> Unit) {
+        postMain(r.owner) {
+            if (synchronized(lock) { live(r) == null } || !access(r.owner)) return@postMain
+            synchronized(lock) {
+                if (live(r) == null) return@postMain
+                r.entered = true
+            }
+            action()
+        }
+    }
+    private fun onControl(c: Current, action: () -> Unit) {
+        val wrapped = Runnable {
+            if (synchronized(lock) { current !== c }) return@Runnable
+            try { action() } catch (failure: Throwable) { failed(c, failure, 6) }
+        }
+        if (Looper.myLooper() === lanes.control.looper) wrapped.run()
+        else if (!lanes.control.post(wrapped)) {
+            remember(c, IllegalStateException("Cycle control rejected"), 6)
+            stopOwned(c, ServiceVoiceStop.ADMISSION, unknown = true)
+        }
+    }
+    private fun postMain(c: Current, action: () -> Unit) {
+        val wrapped = Runnable {
+            if (synchronized(lock) { current !== c }) return@Runnable
+            try { action() } catch (failure: Throwable) { failed(c, failure, 6) }
+        }
+        if (Looper.myLooper() === lanes.main.looper) wrapped.run()
+        else if (!lanes.main.post(wrapped)) {
+            remember(c, IllegalStateException("Cycle main rejected"), 6)
+            stopOwned(c, ServiceVoiceStop.ADMISSION, unknown = true)
+        }
+    }
+    private fun schedule(c: Current) {
+        if (synchronized(lock) { current !== c }) return
+        if (!lanes.control.postDelayed({ poll(c) }, 250L)) {
+            remember(c, IllegalStateException("Cycle watchdog rejected"), 6)
+            stopOwned(c, ServiceVoiceStop.DEADLINE, unknown = true)
+        }
+    }
+    private fun poll(c: Current) {
+        if (synchronized(lock) { current !== c }) return
+        val now = time(c)
+        if (now != null) {
+            val stopped = synchronized(lock) { c.revoked }
+            if (stopped) {
+                val deadline = synchronized(lock) { c.cleanupDeadline }
+                if (deadline != null && now >= deadline && synchronized(lock) {
+                        records.values.any { it.owner === c && !it.done }
+                    }) quarantine(c)
+                finishIfSettled(c)
+            } else {
+                if (!expired(c, now)) {
+                    val phase = synchronized(lock) { c.phase }
+                    if (phase == Phase.STARTING || phase == Phase.WAKE) {
+                        // Read the real published wake phase on its required main lane.
+                        // Original wake control owns its startup/listening/native deadlines.
+                        postMain(c) {
+                            val snapshot = wake.snapshot()
+                            synchronized(lock) {
+                                if (current === c && !c.revoked &&
+                                    (c.phase == Phase.STARTING || c.phase == Phase.WAKE)) {
+                                    if (snapshot.generation != null) c.wakeGeneration = snapshot.generation
+                                    if (snapshot.phase == WakePolicy.Phase.LISTENING) c.phase = Phase.WAKE
+                                }
+                            }
+                        }
+                    } else access(c)
+                }
+            }
+        }
+        schedule(c)
+    }
+    private fun stopOwned(c: Current, reason: ServiceVoiceStop, anchor: Long? = null, unknown: Boolean = false) {
+        val first = synchronized(lock) {
+            if (current !== c) return
+            if (unknown) { c.unknown = true; sticky = true }
+            if (c.revoked) false else {
+                c.revoked = true
+                c.reason = reason
+                c.phase = if (c.unknown) Phase.ERROR else Phase.STOPPING
+                permits.entries.removeAll { it.value.registration.owner === c }
+                records.values.filter { it.owner === c }.forEach { r ->
+                    r.retired = true
+                    if (!r.entered) r.done = true // Actual no-dispatch fact; queued effects revalidate before entry.
+                }
+                c.query?.text = null
+                c.result?.text = null
+                c.query = null
+                c.result = null
+                true
+            }
+        }
+        if (unknown) quarantine(c)
+        if (!first) { finishIfSettled(c); return }
+        val at = anchor ?: if (unknown) null else time(c)
+        if (at != null) synchronized(lock) {
+            if (current === c && c.cleanupAnchor == null) {
+                c.cleanupAnchor = at
+                try { c.cleanupDeadline = Math.addExact(at, 5000L) }
+                catch (failure: ArithmeticException) {
+                    c.remember(failure, 5); c.unknown = true; sticky = true; c.phase = Phase.ERROR
+                }
+            }
+        }
+        cleanup(c)
+        finishIfSettled(c)
+    }
+    private fun cleanup(c: Current) {
+        postMain(c) {
+            val pending = synchronized(lock) { records.values.filter { it.owner === c && !it.done && it.entered } }
+            var fatal: Error? = null
+            pending.forEach { r ->
+                try {
+                    when (r.kind) {
+                        Kind.WAKE -> {
+                            val generation = c.wakeGeneration ?: wake.snapshot().generation
+                            if (generation != null) {
+                                val host = c.host
+                                if (host != null) wake.serviceStop(generation, host) else wake.stopFromUi(generation)
+                            }
+                        }
+                        Kind.CAPTURE -> ports.capture.stop(r)
+                        Kind.SEARCH -> ports.search.stop(r)
+                        Kind.PROMPT, Kind.PREVIEW, Kind.SPEAK -> ports.speech.stop(r)
+                    }
+                } catch (failure: Throwable) {
+                    remember(c, failure, r.kind.ordinal.coerceAtMost(6))
+                    if (failure is Error && fatal == null) fatal = failure
+                }
+            }
+            fatal?.let { throw it }
+        }
+    }
+    private fun quarantine(c: Current) {
+        val request = synchronized(lock) {
+            if (current !== c) return
+            c.unknown = true
+            sticky = true
+            c.phase = Phase.ERROR
+            if (c.quarantineRequested) false else { c.quarantineRequested = true; true }
+        }
+        if (request) {
+            try { RuntimeAdmission.requestQuarantineUnknown() }
+            catch (failure: Throwable) {
+                remember(c, failure, 6)
+                if (failure is Error) throw failure
+            }
+        }
+    }
+    private fun finishIfSettled(c: Current) {
+        val deadline = synchronized(lock) {
+            if (current !== c || !c.revoked) return
+            if (records.values.any { it.owner === c && !it.done }) return
+            c.cleanupDeadline
+        }
+        if (!c.unknown && deadline != null) {
+            val now = time(c) ?: return
+            if (now >= deadline) quarantine(c)
+        }
+        val host = synchronized(lock) {
+            if (current !== c || records.values.any { it.owner === c && !it.done }) return
+            terminalReason = c.reason
+            if (c.unknown) sticky = true
+            records.entries.removeAll { it.value.owner === c }
+            permits.entries.removeAll { it.value.registration.owner === c }
+            current = null
+            c.host
+        }
+        // All actual addressed leaf outcomes are known; no shared complete/reset is performed here.
+        selections.revoke(c.selection)
+        if (host != null && !lanes.main.post {
+                try { host.stopForegroundAndSelf() }
+                catch (failure: Throwable) {
+                    synchronized(lock) { sticky = true; c.remember(failure, 4) }
+                    RuntimeAdmission.requestQuarantineUnknown()
+                    if (failure is Error) throw failure
+                }
+            }) {
+            synchronized(lock) { sticky = true }
+            RuntimeAdmission.requestQuarantineUnknown()
+        }
+    }
+    private fun time(c: Current): Long? {
+        if (synchronized(lock) { current !== c }) return null
+        val now = try { ports.clock() } catch (failure: Throwable) {
+            remember(c, failure, 5)
+            stopOwned(c, ServiceVoiceStop.DEADLINE, unknown = true)
+            if (failure is Error) throw failure
+            return null
+        }
+        val valid = synchronized(lock) {
+            if (current !== c) return null
+            if (now < 0 || lastTime?.let { now < it } == true) false else { lastTime = now; true }
+        }
+        if (!valid) {
+            remember(c, IllegalStateException("Invalid cycle clock"), 5)
+            stopOwned(c, ServiceVoiceStop.DEADLINE, unknown = true)
+            return null
+        }
+        return now
+    }
+    private fun initialTime(): Long? {
+        val now = try { ports.clock() } catch (failure: Throwable) {
+            synchronized(lock) { sticky = true; terminalReason = ServiceVoiceStop.DEADLINE }
+            if (failure is Error) throw failure
+            return null
+        }
+        return synchronized(lock) {
+            if (now < 0 || lastTime?.let { now < it } == true) {
+                sticky = true; terminalReason = ServiceVoiceStop.DEADLINE; null
+            } else { lastTime = now; now }
+        }
+    }
+    private fun checked(anchor: Long, duration: Long): Long? = try { Math.addExact(anchor, duration) }
+    catch (_: ArithmeticException) { sticky = true; terminalReason = ServiceVoiceStop.DEADLINE; null }
+    private fun limit(c: Current, anchor: Long, duration: Long): Long =
+        minOf(Math.addExact(anchor, duration), c.cycleDeadline)
+    private fun exact(value: String, expected: String): Boolean = value.trim().lowercase(Locale.ROOT) == expected
+    private fun remember(c: Current, failure: Throwable, slot: Int) = synchronized(lock) {
+        if (current === c) c.remember(failure, slot)
+    }
+    private fun failed(c: Current, failure: Throwable, slot: Int) {
+        remember(c, failure, slot)
+        stopOwned(c, ServiceVoiceStop.ADMISSION)
         if (failure is Error) throw failure
-        null
     }
-    private fun revoke(owner: Current, reason: ServiceVoiceStop) {
-        // Revoke first, before an external clock call or any future cleanup effect.
-        if (!synchronized(lock) { policy.revoke(owner, reason) }) return
-        val now = sample(owner) ?: return
-        synchronized(lock) { policy.anchor(owner, now) }
-    }
+    private fun <T> read(c: Current, slot: Int, action: () -> T): T? = try { action() }
+    catch (failure: Throwable) { failed(c, failure, slot); null }
 }
