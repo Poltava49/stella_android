@@ -328,7 +328,13 @@ class H2IdentityPublicationIndependentTest(unittest.TestCase):
                     if mode == "missing":
                         v.pop(field)
                     else:
-                        v[field] = [] if mode == "wrong_type" else "foreign"
+                        v[field] = (
+                            []
+                            if mode == "wrong_type"
+                            else "   "
+                            if field == "reviewer"
+                            else "foreign"
+                        )
                     write(p, v)
                     self.deny_new(x, self.grant(x))
         with self.fixture() as x:
