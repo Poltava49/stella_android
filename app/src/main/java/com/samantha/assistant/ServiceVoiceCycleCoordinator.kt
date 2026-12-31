@@ -134,6 +134,8 @@ internal class ServiceVoiceCycleCoordinator(
             c.phase == expectedPhase && c.cycleDeadline == cycleDeadlineMs && c.phaseDeadline == phaseDeadlineMs &&
             r.modeResource === observation.resource &&
             lastTime?.let { it < cycleDeadlineMs && it < phaseDeadlineMs } == true
+        // Called only under the coordinator monitor; no source/authority/clock reads.
+        fun matchesPrivateLedger(): Boolean = bound()
         override fun isCurrent(): Boolean {
             if (!synchronized(lock) { bound() }) return false
             // Addressed producer getter only: no clock, framework reads, use/admission or effects.
@@ -641,10 +643,16 @@ internal class ServiceVoiceCycleCoordinator(
             (access.confirmed && access.context?.let { !reportFresh(it, now) } == true)) {
             stopOwned(c, ServiceVoiceStop.ADMISSION); return false
         }
+        // Final clock is not a revocation barrier. Recheck addressed source/selection/owner/loss
+        // after it, then linearize only private identities below; never renew the clock/TTL here.
+        if (!finalAccessCurrent(c, access.context)) {
+            stopOwned(c, ServiceVoiceStop.ADMISSION); return false
+        }
         var expiredPermit = false
         var wrongRequest = false
         val consumed = synchronized(lock) {
-            if (live(p.registration) !== c || c.phase != access.phase || permits[identity] !== p || p.consumed) return false
+            if (live(p.registration) !== c || c.phase != access.phase || permits[identity] !== p || p.consumed ||
+                access.context?.let { !it.matchesPrivateLedger() } == true) return false
             if (request != null && (kind != ServiceVoiceEffect.SEARCH_SEND ||
                     request.credentialRevision != c.configRevision || p.registration.request != null)) {
                 wrongRequest = true
@@ -712,10 +720,20 @@ internal class ServiceVoiceCycleCoordinator(
             else -> null
         }
         if (reason != null) { stopOwned(c, reason); return null }
+        if (!finalAccessCurrent(c, context)) {
+            stopOwned(c, ServiceVoiceStop.ADMISSION); return null
+        }
         return synchronized(lock) {
             if (current === c && !c.revoked && c.phase == phase &&
-                (r == null || live(r) === c)) AccessObservation(phase, facts, context, confirmed) else null
+                (r == null || live(r) === c) && context?.let { !it.matchesPrivateLedger() } != true)
+                AccessObservation(phase, facts, context, confirmed) else null
         }
+    }
+    /** Clock-free final revocation observations, outside policy lock and after the final timestamp. */
+    private fun finalAccessCurrent(c: Current, context: OwnModeContext?): Boolean {
+        if (!selections.isCurrent(c.selection) || RuntimeAdmission.isQuarantined()) return false
+        if (context != null && (!context.isCurrent() || !resourceCurrent(context))) return false
+        return selections.isCurrent(c.selection) && !RuntimeAdmission.isQuarantined()
     }
     private fun resourceCurrent(context: OwnModeContext): Boolean {
         val observation = context.observation
