@@ -179,7 +179,7 @@ class H2IdentityPublicationIndependentTest(unittest.TestCase):
         )
 
     def consumed(self, x: Any) -> bool:
-        return (x["work"] / "h2-publish-grant.consumed.json").exists()
+        return Path(x["work"], "h2-publish-grant.consumed.json").exists()
 
     def deny_new(self, x: Any, grant: Any) -> None:
         before = len(x["calls"])
@@ -474,11 +474,12 @@ class H2IdentityPublicationIndependentTest(unittest.TestCase):
         with self.fixture(full=True) as x:
 
             def publication() -> None:
-                event = {"success": False}
+                event: dict[str, object] = {"success": False}
                 x["publisher"].append(event)
                 grant = self.ready(x)
-                event["receipt"] = self.publish(x, grant)
-                event["success"] = event["receipt"]["state"] == "PUBLISHED"
+                receipt = self.publish(x, grant)
+                event["receipt"] = receipt
+                event["success"] = receipt["state"] == "PUBLISHED"
 
             x["clock"].publisher_due = publication
             result = x["c"].run()
