@@ -15,9 +15,9 @@ from tools.process.project import validate_project
 
 ROOT = Path(__file__).resolve().parent
 MARKERS = ("app/build.gradle.kts", "settings.gradle.kts", "gradlew")
-ANDROID_FILES = "PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_llm_assets.py test_prepare_tinyasr_assets.py test_verify_tinyasr_inputs_independent.py"
+ANDROID_FILES = "PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_llm_assets.py test_prepare_tinyasr_assets.py test_verify_tinyasr_inputs_independent.py test_prepare_tinyasr_native.py"
 PURE_FILES = "PYTHON_FILES := checks.py test_checks.py tools test_process*.py"
-ANDROID_SOURCE = "checks,tools.process,tools.prepare_asr_assets,tools.prepare_llm_assets,tools.prepare_tinyasr_assets,tools.verify_tinyasr_inputs"
+ANDROID_SOURCE = "checks,tools.process,tools.prepare_asr_assets,tools.prepare_llm_assets,tools.prepare_tinyasr_assets,tools.verify_tinyasr_inputs,tools.prepare_tinyasr_native"
 
 
 class AndroidMigrationIndependentTests(unittest.TestCase):

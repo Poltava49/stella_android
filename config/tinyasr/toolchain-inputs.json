@@ -1,0 +1,182 @@
+{
+  "androidApi": 33,
+  "apiVersion": 10,
+  "engineRevision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+  "executionProtocolRequired": true,
+  "hosts": {
+    "aarch64-apple-darwin": {
+      "ndk": {
+        "archive": null,
+        "hostDirectory": "darwin-x86_64",
+        "revision": "28.2.13676358"
+      },
+      "rust": [
+        {
+          "bytes": 50728492,
+          "checksum": {
+            "algorithm": "sha256",
+            "value": "23948a0a9c162fd2952defb3fb0462c44e8fcfd1a4ab8a274a1e1bdb2cf810a3"
+          },
+          "filename": "rustc-1.99.1-aarch64-apple-darwin.tar.xz",
+          "package": "rustc",
+          "target": "aarch64-apple-darwin",
+          "url": "https://static.rust-lang.org/dist/2026-10-15/rustc-1.99.1-aarch64-apple-darwin.tar.xz"
+        },
+        {
+          "bytes": 8950664,
+          "checksum": {
+            "algorithm": "sha256",
+            "value": "685e563d94db1f003ffa5f5831439eec02569b9950b69867953c8213269c1eaf"
+          },
+          "filename": "cargo-1.99.1-aarch64-apple-darwin.tar.xz",
+          "package": "cargo",
+          "target": "aarch64-apple-darwin",
+          "url": "https://static.rust-lang.org/dist/2026-10-15/cargo-1.99.1-aarch64-apple-darwin.tar.xz"
+        },
+        {
+          "bytes": 30709240,
+          "checksum": {
+            "algorithm": "sha256",
+            "value": "fe79d6ab5a0321de26463999d8c112b8ad3eafbcbcf822d66a2300b45dde1031"
+          },
+          "filename": "rust-std-1.99.1-aarch64-apple-darwin.tar.xz",
+          "package": "rust-std",
+          "target": "aarch64-apple-darwin",
+          "url": "https://static.rust-lang.org/dist/2026-10-15/rust-std-1.99.1-aarch64-apple-darwin.tar.xz"
+        },
+        {
+          "bytes": 30404588,
+          "checksum": {
+            "algorithm": "sha256",
+            "value": "7463b06bb5f734c02d3bac967538b4de4da910fb90668398bc21b10b5620e35d"
+          },
+          "filename": "rust-std-1.99.1-aarch64-linux-android.tar.xz",
+          "package": "rust-std",
+          "target": "aarch64-linux-android",
+          "url": "https://static.rust-lang.org/dist/2026-10-15/rust-std-1.99.1-aarch64-linux-android.tar.xz"
+        },
+        {
+          "bytes": 30216248,
+          "checksum": {
+            "algorithm": "sha256",
+            "value": "48132cd1f40a8112345ead45e8483495ab48285f152100f3ae1b1190bed4d8d4"
+          },
+          "filename": "rust-std-1.99.1-x86_64-linux-android.tar.xz",
+          "package": "rust-std",
+          "target": "x86_64-linux-android",
+          "url": "https://static.rust-lang.org/dist/2026-10-15/rust-std-1.99.1-x86_64-linux-android.tar.xz"
+        }
+      ]
+    },
+    "x86_64-unknown-linux-gnu": {
+      "ndk": {
+        "archive": {
+          "bytes": 722261334,
+          "checksum": {
+            "algorithm": "sha1",
+            "value": "a7b54a5de87fecd125a17d54f73c446199e72a64"
+          },
+          "filename": "android-ndk-r28c-linux.zip",
+          "url": "https://dl.google.com/android/repository/android-ndk-r28c-linux.zip"
+        },
+        "hostDirectory": "linux-x86_64",
+        "revision": "28.2.13676358"
+      },
+      "rust": [
+        {
+          "bytes": 84098960,
+          "checksum": {
+            "algorithm": "sha256",
+            "value": "2ff05ff9c08a90861e7f6e4065b40a8b87463b4576186fd613871c3e37f2091f"
+          },
+          "filename": "rustc-1.99.1-x86_64-unknown-linux-gnu.tar.xz",
+          "package": "rustc",
+          "target": "x86_64-unknown-linux-gnu",
+          "url": "https://static.rust-lang.org/dist/2026-10-15/rustc-1.99.1-x86_64-unknown-linux-gnu.tar.xz"
+        },
+        {
+          "bytes": 10954816,
+          "checksum": {
+            "algorithm": "sha256",
+            "value": "53f3521949404d595efb06a55c12c5658d4ed1c75566f33d3d514eaebe70bd8a"
+          },
+          "filename": "cargo-1.99.1-x86_64-unknown-linux-gnu.tar.xz",
+          "package": "cargo",
+          "target": "x86_64-unknown-linux-gnu",
+          "url": "https://static.rust-lang.org/dist/2026-10-15/cargo-1.99.1-x86_64-unknown-linux-gnu.tar.xz"
+        },
+        {
+          "bytes": 31563228,
+          "checksum": {
+            "algorithm": "sha256",
+            "value": "109b074225bf5b9ea3820890876bfdf4ed161adbfaf94b2b4b5984c85ee5d958"
+          },
+          "filename": "rust-std-1.99.1-x86_64-unknown-linux-gnu.tar.xz",
+          "package": "rust-std",
+          "target": "x86_64-unknown-linux-gnu",
+          "url": "https://static.rust-lang.org/dist/2026-10-15/rust-std-1.99.1-x86_64-unknown-linux-gnu.tar.xz"
+        },
+        {
+          "bytes": 30404588,
+          "checksum": {
+            "algorithm": "sha256",
+            "value": "7463b06bb5f734c02d3bac967538b4de4da910fb90668398bc21b10b5620e35d"
+          },
+          "filename": "rust-std-1.99.1-aarch64-linux-android.tar.xz",
+          "package": "rust-std",
+          "target": "aarch64-linux-android",
+          "url": "https://static.rust-lang.org/dist/2026-10-15/rust-std-1.99.1-aarch64-linux-android.tar.xz"
+        },
+        {
+          "bytes": 30216248,
+          "checksum": {
+            "algorithm": "sha256",
+            "value": "48132cd1f40a8112345ead45e8483495ab48285f152100f3ae1b1190bed4d8d4"
+          },
+          "filename": "rust-std-1.99.1-x86_64-linux-android.tar.xz",
+          "package": "rust-std",
+          "target": "x86_64-linux-android",
+          "url": "https://static.rust-lang.org/dist/2026-10-15/rust-std-1.99.1-x86_64-linux-android.tar.xz"
+        }
+      ]
+    }
+  },
+  "officialManifest": {
+    "sha256": "fb152be80975c194aa5fc684b2aec3a6e14e2b855efe2faa4e5f8ae6e590f463",
+    "url": "https://static.rust-lang.org/dist/channel-rust-1.99.1.toml"
+  },
+  "profile": {
+    "cpuOverrides": false,
+    "defaultFeatures": true,
+    "features": [
+      "c-api"
+    ],
+    "frozen": true,
+    "jobs": 1,
+    "lto": false,
+    "offline": true,
+    "release": true,
+    "rustflags": [
+      "-C",
+      "relocation-model=pic",
+      "-C",
+      "embed-bitcode=no"
+    ],
+    "targets": [
+      "aarch64-linux-android",
+      "x86_64-linux-android"
+    ]
+  },
+  "rustVersion": "1.99.1",
+  "source": {
+    "archive": "third_party/tinyasr/source.tar.gz",
+    "bytes": 191680,
+    "lock": "third_party/tinyasr/Cargo.lock",
+    "lockBytes": 151,
+    "lockSha256": "ab2c0471eca5c8a0f2d7014206f0c606c9002511e6e3143c002626ada0176803",
+    "manifest": "third_party/tinyasr/source-manifest.json",
+    "manifestSha256": "9049aedbea6bf9a39857bd184ea3222cbe811d5091ba48886d65c498986c3146",
+    "sha256": "9bbfa29b139b428333898263ab2e1cc62465ea51c54a44485dc5b6e06f1986a7"
+  },
+  "version": 1
+}

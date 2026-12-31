@@ -8,8 +8,8 @@ from typing import Any
 from .common import canonical
 
 MARKERS = ("app/build.gradle.kts", "settings.gradle.kts", "gradlew")
-PYTHON_FILES = "PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_llm_assets.py test_prepare_tinyasr_assets.py test_verify_tinyasr_inputs_independent.py"
-SOURCES = "checks,tools.process,tools.prepare_asr_assets,tools.prepare_llm_assets,tools.prepare_tinyasr_assets,tools.verify_tinyasr_inputs"
+PYTHON_FILES = "PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_llm_assets.py test_prepare_tinyasr_assets.py test_verify_tinyasr_inputs_independent.py test_prepare_tinyasr_native.py"
+SOURCES = "checks,tools.process,tools.prepare_asr_assets,tools.prepare_llm_assets,tools.prepare_tinyasr_assets,tools.verify_tinyasr_inputs,tools.prepare_tinyasr_native"
 RECIPES = {
     "android-check": "./gradlew --no-daemon :core:test :core:jacocoTestCoverageVerification "
     ":app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest "
@@ -30,6 +30,14 @@ JOBS = {
                     "persist-credentials": False,
                     "ref": "${{ github.event.pull_request.head.sha || github.sha }}",
                 },
+            },
+            {
+                "name": "Prepare admitted TinyASR native inputs",
+                "env": {
+                    "TINYASR_PROTOCOL_JSON": "${{ vars.TINYASR_NATIVE_STRICT_PROTOCOL_JSON }}",
+                    "TINYASR_PROTOCOL_SHA256": "${{ vars.TINYASR_NATIVE_STRICT_PROTOCOL_SHA256 }}",
+                },
+                "run": 'set -eu\nprintf \'%s\' "$TINYASR_PROTOCOL_JSON" > "$RUNNER_TEMP/tinyasr-strict-protocol.json"\nmkdir -p "$GITHUB_WORKSPACE/.native"\npython3 -m tools.prepare_tinyasr_native acquire --repo "$GITHUB_WORKSPACE" --sdk-root "$ANDROID_HOME" --cache-dir "$RUNNER_TEMP/tinyasr-native-cache" --output-dir "$GITHUB_WORKSPACE/.native/tinyasr" --protocol "$RUNNER_TEMP/tinyasr-strict-protocol.json" --protocol-sha256 "$TINYASR_PROTOCOL_SHA256"\npython3 -m tools.prepare_tinyasr_native build --offline --repo "$GITHUB_WORKSPACE" --sdk-root "$ANDROID_HOME" --cache-dir "$RUNNER_TEMP/tinyasr-native-cache" --output-dir "$GITHUB_WORKSPACE/.native/tinyasr" --protocol "$RUNNER_TEMP/tinyasr-strict-protocol.json" --protocol-sha256 "$TINYASR_PROTOCOL_SHA256"\npython3 -m tools.verify_tinyasr_inputs native --config "$GITHUB_WORKSPACE/config/tinyasr/native-inputs.json" --root "$GITHUB_WORKSPACE/.native/tinyasr" --ndk "$ANDROID_HOME/ndk/28.2.13676358" --jni-header "$GITHUB_WORKSPACE/app/src/main/cpp/tinyasr/tinyasr.h" --receipt "$RUNNER_TEMP/tinyasr-native-verification.json"\n',
             },
             {
                 "name": "Prepare pinned TinyASR build inputs",
@@ -71,6 +79,14 @@ JOBS = {
                 "/etc/udev/rules.d/99-kvm4all.rules\n"
                 "sudo udevadm control --reload-rules\n"
                 "sudo udevadm trigger --name-match=kvm\n",
+            },
+            {
+                "name": "Prepare admitted TinyASR native inputs",
+                "env": {
+                    "TINYASR_PROTOCOL_JSON": "${{ vars.TINYASR_NATIVE_STRICT_PROTOCOL_JSON }}",
+                    "TINYASR_PROTOCOL_SHA256": "${{ vars.TINYASR_NATIVE_STRICT_PROTOCOL_SHA256 }}",
+                },
+                "run": 'set -eu\nprintf \'%s\' "$TINYASR_PROTOCOL_JSON" > "$RUNNER_TEMP/tinyasr-strict-protocol.json"\nmkdir -p "$GITHUB_WORKSPACE/.native"\npython3 -m tools.prepare_tinyasr_native acquire --repo "$GITHUB_WORKSPACE" --sdk-root "$ANDROID_HOME" --cache-dir "$RUNNER_TEMP/tinyasr-native-cache" --output-dir "$GITHUB_WORKSPACE/.native/tinyasr" --protocol "$RUNNER_TEMP/tinyasr-strict-protocol.json" --protocol-sha256 "$TINYASR_PROTOCOL_SHA256"\npython3 -m tools.prepare_tinyasr_native build --offline --repo "$GITHUB_WORKSPACE" --sdk-root "$ANDROID_HOME" --cache-dir "$RUNNER_TEMP/tinyasr-native-cache" --output-dir "$GITHUB_WORKSPACE/.native/tinyasr" --protocol "$RUNNER_TEMP/tinyasr-strict-protocol.json" --protocol-sha256 "$TINYASR_PROTOCOL_SHA256"\npython3 -m tools.verify_tinyasr_inputs native --config "$GITHUB_WORKSPACE/config/tinyasr/native-inputs.json" --root "$GITHUB_WORKSPACE/.native/tinyasr" --ndk "$ANDROID_HOME/ndk/28.2.13676358" --jni-header "$GITHUB_WORKSPACE/app/src/main/cpp/tinyasr/tinyasr.h" --receipt "$RUNNER_TEMP/tinyasr-native-verification.json"\n',
             },
             {
                 "name": "Prepare pinned TinyASR build inputs",
@@ -117,11 +133,61 @@ JOBS = {
         "timeout-minutes": 35,
     },
 }
+JOBS["tinyasr-linux-bootstrap"] = {
+    "if": "github.event_name == 'workflow_dispatch' && vars.TINYASR_LINUX_BOOTSTRAP_PROTOCOL_SHA256 "
+    "!= ''",
+    "runs-on": "ubuntu-24.04",
+    "timeout-minutes": 30,
+    "steps": [
+        {
+            "uses": "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+            "with": {
+                "ref": "${{ github.event.pull_request.head.sha || github.sha }}",
+                "persist-credentials": False,
+            },
+        },
+        {
+            "name": "Measure pinned Linux TinyASR archives",
+            "env": {
+                "TINYASR_PROTOCOL_JSON": "${{ vars.TINYASR_LINUX_BOOTSTRAP_PROTOCOL_JSON }}",
+                "TINYASR_PROTOCOL_SHA256": "${{ vars.TINYASR_LINUX_BOOTSTRAP_PROTOCOL_SHA256 "
+                "}}",
+            },
+            "run": "set -eu\n"
+            "printf '%s' \"$TINYASR_PROTOCOL_JSON\" > "
+            '"$RUNNER_TEMP/tinyasr-bootstrap-protocol.json"\n'
+            "python3 -m tools.prepare_tinyasr_native acquire --measurement-only --repo "
+            '"$GITHUB_WORKSPACE" --sdk-root "$RUNNER_TEMP/tinyasr-bootstrap-sdk" '
+            '--cache-dir "$RUNNER_TEMP/tinyasr-bootstrap-cache" --output-dir '
+            '"$RUNNER_TEMP/tinyasr-linux-measurement" --protocol '
+            '"$RUNNER_TEMP/tinyasr-bootstrap-protocol.json" --protocol-sha256 '
+            '"$TINYASR_PROTOCOL_SHA256"\n'
+            "python3 -m tools.prepare_tinyasr_native build --offline --measurement-only "
+            '--repo "$GITHUB_WORKSPACE" --sdk-root "$RUNNER_TEMP/tinyasr-bootstrap-sdk" '
+            '--cache-dir "$RUNNER_TEMP/tinyasr-bootstrap-cache" --output-dir '
+            '"$RUNNER_TEMP/tinyasr-linux-measurement" --protocol '
+            '"$RUNNER_TEMP/tinyasr-bootstrap-protocol.json" --protocol-sha256 '
+            '"$TINYASR_PROTOCOL_SHA256"\n',
+        },
+        {
+            "if": "always()",
+            "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+            "with": {
+                "name": "tinyasr-linux-bootstrap",
+                "path": "${{ runner.temp }}/tinyasr-linux-measurement/\n"
+                "${{ runner.temp }}/tinyasr-bootstrap-cache/logs/\n"
+                "${{ runner.temp }}/tinyasr-bootstrap-cache/acquire.json\n"
+                "${{ runner.temp }}/tinyasr-bootstrap-cache/install.json\n",
+                "if-no-files-found": "warn",
+            },
+        },
+    ],
+}
 
 
 def valid_jobs(jobs: dict[str, Any]) -> bool:
-    """Require both exact jobs; allow only optional integer fetch-depth zero."""
-    if set(jobs) != {"check", "android", "ui"}:
+    """Require exact Android/UI/bootstrap jobs; only fetch-depth zero is optional."""
+    if set(jobs) != {"check", "android", "ui", "tinyasr-linux-bootstrap"}:
         return False
     for name in JOBS:
         actual = copy.deepcopy(jobs[name])

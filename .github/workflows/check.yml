@@ -26,6 +26,17 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Prepare admitted TinyASR native inputs
+        env:
+          TINYASR_PROTOCOL_JSON: ${{ vars.TINYASR_NATIVE_STRICT_PROTOCOL_JSON }}
+          TINYASR_PROTOCOL_SHA256: ${{ vars.TINYASR_NATIVE_STRICT_PROTOCOL_SHA256 }}
+        run: |
+          set -eu
+          printf '%s' "$TINYASR_PROTOCOL_JSON" > "$RUNNER_TEMP/tinyasr-strict-protocol.json"
+          mkdir -p "$GITHUB_WORKSPACE/.native"
+          python3 -m tools.prepare_tinyasr_native acquire --repo "$GITHUB_WORKSPACE" --sdk-root "$ANDROID_HOME" --cache-dir "$RUNNER_TEMP/tinyasr-native-cache" --output-dir "$GITHUB_WORKSPACE/.native/tinyasr" --protocol "$RUNNER_TEMP/tinyasr-strict-protocol.json" --protocol-sha256 "$TINYASR_PROTOCOL_SHA256"
+          python3 -m tools.prepare_tinyasr_native build --offline --repo "$GITHUB_WORKSPACE" --sdk-root "$ANDROID_HOME" --cache-dir "$RUNNER_TEMP/tinyasr-native-cache" --output-dir "$GITHUB_WORKSPACE/.native/tinyasr" --protocol "$RUNNER_TEMP/tinyasr-strict-protocol.json" --protocol-sha256 "$TINYASR_PROTOCOL_SHA256"
+          python3 -m tools.verify_tinyasr_inputs native --config "$GITHUB_WORKSPACE/config/tinyasr/native-inputs.json" --root "$GITHUB_WORKSPACE/.native/tinyasr" --ndk "$ANDROID_HOME/ndk/28.2.13676358" --jni-header "$GITHUB_WORKSPACE/app/src/main/cpp/tinyasr/tinyasr.h" --receipt "$RUNNER_TEMP/tinyasr-native-verification.json"
       - name: Prepare pinned TinyASR build inputs
         run: |
           set -eu
@@ -56,6 +67,17 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Prepare admitted TinyASR native inputs
+        env:
+          TINYASR_PROTOCOL_JSON: ${{ vars.TINYASR_NATIVE_STRICT_PROTOCOL_JSON }}
+          TINYASR_PROTOCOL_SHA256: ${{ vars.TINYASR_NATIVE_STRICT_PROTOCOL_SHA256 }}
+        run: |
+          set -eu
+          printf '%s' "$TINYASR_PROTOCOL_JSON" > "$RUNNER_TEMP/tinyasr-strict-protocol.json"
+          mkdir -p "$GITHUB_WORKSPACE/.native"
+          python3 -m tools.prepare_tinyasr_native acquire --repo "$GITHUB_WORKSPACE" --sdk-root "$ANDROID_HOME" --cache-dir "$RUNNER_TEMP/tinyasr-native-cache" --output-dir "$GITHUB_WORKSPACE/.native/tinyasr" --protocol "$RUNNER_TEMP/tinyasr-strict-protocol.json" --protocol-sha256 "$TINYASR_PROTOCOL_SHA256"
+          python3 -m tools.prepare_tinyasr_native build --offline --repo "$GITHUB_WORKSPACE" --sdk-root "$ANDROID_HOME" --cache-dir "$RUNNER_TEMP/tinyasr-native-cache" --output-dir "$GITHUB_WORKSPACE/.native/tinyasr" --protocol "$RUNNER_TEMP/tinyasr-strict-protocol.json" --protocol-sha256 "$TINYASR_PROTOCOL_SHA256"
+          python3 -m tools.verify_tinyasr_inputs native --config "$GITHUB_WORKSPACE/config/tinyasr/native-inputs.json" --root "$GITHUB_WORKSPACE/.native/tinyasr" --ndk "$ANDROID_HOME/ndk/28.2.13676358" --jni-header "$GITHUB_WORKSPACE/app/src/main/cpp/tinyasr/tinyasr.h" --receipt "$RUNNER_TEMP/tinyasr-native-verification.json"
       - name: Prepare pinned TinyASR build inputs
         run: |
           set -eu
@@ -86,4 +108,32 @@ jobs:
             app/build/ui-screenshots/
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
+          if-no-files-found: warn
+  tinyasr-linux-bootstrap:
+    if: github.event_name == 'workflow_dispatch' && vars.TINYASR_LINUX_BOOTSTRAP_PROTOCOL_SHA256 != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Measure pinned Linux TinyASR archives
+        env:
+          TINYASR_PROTOCOL_JSON: ${{ vars.TINYASR_LINUX_BOOTSTRAP_PROTOCOL_JSON }}
+          TINYASR_PROTOCOL_SHA256: ${{ vars.TINYASR_LINUX_BOOTSTRAP_PROTOCOL_SHA256 }}
+        run: |
+          set -eu
+          printf '%s' "$TINYASR_PROTOCOL_JSON" > "$RUNNER_TEMP/tinyasr-bootstrap-protocol.json"
+          python3 -m tools.prepare_tinyasr_native acquire --measurement-only --repo "$GITHUB_WORKSPACE" --sdk-root "$RUNNER_TEMP/tinyasr-bootstrap-sdk" --cache-dir "$RUNNER_TEMP/tinyasr-bootstrap-cache" --output-dir "$RUNNER_TEMP/tinyasr-linux-measurement" --protocol "$RUNNER_TEMP/tinyasr-bootstrap-protocol.json" --protocol-sha256 "$TINYASR_PROTOCOL_SHA256"
+          python3 -m tools.prepare_tinyasr_native build --offline --measurement-only --repo "$GITHUB_WORKSPACE" --sdk-root "$RUNNER_TEMP/tinyasr-bootstrap-sdk" --cache-dir "$RUNNER_TEMP/tinyasr-bootstrap-cache" --output-dir "$RUNNER_TEMP/tinyasr-linux-measurement" --protocol "$RUNNER_TEMP/tinyasr-bootstrap-protocol.json" --protocol-sha256 "$TINYASR_PROTOCOL_SHA256"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tinyasr-linux-bootstrap
+          path: |
+            ${{ runner.temp }}/tinyasr-linux-measurement/
+            ${{ runner.temp }}/tinyasr-bootstrap-cache/logs/
+            ${{ runner.temp }}/tinyasr-bootstrap-cache/acquire.json
+            ${{ runner.temp }}/tinyasr-bootstrap-cache/install.json
           if-no-files-found: warn
