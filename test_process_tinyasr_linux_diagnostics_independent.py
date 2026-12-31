@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -224,6 +225,22 @@ class LinuxDiagnosticIndependentTest(unittest.TestCase):
         )
         self.assertIs(type(diagnostic["version"]), int)
 
+    @contextmanager
+    def toy_archive_fault(self, toy: Path, action: Callable[[], Any]) -> Iterator[None]:
+        actual_verify = subject.verify_file
+
+        def verify(
+            path: Path, row: dict[str, Any], deadline: subject.Deadline | None = None
+        ) -> None:
+            if path == toy / "source.bin":
+                action()
+                return
+            actual_verify(path, row, deadline)
+
+        # Keep the actual source_tree entry/decorator; inject only its explicit IO leaf.
+        with patch.object(subject, "verify_file", side_effect=verify):
+            yield
+
     def test_LD01_two_actual_source_predicates_have_distinct_codes(self) -> None:
         for name, wrong, predicate, code in (
             ("pin", True, "Source inventory pin", "SOURCE_INVENTORY_PIN"),
@@ -344,6 +361,7 @@ class LinuxDiagnosticIndependentTest(unittest.TestCase):
                 toy, sdk, cache, output, protocol = self.fixture(
                     "unknown-" + str(index)
                 )
+                config = self.source_input(toy, wrong_inventory_pin=False)
                 stdout_path = self.root / f"case-{index}-stdout.log"
                 stderr_path = self.root / f"case-{index}-stderr.log"
                 # File-backed streams plus descriptor capture also observe the real fork child.
@@ -379,16 +397,14 @@ class LinuxDiagnosticIndependentTest(unittest.TestCase):
                                             raise_unknown, 1, 0.1
                                         )
 
-                                with patch.object(
-                                    subject, "source_tree", side_effect=worker
-                                ):
+                                with self.toy_archive_fault(toy, worker):
                                     receipt = self.run_failure(
                                         toy,
                                         sdk,
                                         cache,
                                         output,
                                         protocol,
-                                        {},
+                                        config,
                                         None,
                                         expected_type=ValueError,
                                         outer_type="ValueError",
@@ -404,16 +420,18 @@ class LinuxDiagnosticIndependentTest(unittest.TestCase):
                                 self.assertNotIn("PRIVATE_", wire.read_text())
                                 self.assertNotIn(str(self.root), wire.read_text())
                             else:
-                                with patch.object(
-                                    subject, "source_tree", side_effect=error
-                                ):
+
+                                def reject() -> None:
+                                    raise error
+
+                                with self.toy_archive_fault(toy, reject):
                                     receipt = self.run_failure(
                                         toy,
                                         sdk,
                                         cache,
                                         output,
                                         protocol,
-                                        {},
+                                        config,
                                         str(error),
                                         expected_type=type(error),
                                         outer_type=safe_type,
@@ -550,7 +568,9 @@ class LinuxDiagnosticIndependentTest(unittest.TestCase):
             with self.subTest(case=index):
                 toy, sdk, cache, output, protocol = self.fixture("worker-" + str(index))
 
-                def action(*args: Any, **kwargs: Any) -> Any:
+                config = self.source_input(toy, wrong_inventory_pin=False)
+
+                def action() -> Any:
                     # Synthetic worker IO only; no real fork or foreign PID is signalled.
                     with (
                         patch.object(subject.os, "fork", return_value=47821),
@@ -561,9 +581,9 @@ class LinuxDiagnosticIndependentTest(unittest.TestCase):
                     ):
                         return subject.bounded_operation(lambda: None, 1, 0.1)
 
-                with patch.object(subject, "source_tree", side_effect=action):
+                with self.toy_archive_fault(toy, action):
                     receipt = self.run_failure(
-                        toy, sdk, cache, output, protocol, {}, None
+                        toy, sdk, cache, output, protocol, config, None
                     )
                 self.assert_diagnostic(receipt, "SOURCE_TREE", "UNCLASSIFIED")
                 self.assertNotIn("PRIVATE_", (cache / "failure-build.json").read_text())
