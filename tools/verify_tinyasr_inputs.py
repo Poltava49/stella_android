@@ -35,6 +35,29 @@ NOTICES = (
     "Silero-MIT.txt",
 )
 
+RUST_NOTICE_FILES = (
+    (
+        "rust-1.99.1/COPYRIGHT",
+        1571,
+        "172020dbfd5b53a226dfde77616190a48dcff519b0bc0e6deb91a8450782c4af",
+    ),
+    (
+        "rust-1.99.1/LICENSE-MIT",
+        1068,
+        "b71bd43a069ca0641a9ecfe585ca7b3c53b5cc1608f8b68321168698e28b5ea1",
+    ),
+    (
+        "rust-1.99.1/LICENSE-APACHE",
+        9723,
+        "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+    ),
+    (
+        "rust-1.99.1/COPYRIGHT-library.html",
+        1499465,
+        "5647be074c8edf7339fd863055923a8fc80bc5610a8d4661ec3b767b9d392c27",
+    ),
+)
+
 
 def need(ok: bool, message: str) -> None:
     if not ok:
@@ -348,6 +371,33 @@ def verify_native(
     )
 
 
+def runtime_notices(notices: Path, provenance: dict[str, Any]) -> list[dict[str, Any]]:
+    """Verify the four exact official Rust1.99.1 runtime notice files only."""
+    expected = [
+        {"path": "licenses/tinyasr/" + path, "bytes": size, "sha256": sha}
+        for path, size, sha in RUST_NOTICE_FILES
+    ]
+    runtime = provenance.get("rust_runtime")
+    need(
+        type(runtime) is dict and runtime.get("rust_version") == "1.99.1",
+        "Rust runtime notice version",
+    )
+    need(
+        canonical(runtime.get("notice_files")) == canonical(expected),
+        "Exact Rust runtime notice inventory required",
+    )
+    directory = safe(notices / "rust-1.99.1")
+    need(
+        directory.is_dir()
+        and {p.name for p in directory.iterdir()}
+        == {Path(path).name for path, _, _ in RUST_NOTICE_FILES},
+        "Closed Rust runtime notice directory",
+    )
+    for path, size, sha in RUST_NOTICE_FILES:
+        checked_file(notices, {"path": path, "bytes": size, "sha256": sha})
+    return expected
+
+
 def package_assets(
     manifest_path: Path, inputs: Path, notices: Path, output: Path, receipt: Path
 ) -> None:
@@ -379,6 +429,7 @@ def package_assets(
             notices,
             {"path": Path(e["path"]).name, "bytes": e["bytes"], "sha256": e["sha256"]},
         )
+    runtime = runtime_notices(notices, provenance)
     output.mkdir(parents=True, exist_ok=True)
     need(
         set(p.name for p in output.iterdir())
@@ -405,12 +456,23 @@ def package_assets(
     safe(destination)
     destination.mkdir(parents=True, exist_ok=True)
     need(
-        set(p.name for p in destination.iterdir()) <= set(NOTICES),
+        set(p.name for p in destination.iterdir()) <= set(NOTICES) | {"rust-1.99.1"},
         "Unexpected generated notice",
     )
+    runtime_destination = safe(destination / "rust-1.99.1")
+    runtime_destination.mkdir(exist_ok=True)
+    need(
+        {p.name for p in runtime_destination.iterdir()}
+        <= {Path(path).name for path, _, _ in RUST_NOTICE_FILES},
+        "Unexpected generated Rust notice",
+    )
     packaged = []
-    for name in NOTICES:
-        raw = read(notices / name)
+    notice_limits = {
+        e["path"].removeprefix("licenses/tinyasr/"): e["bytes"] for e in runtime
+    }
+    all_notices = (*NOTICES, *(path for path, _, _ in RUST_NOTICE_FILES))
+    for name in all_notices:
+        raw = read(notices / name, notice_limits.get(name, 1024 * 1024))
         path = safe(destination / name)
         need(not path.exists() or path.is_file(), "Unsafe generated notice")
         if not path.exists() or path.read_bytes() != raw:
@@ -426,7 +488,7 @@ def package_assets(
     allowed = {
         "tinyasr-package.json",
         *["tinyasr/pair/" + n for n in assets.PAIR_FILES],
-        *["licenses/tinyasr/" + n for n in NOTICES],
+        *["licenses/tinyasr/" + n for n in all_notices],
     }
     for path in output.rglob("*"):
         safe(path)
@@ -434,7 +496,13 @@ def package_assets(
             (
                 path.is_dir()
                 and path.relative_to(output).as_posix()
-                in {"tinyasr", "tinyasr/pair", "licenses", "licenses/tinyasr"}
+                in {
+                    "tinyasr",
+                    "tinyasr/pair",
+                    "licenses",
+                    "licenses/tinyasr",
+                    "licenses/tinyasr/rust-1.99.1",
+                }
             )
             or (path.is_file() and path.relative_to(output).as_posix() in allowed),
             "Unexpected generated asset file",

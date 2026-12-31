@@ -65,5 +65,43 @@
     "correspondence_to_notice_revision": "OPEN"
   },
   "distribution_gate": "OPEN: VAD payload/upstream correspondence and final application transitive attribution/package acceptance are separate",
-  "modifications": "License texts unchanged; no upstream engine/model code or payload modifications in this source-only change."
+  "modifications": "License texts unchanged; no upstream engine/model code or payload modifications in this source-only change.",
+  "rust_runtime": {
+    "rust_version": "1.99.1",
+    "compiler_commit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+    "license": "Apache-2.0 OR MIT, with component notices in official COPYRIGHT-library.html",
+    "official_distribution": "https://static.rust-lang.org/dist/2026-10-15/",
+    "notice_source_components": [
+      "rust-std-1.99.1-aarch64-linux-android",
+      "rust-std-1.99.1-x86_64-linux-android",
+      "rustc-1.99.1-aarch64-apple-darwin"
+    ],
+    "notice_files": [
+      {
+        "path": "licenses/tinyasr/rust-1.99.1/COPYRIGHT",
+        "bytes": 1571,
+        "sha256": "172020dbfd5b53a226dfde77616190a48dcff519b0bc0e6deb91a8450782c4af"
+      },
+      {
+        "path": "licenses/tinyasr/rust-1.99.1/LICENSE-MIT",
+        "bytes": 1068,
+        "sha256": "b71bd43a069ca0641a9ecfe585ca7b3c53b5cc1608f8b68321168698e28b5ea1"
+      },
+      {
+        "path": "licenses/tinyasr/rust-1.99.1/LICENSE-APACHE",
+        "bytes": 9723,
+        "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+      },
+      {
+        "path": "licenses/tinyasr/rust-1.99.1/COPYRIGHT-library.html",
+        "bytes": 1499465,
+        "sha256": "5647be074c8edf7339fd863055923a8fc80bc5610a8d4661ec3b767b9d392c27"
+      }
+    ],
+    "native_static_archive_sha256": {
+      "arm64-v8a": "4d3b30961118c1a2a18ba37c9ddb5777a5bcbd9c93f777f9d3e40e5c66ce4280",
+      "x86_64": "847d10007b76ff5924d3b8e1a08828fad26afa37e27bf8cb09b2eb4aa11982cc"
+    },
+    "scope": "Official release-level runtime attribution; same Android std COPYRIGHT/LICENSE bytes across both ABIs. Runtime library notice collection retained unchanged; exact compiler_builtins per-object mapping not invented. Not all compiler/Cargo executables are distributed, nor all mentioned component licenses applied to this app."
+  }
 }

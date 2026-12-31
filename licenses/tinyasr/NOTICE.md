@@ -24,3 +24,21 @@ Revision текста MIT не выдаётся за revision модели. Эт
 Manifest фиксирует проверенную пару; веса в Git не включены.
 Source-only фиксация не закрывает проверку распространения VAD,
 транзитивных notices, Android packaging, native runtime или качества ASR.
+
+## Rust runtime 1.99.1
+
+Native TinyASR static archives include Rust std/core/alloc and compiler support
+objects from Rust 1.99.1, compiler commit
+`58cf8f9c35b355199727627d07ae34a4e2846d67`.
+The Rust Project Contributors retain their copyrights. Rust is dual-licensed
+under Apache-2.0 or MIT, with component-specific notices preserved in the
+[official runtime notice collection](rust-1.99.1/COPYRIGHT-library.html).
+Exact unmodified release texts: [COPYRIGHT](rust-1.99.1/COPYRIGHT),
+[LICENSE-MIT](rust-1.99.1/LICENSE-MIT),
+[LICENSE-APACHE](rust-1.99.1/LICENSE-APACHE).
+Their byte counts, SHA-256 and source release components are in provenance.json.
+This release-level collection does not identify a new per-object upstream
+revision for compiler_builtins. It does not imply that Rust/Cargo compiler
+executables are shipped or that every license in the collection applies to the
+application as a whole. Final native link and APK inclusion remain separate
+checks; the existing VAD provenance/distribution gate stays OPEN.
