@@ -15,6 +15,7 @@ import com.samantha.core.AudioKind
 import com.samantha.core.DictationProposal
 import com.samantha.core.DictationSession
 import com.samantha.core.InferenceKind
+import com.samantha.core.OwnerAllocation
 import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.*
 import org.junit.Test
@@ -189,7 +190,7 @@ class UnifiedVoiceUiTest {
             val gate = InferenceRuntime.ownership
             val inference = checkNotNull(gate.acquire(InferenceKind.DICTATION))
             try { denied() } finally { assertTrue(gate.complete(inference, true)) }
-            val audio = AudioRuntime.nextOwner()
+            val audio = (AudioRuntime.nextOwner() as? OwnerAllocation.Granted)?.owner ?: error("Unexpected Denied in audio owner test fixture")
             assertTrue(AudioRuntime.ownership.acquire(audio, AudioKind.DIAGNOSTIC))
             try { denied() } finally { assertTrue(AudioRuntime.ownership.completeCleanup(audio, true)) }
             scenario.onActivity { activity ->
@@ -202,7 +203,7 @@ class UnifiedVoiceUiTest {
 
     @Test fun pendingCaptureCleanupRequiresAcknowledgementBeforeFreshSwitch() {
         val source = checkNotNull(DictationCoordinator.reserve { _, _ -> error("No capture") })
-        val audioOwner = AudioRuntime.nextOwner()
+        val audioOwner = (AudioRuntime.nextOwner() as? OwnerAllocation.Granted)?.owner ?: error("Unexpected Denied in audio owner test fixture")
         assertTrue(DictationCoordinator.captureEnqueued(source, audioOwner))
         try {
             DictationCoordinator.cancel(source)

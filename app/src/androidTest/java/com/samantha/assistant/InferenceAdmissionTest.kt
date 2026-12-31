@@ -9,6 +9,7 @@ import com.samantha.core.DictationError
 import com.samantha.core.DictationSession
 import com.samantha.core.InferenceKind
 import com.samantha.core.LocalAnswerPolicy
+import com.samantha.core.OwnerAllocation
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -62,7 +63,7 @@ class InferenceAdmissionTest {
     @Test fun existingAudioOwnershipRejectsLlmWithoutAcquiringInferenceLease() {
         val coordinator = coordinator()
         val observer = coordinator.subscribe { _, _ -> }
-        val audioOwner = AudioRuntime.nextOwner()
+        val audioOwner = (AudioRuntime.nextOwner() as? OwnerAllocation.Granted)?.owner ?: error("Unexpected Denied in audio owner test fixture")
         check(AudioRuntime.ownership.acquire(audioOwner, com.samantha.core.AudioKind.DIAGNOSTIC))
         try {
             assertFalse(coordinator.answer(observer, "Привет"))
