@@ -382,6 +382,7 @@ def runtime_notices(notices: Path, provenance: dict[str, Any]) -> list[dict[str,
         type(runtime) is dict and runtime.get("rust_version") == "1.99.1",
         "Rust runtime notice version",
     )
+    runtime = cast(dict[str, Any], runtime)
     need(
         canonical(runtime.get("notice_files")) == canonical(expected),
         "Exact Rust runtime notice inventory required",
