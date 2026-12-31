@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.Application
 import android.os.Looper
 import com.samantha.core.CommandIntent
-import com.samantha.core.DictationProposal
 import com.samantha.core.DictationSession
 import com.samantha.core.RouteEnumeration
 import com.samantha.core.RouteSelection
@@ -60,10 +59,15 @@ internal class ServiceVoiceCycleCoordinator(
         var done = false
         var reservation: DictationServiceReservation? = null
         var outcome: Any? = null
-        var pendingCapture: Pair<DictationServiceResult, Long>? = null
+        var pendingCapture: CaptureObservation? = null
         var permit: Permit? = null
         var request: WebSearchController.Request? = null
     }
+    // Coordinator-owned semantic decision captured while the actual publication guard is active.
+    // Never retain/re-read the actual owner's clearable result or proposal after its callback.
+    private class CaptureObservation(val known: Boolean, val current: Boolean,
+        val query: Query?, val confirmation: Boolean, val acknowledgedAt: Long?)
+    private class AccessObservation(val phase: Phase, val facts: WakeAccessFacts?)
     private class Permit(val registration: Registration, val identity: Effect,
         val kind: ServiceVoiceEffect, val payload: Payload, val deadline: Long) {
         var consumed = false
@@ -178,6 +182,7 @@ internal class ServiceVoiceCycleCoordinator(
         }
     }
 
+    val legacyWakeCoordinator: WakeCoordinator get() = wake
     fun routes(): RouteEnumeration = wake.routes()
     fun select(inputId: Int, outputId: Int): RouteSelectionResult = wake.select(inputId, outputId)
     fun snapshot(): ServiceVoiceCycleSnapshot = synchronized(lock) {
@@ -195,6 +200,7 @@ internal class ServiceVoiceCycleCoordinator(
             !selections.isCurrent(selection) || RuntimeAdmission.isQuarantined() ||
             AudioRuntime.isBusy() || InferenceRuntime.isBusy()) return null
         val now = initialTime() ?: return null
+        if (!fresh(facts, now)) return null
         val c = synchronized(lock) {
             if (current != null || sticky || lookupCounter == Long.MAX_VALUE) return null
             val cycle = checked(now, 900000L) ?: return null
@@ -281,7 +287,7 @@ internal class ServiceVoiceCycleCoordinator(
             result.inferenceLease == ServiceVoiceLeaseSettlement.RELEASED &&
             (result.audioCleanup == null || result.audioCleanup?.release == CaptureRelease.CONFIRMED) &&
             (result.decoderCleanup == null || result.decoderCleanup?.release == StreamRelease.CONFIRMED)
-        val matched = known && result.audioCleanup != null && result.decoderCleanup != null && result.keyword == "саманта"
+        val matched = known && result.audioCleanup != null && result.decoderCleanup != null && result.keyword?.let { exact(it, "саманта") } == true
         onControl(r.owner) {
             synchronized(lock) { if (r.done) return@onControl; r.outcome = result; r.done = known }
             if (!known) { stopOwned(r.owner, ServiceVoiceStop.ADMISSION, unknown = true); return@onControl }
@@ -317,73 +323,86 @@ internal class ServiceVoiceCycleCoordinator(
                 r.pendingCapture.also { r.pendingCapture = null }
             }
             if (synchronized(lock) { live(r) != null }) ports.capture.start(r) else ports.capture.stop(r)
-            if (pending != null) onControl(c) { processCapture(r, pending.first, pending.second) }
+            if (pending != null) onControl(c) { processCapture(r, pending) }
         }
     }
     private fun captureOutcome(value: ServiceVoiceRegistration, outcome: DictationServiceOutcome) {
         val r = addressed(value, Kind.CAPTURE) ?: return
         // The take occurs synchronously within #108's original guarded publication callback.
         val result = read(r.owner, 1) { ports.capture.takeOutcome(value, outcome) } ?: return
-        val now = time(r.owner)
-        if (now == null) {
-            synchronized(lock) { r.outcome = result; r.done = result.cleanup == DictationServiceCleanup.KNOWN }
-            finishIfSettled(r.owner)
-            return
+        // Read every borrowed field before actual acknowledgeDelivery clears its content.
+        val known = result.cleanup == DictationServiceCleanup.KNOWN
+        val completed = result.completion == UseCompletion.CURRENT
+        val proposal = result.proposal
+        val own = synchronized(lock) { live(r) != null }
+        val query = if (own && known && completed && r.capture == ServiceVoiceCapture.COMMAND) {
+            val intent = proposal?.intent as? CommandIntent.SearchWeb
+            intent?.query?.let(WebSearchQuery::validate)?.let { Query(r.owner, it.value) }
+        } else null
+        val confirmation = own && known && completed && proposal != null && when (r.capture) {
+            ServiceVoiceCapture.PREVIEW_CONFIRM -> exact(proposal.text, "повтори запрос")
+            ServiceVoiceCapture.SEND_CONFIRM -> exact(proposal.text, "отправить поиск")
+            ServiceVoiceCapture.SPEAK_CONFIRM -> exact(proposal.text, "озвучь результат")
+            else -> false
         }
+        // This timestamp observes the real callback, not a delayed control continuation. The actual
+        // DictationSession.complete already enforced its original decode deadline before publication.
+        val observation = CaptureObservation(known, completed, query, confirmation, time(r.owner))
         val pending = synchronized(lock) {
             if (r.reservation == null) {
-                if (r.pendingCapture == null) r.pendingCapture = result to now
+                if (r.pendingCapture == null) r.pendingCapture = observation
+                else observation.query?.text = null
                 true
             } else false
         }
-        if (!pending) onControl(r.owner) { processCapture(r, result, now) }
+        if (!pending) onControl(r.owner) { processCapture(r, observation) }
     }
-    private fun processCapture(r: Registration, result: DictationServiceResult, acknowledgedAt: Long) {
+    private fun processCapture(r: Registration, observation: CaptureObservation) {
         val c = r.owner
-        val known = result.cleanup == DictationServiceCleanup.KNOWN
         val eligible = synchronized(lock) {
-            if (r.done || current !== c) return
-            r.outcome = result
-            r.done = known
+            if (r.done || current !== c) { observation.query?.text = null; return }
+            r.outcome = observation
+            r.done = observation.known
             liveCompleted(r)
         }
-        if (!known) { stopOwned(c, ServiceVoiceStop.ADMISSION, unknown = true); return }
-        if (!eligible) { finishIfSettled(c); return }
-        if (expired(c, acknowledgedAt) || !access(c)) return
-        val proposal = result.proposal
-        if (result.completion != UseCompletion.CURRENT || proposal == null) {
-            stopOwned(c, ServiceVoiceStop.ADMISSION); return
-        }
+        if (!observation.known) { observation.query?.text = null
+            stopOwned(c, ServiceVoiceStop.ADMISSION, unknown = true); return }
+        val acknowledgedAt = observation.acknowledgedAt
+        if (!eligible || acknowledgedAt == null) { observation.query?.text = null; finishIfSettled(c); return }
+        if (expired(c, acknowledgedAt) || !access(c)) { observation.query?.text = null; return }
+        if (!observation.current) { observation.query?.text = null
+            stopOwned(c, ServiceVoiceStop.ADMISSION); return }
         when (r.capture) {
-            ServiceVoiceCapture.COMMAND -> prepareQuery(r, proposal)
-            ServiceVoiceCapture.PREVIEW_CONFIRM -> if (exact(proposal.text, "повтори запрос"))
+            ServiceVoiceCapture.COMMAND -> {
+                val query = observation.query ?: run { stopOwned(c, ServiceVoiceStop.UI); return }
+                prepareQuery(r, query)
+            }
+            ServiceVoiceCapture.PREVIEW_CONFIRM -> if (observation.confirmation)
                 beginPayloadOutput(c, false, acknowledgedAt) else stopOwned(c, ServiceVoiceStop.UI)
-            ServiceVoiceCapture.SEND_CONFIRM -> if (exact(proposal.text, "отправить поиск"))
+            ServiceVoiceCapture.SEND_CONFIRM -> if (observation.confirmation)
                 beginSearch(c, acknowledgedAt) else stopOwned(c, ServiceVoiceStop.UI)
-            ServiceVoiceCapture.SPEAK_CONFIRM -> if (exact(proposal.text, "озвучь результат"))
+            ServiceVoiceCapture.SPEAK_CONFIRM -> if (observation.confirmation)
                 beginPayloadOutput(c, true, acknowledgedAt) else stopOwned(c, ServiceVoiceStop.UI)
             null -> stopOwned(c, ServiceVoiceStop.ADMISSION)
         }
     }
 
-    private fun prepareQuery(r: Registration, proposal: DictationProposal) {
+    private fun prepareQuery(r: Registration, query: Query) {
         val c = r.owner
-        val intent = proposal.intent as? CommandIntent.SearchWeb
-        val query = intent?.query?.let(WebSearchQuery::validate)
-        if (query == null) { stopOwned(c, ServiceVoiceStop.UI); return }
         postMain(c) {
             val revision = WebSearchCoordinator.get(app).settingsStatus().revision
             onControl(c) {
-                if (!access(c)) return@onControl
+                if (!access(c)) { query.text = null; return@onControl }
                 synchronized(lock) {
-                    if (!liveCompleted(r)) return@onControl
-                    c.query = Query(c, query.value)
+                    if (!liveCompleted(r)) { query.text = null; return@onControl }
+                    c.query = query
                     c.configRevision = revision
                 }
                 prompt(c, ServiceVoicePrompt.ASK_PREVIEW, ServiceVoiceCapture.PREVIEW_CONFIRM)
             }
         }
     }
+
     private fun prompt(c: Current, prompt: ServiceVoicePrompt, next: ServiceVoiceCapture) {
         val now = time(c) ?: return
         if (expired(c, now) || !access(c)) return
@@ -515,11 +534,18 @@ internal class ServiceVoiceCycleCoordinator(
                 } == p.payload.digest && p.payload.text == text
         } finally { actual.fill(0) }
         if (!matches) { stopOwned(c, ServiceVoiceStop.ADMISSION); return false }
+        val access = observeAccess(c) ?: return false
+        if (!selections.isCurrent(c.selection) || RuntimeAdmission.isQuarantined()) {
+            stopOwned(c, ServiceVoiceStop.ADMISSION); return false
+        }
         val now = time(c) ?: return false
+        if (access.facts?.let { !fresh(it, now) } == true) {
+            stopOwned(c, ServiceVoiceStop.ADMISSION); return false
+        }
         var expiredPermit = false
         var wrongRequest = false
         val consumed = synchronized(lock) {
-            if (live(p.registration) !== c || permits[identity] !== p || p.consumed) return false
+            if (live(p.registration) !== c || c.phase != access.phase || permits[identity] !== p || p.consumed) return false
             if (request != null && (kind != ServiceVoiceEffect.SEARCH_SEND ||
                     request.credentialRevision != c.configRevision || p.registration.request != null)) {
                 wrongRequest = true
@@ -539,30 +565,38 @@ internal class ServiceVoiceCycleCoordinator(
         return consumed
     }
 
-    private fun access(c: Current): Boolean {
+    private fun access(c: Current): Boolean = observeAccess(c) != null
+    private fun observeAccess(c: Current): AccessObservation? {
         val phase = synchronized(lock) {
-            if (current !== c || c.revoked) return false
+            if (current !== c || c.revoked) return null
             c.phase
         }
-        val now = time(c) ?: return false
-        if (expired(c, now)) return false
-        if (RuntimeAdmission.isQuarantined() || !selections.isCurrent(c.selection)) {
-            stopOwned(c, ServiceVoiceStop.ADMISSION); return false
-        }
-        // Wake's existing actual owner/context classifier remains authoritative in its own phase.
-        if (phase == Phase.STARTING || phase == Phase.WAKE) return true
-        val facts = read(c, 5) { ports.platform.observeCurrent() } ?: return false
+        // Actual platform/route/admission reads may block. Do not validate their age using a clock
+        // sampled before those reads. Own wake keeps its original owner/context classifier.
+        val facts = if (phase == Phase.STARTING || phase == Phase.WAKE) null
+            else { read(c, 5) { ports.platform.observeCurrent() } ?: return null }
+        val selectionCurrent = selections.isCurrent(c.selection)
+        val quarantined = RuntimeAdmission.isQuarantined()
+        val now = time(c) ?: return null
+        if (expired(c, now)) return null
         val reason = when {
-            facts.access.permissions != WakePolicy.Permissions.READY -> ServiceVoiceStop.PERMISSION
-            facts.access.notifications != WakePolicy.Notifications.READY -> ServiceVoiceStop.PERMISSION
-            facts.access.interruption != WakePolicy.Interruption.CLEAR -> ServiceVoiceStop.CALL
-            facts.mode != WakeModeClassification.NORMAL -> ServiceVoiceStop.ADMISSION
+            !selectionCurrent || quarantined -> ServiceVoiceStop.ADMISSION
+            facts != null && !fresh(facts.access, now) -> ServiceVoiceStop.ADMISSION
+            facts != null && facts.access.permissions != WakePolicy.Permissions.READY -> ServiceVoiceStop.PERMISSION
+            facts != null && facts.access.notifications != WakePolicy.Notifications.READY -> ServiceVoiceStop.PERMISSION
+            facts != null && facts.access.interruption != WakePolicy.Interruption.CLEAR -> ServiceVoiceStop.CALL
+            facts != null && facts.mode != WakeModeClassification.NORMAL -> ServiceVoiceStop.ADMISSION
             else -> null
         }
-        // Phase-owned COMMUNICATION proof is still OPEN. Never coerce UNKNOWN to CLEAR/NORMAL.
-        if (reason != null) { stopOwned(c, reason); return false }
-        return synchronized(lock) { current === c && !c.revoked }
+        // Phase-owned COMMUNICATION proof remains OPEN; never coerce UNKNOWN to NORMAL.
+        if (reason != null) { stopOwned(c, reason); return null }
+        return synchronized(lock) {
+            if (current === c && !c.revoked && c.phase == phase) AccessObservation(phase, facts?.access) else null
+        }
     }
+    // Existing trusted wake freshness limit, not a new permit/observation TTL.
+    private fun fresh(facts: WakeAccessFacts, now: Long): Boolean = facts.observedAtMs >= 0 &&
+        facts.observedAtMs <= now && now - facts.observedAtMs <= 1000L
     private fun expired(c: Current, now: Long): Boolean {
         val deadline = synchronized(lock) {
             if (current !== c || c.revoked) return true
@@ -655,6 +689,8 @@ internal class ServiceVoiceCycleCoordinator(
                 permits.entries.removeAll { it.value.registration.owner === c }
                 records.values.filter { it.owner === c }.forEach { r ->
                     r.retired = true
+                    r.pendingCapture?.query?.text = null
+                    (r.outcome as? CaptureObservation)?.query?.text = null
                     if (!r.entered) r.done = true // Actual no-dispatch fact; queued effects revalidate before entry.
                 }
                 c.query?.text = null
