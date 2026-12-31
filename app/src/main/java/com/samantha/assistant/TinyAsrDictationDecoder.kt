@@ -7,10 +7,26 @@ import com.samantha.core.TranscriptLimitException
 import java.util.concurrent.CancellationException
 
 /** Synchronous decoder on the caller's existing inference worker and admission attempt. */
-internal class TinyAsrDictationDecoder(
-    private val calls: TinyAsrCalls,
-    private val modelSource: (Context, () -> Boolean) -> TinyAsrModelFiles,
-) : DictationCoordinator.Decoder {
+internal class TinyAsrDictationDecoder : DictationCoordinator.Decoder {
+    private val calls: TinyAsrCalls
+    private val modelSource: (Context, () -> Boolean) -> TinyAsrModelFiles
+    private val observations: DictationNativeOperationPort?
+
+    constructor(calls: TinyAsrCalls,
+        modelSource: (Context, () -> Boolean) -> TinyAsrModelFiles) {
+        this.calls = calls
+        this.modelSource = modelSource
+        this.observations = null
+    }
+
+    constructor(calls: TinyAsrCalls,
+        modelSource: (Context, () -> Boolean) -> TinyAsrModelFiles,
+        observations: DictationNativeOperationPort) {
+        this.calls = calls
+        this.modelSource = modelSource
+        this.observations = observations
+    }
+
     constructor(calls: TinyAsrCalls) : this(calls, { context, cancelled ->
         TinyAsrModelAssets(context.applicationContext).prepare(cancelled)
     })
@@ -53,11 +69,15 @@ internal class TinyAsrDictationDecoder(
                 val files = modelSource(context.applicationContext, cancelled)
                 checkCancellation(cancelled)
                 own.modelAcquisitionPending = true
-                own.models = calls.load(files.asr, files.vad)
+                native(DictationNativeCall.LOAD) {
+                    calls.load(files.asr, files.vad).also { own.models = it }
+                }
                 own.modelAcquisitionPending = false
                 checkCancellation(cancelled)
                 own.sessionAcquisitionPending = true
-                own.session = calls.newSession(checkNotNull(own.models))
+                native(DictationNativeCall.NEW_SESSION) {
+                    calls.newSession(checkNotNull(own.models)).also { own.session = it }
+                }
                 own.sessionAcquisitionPending = false
                 checkCancellation(cancelled)
                 var offset = 0
@@ -68,12 +88,15 @@ internal class TinyAsrDictationDecoder(
                 }
                 try {
                     checkCancellation(cancelled)
-                    val events = calls.finish(checkNotNull(own.session))
+                    var returnedEvents: ByteArray? = null
                     try {
+                        val events = native(DictationNativeCall.FINISH) {
+                            calls.finish(checkNotNull(own.session)).also { returnedEvents = it }
+                        }
                         checkCancellation(cancelled)
                         applied(own.accumulator.finish(events))
                         checkCancellation(cancelled)
-                    } finally { events.fill(0) }
+                    } finally { returnedEvents?.fill(0) }
                 } catch (failure: Throwable) {
                     own.finishFailure = failure
                     throw failure
@@ -109,12 +132,15 @@ internal class TinyAsrDictationDecoder(
     private fun push(own: Invocation, pcm: ByteArray, offset: Int, count: Int,
         cancelled: () -> Boolean) {
         checkCancellation(cancelled)
-        val events = calls.push(checkNotNull(own.session), pcm, offset, count)
+        var returnedEvents: ByteArray? = null
         try {
+            val events = native(DictationNativeCall.PUSH) {
+                calls.push(checkNotNull(own.session), pcm, offset, count).also { returnedEvents = it }
+            }
             checkCancellation(cancelled)
             applied(own.accumulator.push(events))
             checkCancellation(cancelled)
-        } finally { events.fill(0) }
+        } finally { returnedEvents?.fill(0) }
     }
 
     private fun applied(result: TinyAsrEventAccumulator.Result) {
@@ -127,14 +153,31 @@ internal class TinyAsrDictationDecoder(
     private fun closeHandles(own: Invocation) {
         own.session?.let { session ->
             own.sessionCloseAttempted = true
-            try { calls.closeSession(session); own.session = null }
+            try {
+                native(DictationNativeCall.CLOSE_SESSION) {
+                    calls.closeSession(session)
+                    own.session = null
+                }
+            }
             catch (failure: Throwable) { own.sessionCloseFailure = failure }
         }
         own.models?.let { models ->
             own.modelCloseAttempted = true
-            try { calls.closeModels(models); own.models = null }
+            try {
+                native(DictationNativeCall.CLOSE_MODELS) {
+                    calls.closeModels(models)
+                    own.models = null
+                }
+            }
             catch (failure: Throwable) { own.modelCloseFailure = failure }
         }
+    }
+
+    private fun <T : Any> native(call: DictationNativeCall, action: () -> T): T {
+        val port = observations
+        // Only the existing standalone constructors retain the legacy raw path.
+        if (port == null) return action()
+        return port.run(call, action)
     }
 
     private fun checkCancellation(cancelled: () -> Boolean) {
