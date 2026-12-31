@@ -12,6 +12,7 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import com.samantha.core.*
 import com.samantha.core.OfflineVoicePolicy
 import com.samantha.core.SpeechError
 import com.samantha.core.SpeechMessage
@@ -19,7 +20,7 @@ import com.samantha.core.VoiceDescriptor
 import java.util.concurrent.Executor
 
 /** Control-plane route checks do not prove the physical sink of the external TTS engine. */
-internal class AndroidSpeechDriver(context: Context, private val handler: Handler) : SpeechDriver {
+internal class AndroidSpeechDriver(context: Context, private val handler: Handler) : FullSpeechModeDriver {
     private val context = context.applicationContext
     private val audio = this.context.getSystemService(AudioManager::class.java)
     private val attributes = AudioAttributes.Builder()
@@ -34,12 +35,59 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
     @Volatile private var listener: SpeechDriver.Listener? = null
     private var tts: TextToSpeech? = null
     private var initializationStarted = false
-    private var initialized = false
+    @Volatile private var initialized = false
     private var chosenVoice: VoiceDescriptor? = null
     @Volatile internal var fullSpeechCachedAuthorized: (() -> Boolean)? = null
     @Volatile private var fullSpeechMode = false
     @Volatile internal var fullSpeechAuthorized: (() -> Boolean)? = null
         set(value) { if (value != null) fullSpeechMode = true; field = value }
+    private class DriverModeView(
+        override val stage: ServiceVoiceModeStage,
+        override val modeUse: UseAttempt?,
+        override val focusUse: UseAttempt?,
+        override val focusGranted: Boolean,
+        override val lost: Boolean,
+        override val report: ServiceVoiceOutputReport?,
+    ) : FullSpeechDriverModeObservation
+    private class OutputReport(
+        override val beginMs: Long,
+        override val endMs: Long,
+        override val ports: RouteEnumeration,
+        override val communicationOutput: RoutePort?,
+        override val routeMatches: Boolean,
+    ) : ServiceVoiceOutputReport
+    @Volatile private var serviceModeOwner: FullSpeechModeOwner? = null
+    @Volatile private var serviceModeView: DriverModeView? = null
+    override fun installServiceMode(owner: FullSpeechModeOwner) {
+        checkWorker()
+        check(!initializationStarted && !closed && serviceModeOwner == null && serviceSession === owner.session)
+        serviceModeOwner = owner
+        serviceModeView = DriverModeView(ServiceVoiceModeStage.NOT_STARTED, null, null, false, false, null)
+    }
+    override fun readServiceMode(): FullSpeechDriverModeObservation? {
+        val owner = serviceModeOwner ?: return null
+        if (serviceSession !== owner.session) return null
+        val observed = serviceModeView ?: return null
+        if (closed || !fullSpeechRevocation.allows) return DriverModeView(
+            if (closed) ServiceVoiceModeStage.CLOSED else ServiceVoiceModeStage.REVOKED,
+            observed.modeUse, observed.focusUse, observed.focusGranted, true, observed.report)
+        return observed
+    }
+    private fun modeView(stage: ServiceVoiceModeStage, modeUse: UseAttempt? = serviceModeView?.modeUse,
+        focusUse: UseAttempt? = serviceModeView?.focusUse,
+        focusGranted: Boolean = serviceModeView?.focusGranted == true,
+        report: ServiceVoiceOutputReport? = serviceModeView?.report) {
+        if (serviceModeOwner != null) serviceModeView = DriverModeView(stage, modeUse, focusUse,
+            focusGranted, !fullSpeechRevocation.allows || closed, report)
+    }
+    @Volatile private var serviceSession: com.samantha.core.FullSpeechSession? = null
+    private var serviceCommit: FullSpeechCommitHook? = null
+    override fun installFullSpeechCommit(session: com.samantha.core.FullSpeechSession, commit: FullSpeechCommitHook) {
+        checkWorker()
+        check(!initializationStarted && !closed && serviceCommit == null) { "Speech commit binding is one-shot" }
+        serviceSession = session
+        serviceCommit = commit
+    }
     @Volatile private var closed = false
     @Volatile private var selected: AudioDeviceInfo? = null
     private var deviceListenerRegistered = false
@@ -135,6 +183,7 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
     }
 
     override fun configureRoute(deviceId: Int): Boolean {
+        if (serviceModeOwner != null) return serviceConfigureRoute(deviceId)
         checkWorker()
         if (!initialized || closed || selected != null) return false
         return try {
@@ -168,10 +217,58 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
         }
     }
 
+    private fun serviceConfigureRoute(deviceId: Int): Boolean {
+        checkWorker()
+        if (!initialized || closed || selected != null) return false
+        return try {
+            val target = audio.availableCommunicationDevices.firstOrNull {
+                it.id == deviceId && it.isSink && it.type in HEADSET_TYPES
+            } ?: return false
+            selected = target
+            deviceListenerRegistered = true
+            val eventHandler = if (fullSpeechMode) fullSpeechEvents else handler
+            audio.registerAudioDeviceCallback(devices, eventHandler)
+            routeListenerRegistered = true
+            audio.addOnCommunicationDeviceChangedListener(if (fullSpeechMode) fullSpeechExecutor else executor, routeListener)
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(attributes)
+                .setAcceptsDelayedFocusGain(false)
+                .setOnAudioFocusChangeListener({ change ->
+                    if (fullSpeechMode) {
+                        if (fullSpeechRevocation.focusChanged(change)) listener?.onFocusLost()
+                    } else if (change == AudioManager.AUDIOFOCUS_LOSS ||
+                        change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
+                        change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) listener?.onFocusLost()
+                }, eventHandler).build()
+            focus = request
+            val modeOwner = serviceModeOwner
+            if (modeOwner != null) modeView(ServiceVoiceModeStage.FOCUS_REQUESTING,
+                focusUse = checkNotNull(modeOwner.activeUse()))
+            if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+            if (modeOwner != null) modeView(ServiceVoiceModeStage.FOCUS_REQUESTING, focusGranted = true)
+            previousMode = audio.mode
+            if (modeOwner != null) modeView(ServiceVoiceModeStage.MODE_SETTING,
+                modeUse = checkNotNull(modeOwner.activeUse()))
+            audio.mode = AudioManager.MODE_IN_COMMUNICATION
+            if (modeOwner != null) modeView(ServiceVoiceModeStage.MODE_CONFIRMED)
+            communicationRequested = true
+            val routed = audio.setCommunicationDevice(target)
+            if (!routed && modeOwner != null) modeView(ServiceVoiceModeStage.REVOKED, report = null)
+            routed
+        } catch (_: RuntimeException) {
+            if (serviceModeOwner != null) modeView(ServiceVoiceModeStage.REVOKED, report = null)
+            false
+        } catch (failure: Throwable) {
+            if (serviceModeOwner != null) modeView(ServiceVoiceModeStage.REVOKED, report = null)
+            throw failure
+        }
+    }
+
     override fun routeMatches(): Boolean {
         checkWorker()
         val target = selected ?: return false
         if (closed) return false
+        if (serviceModeOwner != null) return serviceRouteMatches(target)
         return try {
             val available = audio.availableCommunicationDevices.any {
                 it.id == target.id && it.type == target.type && it.isSink
@@ -185,6 +282,46 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
             false
         }
     }
+
+    /** One actual report, bracketed on the Work clock; the cached reader performs no IO. */
+    private fun serviceRouteMatches(target: AudioDeviceInfo): Boolean {
+        val owner = serviceModeOwner ?: return false
+        modeView(ServiceVoiceModeStage.ROUTE_PROBING, report = null)
+        return try {
+            val begin = owner.nowMs()
+            val inputs = audio.getDevices(AudioManager.GET_DEVICES_INPUTS).filter { it.isSource }
+                .map { modePort(it, RouteRole.INPUT) }
+            val outputs = audio.availableCommunicationDevices.filter { it.isSink }
+                .map { modePort(it, RouteRole.OUTPUT) }
+            val ports = RouteEnumeration(inputs, outputs)
+            // Actual output is the final platform read, after complete catalog/input membership.
+            val actual = audio.communicationDevice
+            val output = actual?.takeIf { it.isSink }?.let { modePort(it, RouteRole.OUTPUT) }
+            val selection = owner.binding.selection
+            val matches = inputs.contains(selection.input) && outputs.contains(selection.output) &&
+                output == selection.output && target.id == selection.output.id &&
+                modePort(target, RouteRole.OUTPUT) == selection.output && fullSpeechRevocation.allows && !closed
+            val end = owner.nowMs()
+            check(begin >= 0L && end >= begin)
+            val report = OutputReport(begin, end, ports, output, matches)
+            modeView(ServiceVoiceModeStage.ROUTE_PROBING, report = report)
+            if (matches && fullSpeechMode) fullSpeechMatchedRoute = true
+            matches
+        } catch (_: RuntimeException) {
+            modeView(ServiceVoiceModeStage.REVOKED, report = null)
+            false
+        } catch (failure: Throwable) {
+            modeView(ServiceVoiceModeStage.REVOKED, report = null)
+            throw failure
+        }
+    }
+    private fun modePort(device: AudioDeviceInfo, role: RouteRole) = RoutePort(device.id, role, when (device.type) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> RouteFamily.SCO
+        AudioDeviceInfo.TYPE_BLE_HEADSET -> RouteFamily.BLE_HEADSET
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> RouteFamily.WIRED_HEADSET
+        AudioDeviceInfo.TYPE_USB_HEADSET -> RouteFamily.USB_HEADSET
+        else -> RouteFamily.OTHER
+    })
 
     override fun speak(message: SpeechMessage, utteranceId: String): Boolean {
         checkWorker()
@@ -218,11 +355,44 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
                 { initialized && !closed && fullSpeechRevocation.allows && fullSpeechAuthorized?.invoke() == true },
                 { engine.voice?.let(::describe) },
                 { engine.voices?.map(::describe).orEmpty() },
-                { engine.speak(chunk, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId) == TextToSpeech.SUCCESS },
+                {
+                    // This is INSIDE the actual send, after all voice/catalog/route guards.
+                    val bound = serviceCommit
+                    if (bound != null && !bound.beforeSpeak(checkNotNull(serviceSession), chunk, utteranceId)) false
+                    else if (serviceModeOwner != null && !serviceReadyForSpeak()) false
+                    else engine.speak(chunk, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId) == TextToSpeech.SUCCESS
+                },
                 ::routeMatches,
                 { initialized && !closed && fullSpeechRevocation.allows && fullSpeechCachedAuthorized?.invoke() == true },
             )
         } catch (_: RuntimeException) { false }
+    }
+
+    /** Final own-mode check after voice/catalog/route reads; applies also to neutral prompts. */
+    private fun serviceReadyForSpeak(): Boolean {
+        val owner = serviceModeOwner ?: return false
+        val observed = readServiceMode() ?: return false
+        val report = observed.report ?: return false
+        val selection = owner.binding.selection
+        // Read actual mode here; NORMAL, calls, unknown and failure are never ready for a send.
+        val rawMode = audio.mode
+        val now = owner.nowMs()
+        return rawMode == AudioManager.MODE_IN_COMMUNICATION && initialized && !closed &&
+            fullSpeechRevocation.allows && !observed.lost &&
+            observed.stage == ServiceVoiceModeStage.ROUTE_PROBING && owner.activeUse() != null &&
+            serviceModeOwner === owner && serviceSession === owner.session &&
+            observed.modeUse != null && observed.focusUse === observed.modeUse && observed.focusGranted &&
+            report.beginMs >= 0L && report.endMs >= report.beginMs && now >= report.endMs &&
+            now - report.beginMs <= 1000L && report.routeMatches &&
+            report.communicationOutput == selection.output && modeCatalog(selection, report.ports)
+    }
+
+    private fun modeCatalog(selection: RouteSelection, ports: RouteEnumeration): Boolean {
+        fun direction(values: List<RoutePort>, role: RouteRole) = values.size <= 128 &&
+            values.all { it.role == role } && values.map { it.id }.toSet().size == values.size
+        return direction(ports.inputs, RouteRole.INPUT) && direction(ports.outputs, RouteRole.OUTPUT) &&
+            selection.input.family != RouteFamily.OTHER && selection.output.family != RouteFamily.OTHER &&
+            ports.inputs.contains(selection.input) && ports.outputs.contains(selection.output)
     }
 
     private fun mayConfigure() = !fullSpeechMode || (fullSpeechRevocation.allows && fullSpeechAuthorized?.invoke() == true)
@@ -253,6 +423,8 @@ internal class AndroidSpeechDriver(context: Context, private val handler: Handle
         fullSpeechAuthorized = null
         fullSpeechCachedAuthorized = null
         listener = null
+        serviceCommit = null
+        serviceSession = null
         val engine = tts ?: return true
         return try {
             engine.shutdown()

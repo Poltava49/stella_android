@@ -1,5 +1,12 @@
 package com.samantha.core
 
+/** Original anchors only; this view cannot renew a deadline or issue an operation. */
+sealed interface FullSpeechTiming {
+    val phase: SpeechPhase
+    val createdAtMs: Long
+    val phaseStartedAtMs: Long
+}
+
 /** Sequential full speech protocol. Native operations and source/access guards belong to the caller. */
 class FullSpeechSession(val token: Long, plan: FullSpeechPlan, private val nowMillis: () -> Long) {
     private var chunks: List<String>? = plan.chunks
@@ -14,6 +21,15 @@ class FullSpeechSession(val token: Long, plan: FullSpeechPlan, private val nowMi
     private var began = false
     private var observedStart = false
     private var anyBegan = false
+
+    private class Timing(
+        override val phase: SpeechPhase,
+        override val createdAtMs: Long,
+        override val phaseStartedAtMs: Long,
+    ) : FullSpeechTiming
+
+    @Synchronized
+    fun timing(): FullSpeechTiming = Timing(phase, createdAt, phaseStartedAt)
 
     val snapshot: FullSpeechSnapshot
         @Synchronized get() = FullSpeechSnapshot(phase, error, chunkIndex, chunkCount)

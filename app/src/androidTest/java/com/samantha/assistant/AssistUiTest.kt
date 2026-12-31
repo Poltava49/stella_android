@@ -33,6 +33,7 @@ import com.samantha.core.AudioKind
 import com.samantha.core.DictationProposal
 import com.samantha.core.DictationSession
 import com.samantha.core.MemoryNote
+import com.samantha.core.OwnerAllocation
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
@@ -265,7 +266,7 @@ class AssistUiTest {
         ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
             var home: HomeActivity? = null
             scenario.onActivity { home = it }
-            val lease = AudioRuntime.nextOwner()
+            val lease = (AudioRuntime.nextOwner() as? OwnerAllocation.Granted)?.owner ?: error("Unexpected Denied in audio owner test fixture")
             assertTrue(AudioRuntime.ownership.acquire(lease, AudioKind.DIAGNOSTIC))
             LifecycleProbe().use { probe ->
                 val busy = AudioRuntime.ownership.snapshot

@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import com.samantha.core.InferenceOwnership
 import com.samantha.core.InferenceKind
 import com.samantha.core.LocalAnswerPolicy
+import com.samantha.core.OwnerAllocation
 import android.content.ComponentCallbacks2
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
@@ -455,7 +456,7 @@ class VoiceAdmissionTraceTest {
         observed { context ->
             withLlmFixture(blocked = false) { f ->
                 val owner = f.coordinator.subscribe { _, _ -> }
-                val audioOwner = AudioRuntime.nextOwner()
+                val audioOwner = (AudioRuntime.nextOwner() as? OwnerAllocation.Granted)?.owner ?: error("Unexpected Denied in audio owner test fixture")
                 assertTrue(AudioRuntime.ownership.acquire(audioOwner, com.samantha.core.AudioKind.DIAGNOSTIC))
                 try {
                     assertFalse(f.coordinator.answer(owner, "Синтетический вопрос", context, -7))
