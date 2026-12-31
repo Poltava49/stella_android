@@ -465,7 +465,37 @@ class TinyAsrBuildInputsRemainingTest(unittest.TestCase):
                 'verified_dir="$(python3 -m tools.acquire_tinyasr_build_inputs'
             ),
         )
-        self.assertEqual(2, workflow.count("set -eu\n"))
+        import yaml
+
+        expected_run = (
+            "set -eu\n"
+            'verified_dir="$(python3 -m tools.acquire_tinyasr_build_inputs '
+            "--manifest config/tinyasr/model-manifest.json "
+            '--cache-root "$RUNNER_TEMP/samantha-tinyasr-inputs")"\n'
+            "printf 'ORG_GRADLE_PROJECT_tinyAsrInputDir=%s\\n' "
+            '"$verified_dir" >> "$GITHUB_ENV"\n'
+        )
+        jobs = yaml.safe_load(workflow)["jobs"]
+        for job, build_command in (
+            ("android", "make android-check"),
+            (
+                "ui",
+                "./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest",
+            ),
+        ):
+            steps = jobs[job]["steps"]
+            prepare = [
+                step
+                for step in steps
+                if step.get("name") == "Prepare pinned TinyASR build inputs"
+            ]
+            self.assertEqual(
+                [{"name": "Prepare pinned TinyASR build inputs", "run": expected_run}],
+                prepare,
+            )
+            build = [step for step in steps if step.get("run") == build_command]
+            self.assertEqual(1, len(build))
+            self.assertLess(steps.index(prepare[0]), steps.index(build[0]))
         self.assertEqual(2, workflow.count('"$verified_dir" >> "$GITHUB_ENV"'))
         self.assertIn("ORG_GRADLE_PROJECT_tinyAsrInputDir=", workflow)
 
