@@ -31,6 +31,7 @@ internal class LocalLlmCoordinator internal constructor(
     private val source: (Uri) -> Pair<java.io.InputStream, Long?> = { uri -> openModelSource(application, uri) },
     private val inference: InferenceOwnership = InferenceRuntime.ownership,
     private val promptBuilder: (String) -> ByteArray = LocalAnswerPolicy::prompt,
+    private val summaryFinalDeliveryReceiver: ((Runnable) -> Unit)? = null,
 ) {
     internal interface Engine {
         fun create(): Long
@@ -481,14 +482,35 @@ internal class LocalLlmCoordinator internal constructor(
                 try { ack() } finally { acknowledge(current) }
             }
         }
+        fun dispatch() {
+            try { deliver(current, action, ack, reserved = true) }
+            catch (failure: Throwable) {
+                // The lane ACKs delivery/discard. Only a pre-handoff failure needs fallback.
+                try { discard() } catch (cleanup: Throwable) {
+                    if (cleanup !== failure) failure.addSuppressed(cleanup)
+                }
+                throw failure
+            }
+        }
+        // A held final retains its existing reservation, never an open publication attempt.
+        val dispatched = AtomicBoolean(false)
+        val delivery = if (final) Runnable {
+            check(Looper.myLooper() === Looper.getMainLooper())
+            if (dispatched.compareAndSet(false, true)) dispatch()
+        } else null
         var accepted = false
         var primary: Throwable? = null
         try {
             accepted = main.post {
-                try { deliver(current, action, ack, reserved = true) }
-                catch (failure: Throwable) {
-                    // The lane ACKs delivery/discard. Only a pre-handoff failure needs fallback.
-                    try { discard() } catch (cleanup: Throwable) {
+                if (delivery == null) dispatch()
+                else try {
+                    val receiver = summaryFinalDeliveryReceiver
+                    if (receiver == null) delivery.run() else receiver(delivery)
+                } catch (failure: Throwable) {
+                    // Once dispatched, the actual lane owns ACK even if delivery is deferred.
+                    // A receiver failure before dispatch revokes a queued copy of this exact task.
+                    if (dispatched.compareAndSet(false, true)) try { discard() }
+                    catch (cleanup: Throwable) {
                         if (cleanup !== failure) failure.addSuppressed(cleanup)
                     }
                     throw failure
