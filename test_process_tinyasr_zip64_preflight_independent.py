@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 from tools import prepare_tinyasr_native as subject
@@ -43,7 +44,7 @@ class TinyAsrZipPreflightIndependentTest(unittest.TestCase):
             }
             refused = False
             with patch.object(
-                subject.zipfile, "ZipFile", side_effect=ParserBoundaryReached
+                zipfile, "ZipFile", side_effect=ParserBoundaryReached
             ) as parser:
                 try:
                     subject.unpack_zip(archive, root / "stage", limits, "unused")
