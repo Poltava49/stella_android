@@ -8,6 +8,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import com.samantha.core.LocalAnswerPolicy
+import com.samantha.core.WebSummaryPrompt
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import com.samantha.core.PublicationReceipt
 import com.samantha.core.UseCompletion
 import com.samantha.core.InferenceKind
@@ -61,6 +64,8 @@ internal class LocalLlmCoordinator internal constructor(
         var workerDone = false
         var result = Status.ERROR
         var cleanupSucceeded = true
+        var summary: SummaryRequest? = null
+        var summaryBytes: ByteArray? = null
         val outputs = mutableListOf<Output>()
         var pendingPublications = 0
         var publicationSettled = false
@@ -72,7 +77,23 @@ internal class LocalLlmCoordinator internal constructor(
     private val lock = Any()
     private var sequence = 0L
     private data class Epoch(val global: Long, val owner: Long)
+    private enum class SummaryPhase { ACTIVE, CLEANUP_PENDING, SETTLED_UNDELIVERED, DELIVERED, WITHDRAWN }
+    private class SummaryRequest(
+        val owner: Long, val ticket: SummaryTicket, val epoch: Epoch, val access: SummaryAccess,
+        val listener: (SummaryTicket, SummaryEvent) -> Unit,
+    ) {
+        var current: Job? = null
+        var phase = SummaryPhase.ACTIVE
+        var cancelled = false
+        var contentAllowed = true
+        var outputLimit = false
+        var progressQueued = false
+        var settlement: SummarySettlement? = null
+        var pendingBytes: ByteArray? = null
+    }
+    private class SummarySettlement(val result: Status, val cleanupSucceeded: Boolean)
     private val lastAcceptedJobByOwner = mutableMapOf<Long, Job>()
+    private val summaries = mutableMapOf<Long, SummaryRequest>()
     private var cancellationEpoch = 0L
     private val ownerEpochs = mutableMapOf<Long, Long>()
     private var job: Job? = null
@@ -87,6 +108,7 @@ internal class LocalLlmCoordinator internal constructor(
     fun unsubscribe(token: Long) {
         synchronized(lock) {
             subscribers.remove(token); ownerEpochs.remove(token)
+            summaries.remove(token)?.let(::withdrawSummaryLocked)
             lastAcceptedJobByOwner.remove(token)?.let {
                 it.outputs.forEach { output -> output.text = null }
                 inference.authority.revokePublication(it.publication)
@@ -201,6 +223,241 @@ internal class LocalLlmCoordinator internal constructor(
         if (!accepted) prompt.fill(0)
         return accepted
     }
+    fun summarize(owner: Long, prompt: WebSummaryPrompt, authority: SummaryAccess,
+        listener: (SummaryTicket, SummaryEvent) -> Unit,
+        observation: VoiceAdmissionTraceContext? = VoiceAdmissionTrace.capture(), traceHost: Int? = null): SummaryAdmission {
+        check(Looper.myLooper() === Looper.getMainLooper())
+        val epoch = epochFor(owner) ?: return SummaryAdmission.Rejected(SummaryRejection.NO_OWNER)
+        val bytes = try { promptBuilder(prompt.question) } catch (_: Exception) {
+            return SummaryAdmission.Rejected(SummaryRejection.INVALID_PROMPT)
+        }
+        if (!authority.allowed()) {
+            bytes.fill(0)
+            return SummaryAdmission.Rejected(SummaryRejection.ACCESS_LOST)
+        }
+        val request = SummaryRequest(owner, SummaryTicket.issue(), epoch, authority, listener)
+        val accepted = start(owner, epoch, observation, traceHost, request) { current ->
+            generateSummary(current, bytes, request)
+        }
+        if (!accepted) {
+            bytes.fill(0)
+            return SummaryAdmission.Rejected(SummaryRejection.ADMISSION_DENIED)
+        }
+        return SummaryAdmission.Accepted(request.ticket)
+    }
+
+    /** Exact ticket cancellation never increments an owner or global epoch. */
+    fun cancelSummary(owner: Long, ticket: SummaryTicket): Boolean {
+        val target = synchronized(lock) {
+            val request = summaries[owner] ?: return false
+            if (request.ticket !== ticket || lastAcceptedJobByOwner[owner] !== request.current ||
+                !requestSummaryCancellationLocked(request)) return false
+            val current = request.current
+            if (current != null && job === current && !current.committed) {
+                current.cancelled.set(true)
+                status = Status.STOPPING
+                Triple(current, current.engine, current.handle)
+            } else null
+        }
+        if (target != null) {
+            try {
+                if (target.third != 0L) target.second?.cancel(target.third)
+            } catch (_: Exception) {
+                // Advisory cancellation does not release the physical owner.
+            } catch (_: LinkageError) {
+                // Retain the established native-cancellation policy.
+            }
+            scheduleSourceClose(target.first)
+            publish()
+        }
+        return true
+    }
+
+    private fun requestSummaryCancellationLocked(request: SummaryRequest): Boolean {
+        if (request.cancelled || request.phase == SummaryPhase.DELIVERED || request.phase == SummaryPhase.WITHDRAWN) return false
+        request.cancelled = true
+        request.contentAllowed = false
+        request.pendingBytes?.fill(0); request.pendingBytes = null
+        request.current?.let { it.summaryBytes?.fill(0); it.summaryBytes = null }
+        if (request.phase == SummaryPhase.ACTIVE) request.phase = SummaryPhase.CLEANUP_PENDING
+        if (!request.progressQueued) {
+            request.progressQueued = true
+            val current = checkNotNull(request.current)
+            postSummaryPublication(current, request) {
+                val eligible = synchronized(lock) {
+                    summaryCurrentLocked(request) && request.phase != SummaryPhase.DELIVERED && request.phase != SummaryPhase.WITHDRAWN
+                }
+                if (eligible) try { request.listener(request.ticket, SummaryEvent.WithdrawalRequested) }
+                catch (_: RuntimeException) { /* Progress never consumes the settled-final latch. */ }
+            }
+        }
+        return true
+    }
+
+    private fun withdrawSummaryLocked(request: SummaryRequest) {
+        request.phase = SummaryPhase.WITHDRAWN
+        request.contentAllowed = false
+        request.pendingBytes?.fill(0); request.pendingBytes = null
+        request.current?.let { it.summaryBytes?.fill(0); it.summaryBytes = null }
+    }
+    private fun summaryCurrentLocked(request: SummaryRequest): Boolean =
+        subscribers.containsKey(request.owner) && summaries[request.owner] === request &&
+            lastAcceptedJobByOwner[request.owner] === request.current
+    private fun summaryEpochMatchesLocked(request: SummaryRequest): Boolean =
+        request.epoch.global == cancellationEpoch && request.epoch.owner == ownerEpochs[request.owner]
+    private fun summaryTerminalLocked(request: SummaryRequest): SummaryTerminal? {
+        val settled = request.settlement ?: return SummaryTerminal.EngineFailure
+        return when {
+            !settled.cleanupSucceeded -> SummaryTerminal.CleanupUnknown
+            request.outputLimit -> SummaryTerminal.OutputLimit
+            !summaryEpochMatchesLocked(request) || !request.access.allowed() -> SummaryTerminal.Withdrawn
+            request.cancelled || !request.contentAllowed -> SummaryTerminal.Cancelled
+            settled.result == Status.LIMIT -> SummaryTerminal.GenerationLimit
+            settled.result == Status.OVERFLOW -> SummaryTerminal.ResourceLimit
+            settled.result == Status.CANCELLED -> SummaryTerminal.Cancelled
+            settled.result != Status.DONE -> SummaryTerminal.EngineFailure
+            else -> null
+        }
+    }
+    private fun deliverSummary(request: SummaryRequest) {
+        var owned: ByteArray? = null
+        try {
+            val preliminary = synchronized(lock) {
+                if (!summaryCurrentLocked(request) || request.phase != SummaryPhase.SETTLED_UNDELIVERED) return
+                owned = request.pendingBytes
+                request.pendingBytes = null
+                summaryTerminalLocked(request)
+            }
+            var decoded: String? = null
+            var decodingFailed = false
+            if (preliminary == null) {
+                decoded = try {
+                    Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(owned ?: ByteArray(0))).toString()
+                } catch (_: java.nio.charset.CharacterCodingException) { decodingFailed = true; null }
+            }
+            val terminal = synchronized(lock) {
+                if (!summaryCurrentLocked(request) || request.phase != SummaryPhase.SETTLED_UNDELIVERED) return
+                val final = summaryTerminalLocked(request) ?: when {
+                    decodingFailed -> SummaryTerminal.EngineFailure
+                    else -> SummaryTerminal.Generated(decoded ?: "")
+                }
+                request.phase = SummaryPhase.DELIVERED
+                final
+            }
+            try { request.listener(request.ticket, SummaryEvent.Finished(terminal)) } catch (_: RuntimeException) {
+                // One settled delivery; no retry and no mutation of physical cleanup.
+            }
+        } finally { owned?.fill(0) }
+    }
+
+    private fun checkSummaryAccess(current: Job, request: SummaryRequest) {
+        checkCancellation(current)
+        if (!request.access.allowed()) {
+            cancelSummary(request.owner, request.ticket)
+            throw CancellationException()
+        }
+    }
+    private fun generateSummary(current: Job, prompt: ByteArray, request: SummaryRequest): Status {
+        var engine: Engine? = null
+        var handle = 0L
+        var loadObservation = 0L
+        var primary: Throwable? = null
+        try {
+            checkSummaryAccess(current, request)
+            use(current) { store.verify { current.cancelled.get() || !inference.canExecute(current.lease) || !request.access.allowed() } }
+            checkSummaryAccess(current, request)
+            engine = use(current) { engineFactory().also { engine = it; synchronized(lock) { current.engine = it } } }
+            checkSummaryAccess(current, request)
+            handle = use(current) { checkNotNull(engine).create().also { handle = it; synchronized(lock) { current.handle = it } } }
+            if (current.cancelled.get() && handle != 0L) checkNotNull(engine).cancel(handle)
+            checkSummaryAccess(current, request)
+            if (handle == 0L) throw IllegalStateException()
+            loadObservation = MemoryResourceProbe.qwenLoadBegin()
+            val loaded = use(current) { checkNotNull(engine).load(handle, store.modelFile.absolutePath) }
+            MemoryResourceProbe.qwenLoadEnd(loadObservation)
+            if (!loaded) throw IllegalStateException()
+            checkSummaryAccess(current, request)
+            val generateObservation = MemoryResourceProbe.generateBegin()
+            val result = use(current) { checkNotNull(engine).generate(handle, prompt) { borrowed ->
+                try {
+                    var cancel = false
+                    synchronized(lock) {
+                        if (!current.cancelled.get() && inference.canExecute(current.lease) &&
+                            summaryCurrentLocked(request) && summaryEpochMatchesLocked(request) &&
+                            request.contentAllowed && request.access.allowed()) {
+                            if (borrowed.size > 4096) {
+                                request.outputLimit = true
+                                request.contentAllowed = false
+                                cancel = true
+                            } else {
+                                val replacement = borrowed.copyOf()
+                                current.summaryBytes?.fill(0)
+                                current.summaryBytes = replacement
+                            }
+                        } else if (!current.cancelled.get()) cancel = true
+                    }
+                    if (cancel) cancelSummary(request.owner, request.ticket)
+                } finally { borrowed.fill(0) }
+            } }
+            MemoryResourceProbe.generateEnd(generateObservation)
+            checkSummaryAccess(current, request)
+            return when (result) { 0 -> Status.DONE; 1 -> Status.LIMIT; 2 -> Status.CANCELLED; 3 -> Status.OVERFLOW; else -> Status.ERROR }
+        } catch (failure: Throwable) { primary = failure; throw failure }
+        finally {
+            synchronized(lock) {
+                current.engine = null; current.handle = 0
+                if (request.phase == SummaryPhase.ACTIVE) request.phase = SummaryPhase.CLEANUP_PENDING
+            }
+            try {
+                if (handle != 0L) engine?.let { it.close(handle); MemoryResourceProbe.workerClosed(loadObservation) }
+            } catch (failure: Throwable) {
+                synchronized(lock) { current.cleanupSucceeded = false }
+                val original = primary
+                if (original == null) throw failure else if (original !== failure) original.addSuppressed(failure)
+            } finally { prompt.fill(0) }
+        }
+    }
+
+    /** Same publication receipt/ACK ledger for progress and the settled final. */
+    private fun postSummaryPublication(current: Job, request: SummaryRequest, final: Boolean = false,
+        reserved: Boolean = false, action: () -> Unit) {
+        if (!reserved) synchronized(lock) { current.pendingPublications++ }
+        val acked = AtomicBoolean(false)
+        val ack = {
+            acked.set(true)
+            if (final) synchronized(lock) {
+                request.pendingBytes?.fill(0); request.pendingBytes = null
+                if (request.phase == SummaryPhase.SETTLED_UNDELIVERED) withdrawSummaryLocked(request)
+            }
+        }
+        fun discard() {
+            if (acked.compareAndSet(false, true)) {
+                try { ack() } finally { acknowledge(current) }
+            }
+        }
+        var accepted = false
+        var primary: Throwable? = null
+        try {
+            accepted = main.post {
+                try { deliver(current, action, ack, reserved = true) }
+                catch (failure: Throwable) {
+                    // The lane ACKs delivery/discard. Only a pre-handoff failure needs fallback.
+                    try { discard() } catch (cleanup: Throwable) {
+                        if (cleanup !== failure) failure.addSuppressed(cleanup)
+                    }
+                    throw failure
+                }
+            }
+        } catch (failure: Throwable) { primary = failure; throw failure }
+        finally {
+            if (!accepted) try { discard() } catch (cleanup: Throwable) {
+                val original = primary
+                if (original == null) throw cleanup else if (original !== cleanup) original.addSuppressed(cleanup)
+            }
+        }
+    }
+
     fun install(owner: Long, uri: Uri): Boolean {
         val epoch = epochFor(owner) ?: return false
         return start(owner, epoch) { current ->
@@ -234,6 +491,7 @@ internal class LocalLlmCoordinator internal constructor(
             // Cancel also invalidates requests still preparing their prompt, before job publication.
             if (owner == null) cancellationEpoch++
             else ownerEpochs[owner]?.let { ownerEpochs[owner] = it + 1 }
+            summaries.values.filter { owner == null || it.owner == owner }.forEach { requestSummaryCancellationLocked(it) }
             lastAcceptedJobByOwner.values.filter { owner == null || it.owner == owner }.forEach {
                 it.outputs.forEach { output -> output.text = null }
             }
@@ -316,14 +574,31 @@ internal class LocalLlmCoordinator internal constructor(
             current.cancelled.get() && !current.committed -> Status.CANCELLED
             else -> current.result
         }
+        val summaryFinal = current.summary?.let { request ->
+            request.settlement = SummarySettlement(current.result, current.cleanupSucceeded)
+            if (request.phase == SummaryPhase.WITHDRAWN) {
+                current.summaryBytes?.fill(0); current.summaryBytes = null
+                null
+            } else {
+                request.pendingBytes = current.summaryBytes
+                current.summaryBytes = null
+                request.phase = SummaryPhase.SETTLED_UNDELIVERED
+                // Reserve before completeIfSettled can close the original receipt.
+                current.pendingPublications++
+                request
+            }
+        }
         inference.complete(current.lease, current.cleanupSucceeded)
         current.publicationSettled = true
         if (current.outputs.isEmpty() && current.pendingPublications == 0) inference.authority.closePublication(current.publication)
+        if (summaryFinal != null) postSummaryPublication(current, summaryFinal, final = true, reserved = true) {
+            deliverSummary(summaryFinal)
+        }
     }
 
     private fun start(owner: Long, epoch: Epoch,
         observation: VoiceAdmissionTraceContext? = VoiceAdmissionTrace.capture(), traceHost: Int? = null,
-        operation: (Job) -> Status): Boolean {
+        summary: SummaryRequest? = null, operation: (Job) -> Status): Boolean {
         val current = synchronized(lock) {
             if (epoch.global != cancellationEpoch || epoch.owner != ownerEpochs[owner]) {
                 observe(observation, traceHost, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.REJECT,
@@ -359,6 +634,8 @@ internal class LocalLlmCoordinator internal constructor(
                     return false
                 }
                 Job(owner, lease, publication, observation, traceHost).also { job = it; latestJob = it; status = Status.BUSY
+                    it.summary = summary
+                    summary?.current = it
                     observe(it, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.ACCEPT, result = VoiceAdmissionResult.ACCEPTED)
                 }
             } catch (_: OutOfMemoryError) {
@@ -369,7 +646,9 @@ internal class LocalLlmCoordinator internal constructor(
         publish()
         val timeout = Runnable {
             synchronized(lock) { if (job !== current) return@Runnable }
-            cancel(current.owner, VoiceAdmissionReason.DEADLINE, current.observation, current.traceHost)
+            val request = current.summary
+            if (request == null) cancel(current.owner, VoiceAdmissionReason.DEADLINE, current.observation, current.traceHost)
+            else cancelSummary(request.owner, request.ticket)
         }
         main.postDelayed(timeout, deadlineMillis)
         try {
@@ -409,15 +688,18 @@ internal class LocalLlmCoordinator internal constructor(
             }
             // A rejected executor must leave the preceding owner's pending output untouched.
             if (subscribers.containsKey(owner)) {
+                summaries.remove(owner)?.let(::withdrawSummaryLocked)
                 lastAcceptedJobByOwner[owner]?.let { previous ->
                     previous.outputs.forEach { output -> output.text = null }
                     inference.authority.revokePublication(previous.publication)
                     inference.authority.closePublication(previous.publication)
                 }
                 lastAcceptedJobByOwner[owner] = current
-            }
+                summary?.let { summaries[owner] = it }
+            } else summary?.let(::withdrawSummaryLocked)
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
+            summary?.let { synchronized(lock) { withdrawSummaryLocked(it) } }
             observe(current, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.REJECT,
                 VoiceAdmissionReason.REJECTED_EXECUTOR, VoiceAdmissionResult.REJECTED)
             main.removeCallbacks(timeout)
@@ -528,6 +810,7 @@ internal class LocalLlmCoordinator internal constructor(
         closer.shutdown()
         check(closer.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS))
         synchronized(lock) {
+            summaries.values.forEach(::withdrawSummaryLocked); summaries.clear()
             lastAcceptedJobByOwner.clear()
             subscribers.clear(); ownerEpochs.clear(); latestJob = null
         }
