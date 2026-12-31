@@ -32,6 +32,10 @@ class DictationSession(val token: Long, private val nowMillis: () -> Long) {
     val snapshot: DictationSnapshot
         @Synchronized get() = DictationSnapshot(phase, error, stopCause, sampleCount)
 
+    /** Actual route-confirmation anchor; observing it never reads the clock. */
+    val captureStartedAtMs: Long?
+        @Synchronized get() = if (phase == DictationPhase.CAPTURING) phaseStartedAt else null
+
     /** Original decode deadline; observing it never reads or advances the clock. */
     val decodeDeadlineMillis: Long?
         @Synchronized get() = if (phase != DictationPhase.DECODING) null else {
