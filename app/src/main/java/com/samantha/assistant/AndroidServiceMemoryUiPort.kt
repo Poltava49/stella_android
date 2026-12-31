@@ -71,6 +71,8 @@ internal class AndroidServiceMemoryUiPort(private val adapter: AndroidServiceMem
         val old = host
         if (old?.activity === activity && old.layout === layout && old.live) return
         if (old != null) detachVisible(old.activity)
+        layout.isSaveEnabled = false
+        layout.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         host = Host(activity, layout)
         main.removeCallbacks(refresh); main.post(refresh)
     }
@@ -100,6 +102,7 @@ internal class AndroidServiceMemoryUiPort(private val adapter: AndroidServiceMem
         val record = Ui(registration, request, h)
         if (!synchronized(lock) { if (ui.containsKey(registration)) false else { ui[registration] = record; true } }) return
         if (!current(record)) return
+        h.activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         h.layout.removeAllViews()
         h.layout.addView(UiStyle.text(TextView(h.activity).apply {
             id = R.id.voice_command_argument; text = argument; isSaveEnabled = false
