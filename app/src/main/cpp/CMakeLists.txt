@@ -43,7 +43,11 @@ foreach(required SAMANTHA_TINYASR_ROOT SAMANTHA_TINYASR_INPUTS SAMANTHA_TINYASR_
         message(FATAL_ERROR "TinyASR requires absolute local ${required}")
     endif()
 endforeach()
-if(NOT CMAKE_SYSTEM_VERSION STREQUAL "33")
+# NDK r28c's default legacy toolchain sets CMAKE_SYSTEM_VERSION=1 to
+# disable CMake's built-in NDK handling. Its normalized platform is the API
+# actually used for the compiler target; the cache system version is not.
+if(NOT ANDROID_PLATFORM STREQUAL "android-33" OR
+        (DEFINED ANDROID_PLATFORM_LEVEL AND NOT ANDROID_PLATFORM_LEVEL STREQUAL "33"))
     message(FATAL_ERROR "TinyASR inputs require Android API 33")
 endif()
 file(READ "${SAMANTHA_TINYASR_INPUTS}" tinyasr_inputs)
