@@ -5,6 +5,8 @@ import android.app.Application
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.pm.PackageManager
+import android.content.Context
+import android.media.AudioManager
 import android.os.*
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -102,12 +104,19 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
             assertEquals(2, f.eventBuffers.size)
             assertTrue(f.eventBuffers.all { bytes -> bytes.all { it == 0.toByte() } })
             assertEquals(0, f.promptEffects.get())
-            controlRelease.countDown(); await(f.promptSent)
-            assertEquals(1, f.promptEffects.get())
+            assertEquals(0, f.workCreations.get())
+            controlRelease.countDown(); await(f.workCreated)
+            assertEquals(1, f.workCreations.get())
             assertEquals(1, f.host.playbackTypes.get())
-            assertEquals("Чтобы прослушать запрос, скажите: повтори запрос.", f.promptText.get())
+            val workOwner = checkNotNull(f.outputOwner.get())
+            assertEquals(workOwner, AudioRuntime.ownership.snapshot.owner)
+            assertEquals(AudioKind.SPEECH, AudioRuntime.ownership.snapshot.kind)
+            assertEquals(0, f.promptEffects.get())
             assertEquals(1, f.captures.get())
-        } finally { f.decodeRelease.countDown(); controlRelease.countDown() }
+            // Value transfer is proved at actual downstream Work creation. Stop before any
+            // route/configure/speak: this selector does not claim successful output readiness.
+            f.main { f.cycle.stop(checkNotNull(f.session.get()), ServiceVoiceStop.UI) }
+        } finally { f.decodeRelease.countDown(); controlRelease.countDown(); f.workRelease.countDown() }
     }
 
     private class Fixture(private val finalText: String = "саманта", private val holdDecode: Boolean = false) : AutoCloseable {
@@ -130,6 +139,20 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
         val decodedPcm = AtomicReference<ByteArray>()
         val eventBuffers = CopyOnWriteArrayList<ByteArray>()
         val promptEffects = AtomicInteger(); val promptText = AtomicReference<String>(); val promptSent = CountDownLatch(1)
+        val workCreations = AtomicInteger(); val workCreated = CountDownLatch(1); val workRelease = CountDownLatch(1)
+        val outputOwner = AtomicReference<Long>()
+        private val rawMode = AtomicInteger(app.getSystemService(AudioManager::class.java).mode)
+        private val captureBackend = object : CaptureBackendFactory {
+            override fun create(context: Context, worker: Handler): CaptureRouteBackend {
+                val actual = leaves.captureFactory.create(context, worker)
+                return object : CaptureRouteBackend by actual {
+                    override fun setMode(mode: Int) {
+                        actual.setMode(mode)
+                        rawMode.set(actual.mode()) // only a real controlled backend setter updates this observation
+                    }
+                }
+            }
+        }
         val host = Host(app, holdDecode)
         lateinit var cycle: ServiceVoiceCycleCoordinator
         lateinit var selection: RouteSelection
@@ -139,7 +162,11 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
             try {
                 assertFalse(RuntimeAdmission.isQuarantined()); assertFalse(AudioRuntime.isBusy()); assertFalse(InferenceRuntime.isBusy())
                 val realWake = main { AndroidWakePlatformPort(app) }
-                val realCycle = main { WakeListeningService.ensureNotificationChannel(app); AndroidServiceVoicePlatformPort(app) { SystemClock.elapsedRealtime() + offset.get() } }
+                val realCycle = main { WakeListeningService.ensureNotificationChannel(app); AndroidServiceVoicePlatformPort(app,
+                    { SystemClock.elapsedRealtime() + offset.get() }, serviceAudio = object : ServiceVoiceRawAudioSource {
+                        override fun routes() = leaves.enumeration
+                        override fun mode(): Int = rawMode.get()
+                    }) }
                 cycle = main { ServiceVoiceCycleCoordinator(app,
                     WakeLanes(mainHandler, control, AudioRuntime.handler, decoder), selections,
                     ServiceVoiceCyclePortsFactory { commit, observer ->
@@ -162,8 +189,17 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
                             }
                         }
                         val dictation = if (holdDecode) controlledDictationFactory() else DictationCoordinator.serviceObservedFactory
-                        val actualCapture = AndroidServiceVoiceCaptureAdapter(app, leaves.captureFactory,
+                        val actualCapture = AndroidServiceVoiceCaptureAdapter(app, captureBackend,
                             dictation, DictationCoordinator.serviceNativeSupervisor, AudioRuntime.handler, observed)
+                        lateinit var speechOwner: FullSpeechCoordinator
+                        speechOwner = FullSpeechCoordinator({
+                            val token = checkNotNull(speechOwner.currentToken)
+                            check(AudioRuntime.ownership.snapshot.owner == token &&
+                                AudioRuntime.ownership.snapshot.kind == AudioKind.SPEECH)
+                            outputOwner.set(token); workCreations.incrementAndGet(); workCreated.countDown()
+                            check(workRelease.await(5, TimeUnit.SECONDS))
+                            PromptDriver(promptEffects, promptText, promptSent)
+                        })
                         val capture = object : ServiceVoiceCaptureAdapter by actualCapture {
                             override fun readMode(registration: ServiceVoiceRegistration): ServiceVoiceCaptureModeObservation? =
                                 actualCapture.readMode(registration)
@@ -200,13 +236,13 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
                                     }
                                     return actual // actual timestamp/mode/access, never manufacture NORMAL
                                 }
-                            }, captureBackend = leaves.captureFactory, capture = capture, wakeNative = native,
+                            }, captureBackend = captureBackend, capture = capture, wakeNative = native,
                             wake = WakeAssemblyPorts({ SystemClock.elapsedRealtime() + offset.get() }, wakePlatform,
                                 object : WakeModelPort {
                                     override fun prepare(isCancelled: () -> Boolean): File {
                                         check(!isCancelled()); return File(app.cacheDir, "113-controlled-model-not-opened")
                                     }
-                                }, leaves.captureFactory, native, object : WakeNavigationPort {
+                                }, captureBackend, native, object : WakeNavigationPort {
                                     override fun openVoiceInput(lookupId: Long) = error("Service wake cannot navigate")
                                 }),
                             dictationFactory = DictationCoordinator.serviceObservedFactory,
@@ -217,8 +253,7 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
                                 override fun takeOutcome(registration: ServiceVoiceRegistration): ServiceVoiceSearchResult? = error("Unexpected search read")
                                 override fun stop(registration: ServiceVoiceRegistration) = error("No search record entered")
                             }, speech = if (holdDecode) createServiceVoiceSpeechAdapter(
-                                FullSpeechCoordinator({ PromptDriver(promptEffects, promptText, promptSent) }),
-                                commit, observer, selections) else object : ServiceVoiceSpeechAdapter {
+                                speechOwner, commit, observer, selections) else object : ServiceVoiceSpeechAdapter {
                                 override fun readMode(registration: ServiceVoiceRegistration): ServiceVoiceOutputModeObservation? = error("No output record entered")
                                 override fun prompt(registration: ServiceVoiceRegistration, prompt: ServiceVoicePrompt, selection: RouteSelection) = error("Unexpected output")
                                 override fun preview(registration: ServiceVoiceRegistration, query: ServiceVoiceQuery,
@@ -245,7 +280,7 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
                     selection = (cycle.select(WakeAssemblyFixture.INPUT, WakeAssemblyFixture.OUTPUT) as RouteSelectionResult.Selected).selection
                 }
             } catch (failure: Throwable) {
-                currentRelease.countDown(); decodeRelease.countDown()
+                currentRelease.countDown(); decodeRelease.countDown(); workRelease.countDown()
                 if (this::scenario.isInitialized) scenario.close()
                 controlThread.quitSafely(); decoderThread.quitSafely()
                 controlThread.join(3000); decoderThread.join(3000)
@@ -288,7 +323,7 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
         fun <T> main(action: () -> T): T = lane(mainHandler, action)
         fun drain() { repeat(4) { lane(AudioRuntime.handler) {}; lane(decoder) {}; lane(control) {}; main {} } }
         override fun close() {
-            currentRelease.countDown(); decodeRelease.countDown()
+            currentRelease.countDown(); decodeRelease.countDown(); workRelease.countDown()
             try {
                 main { session.get()?.let { cycle.stop(it, ServiceVoiceStop.UI) } }; drain()
                 assertFalse("Actual own cleanup before thread quit", AudioRuntime.isBusy()); assertFalse(InferenceRuntime.isBusy())
