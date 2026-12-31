@@ -972,17 +972,30 @@ def unpack_zip(
     # Bound central-directory allocation before ZipFile parses it. ZIP64 is not
     # silently accepted without a separately admitted representation protocol.
     s = regular(archive)
+    tail_start = max(0, s.st_size - 65557)
     with archive.open("rb") as f:
-        f.seek(max(0, s.st_size - 65557))
+        f.seek(tail_start)
         tail = f.read(65557)
     index = tail.rfind(b"PK\x05\x06")
     need(index >= 0 and len(tail) - index >= 22, "Missing ZIP end directory")
     end = tail[index:]
+    eocd_offset = tail_start + index
+    if eocd_offset >= 20:
+        # CPython consults this locator even when ordinary fields have no sentinel.
+        # Read it separately: a maximum-length comment can leave it outside tail.
+        with archive.open("rb") as f:
+            f.seek(eocd_offset - 20)
+            locator = f.read(20)
+        need(
+            len(locator) == 20 and locator[:4] != b"PK\x06\x07", "ZIP64 locator refused"
+        )
     need(end[4:8] == b"\0" * 4, "Multidisk ZIP refused")
     count = int.from_bytes(end[10:12], "little")
     central = int.from_bytes(end[12:16], "little")
     need(
         count != 65535
+        and end[8:10] != b"\xff\xff"
+        and end[16:20] != b"\xff" * 4
         and central != 0xFFFFFFFF
         and count <= limits["maxEntries"]
         and central <= limits["maxRawMetadataBytes"]
