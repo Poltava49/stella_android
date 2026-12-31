@@ -11,13 +11,12 @@ import android.os.*
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.rule.GrantPermissionRule
 import com.samantha.core.*
 import java.io.File
 import java.util.concurrent.*
 import java.util.concurrent.atomic.*
 import org.junit.Assert.*
-import org.junit.Rule
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -27,8 +26,15 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
-    @get:Rule val permissions: GrantPermissionRule = GrantPermissionRule.grant(
-        Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
+    @Before fun grantDeclaredPermissionsThroughPlatform() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.POST_NOTIFICATIONS).forEach { permission ->
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, permission)
+            assertEquals(PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(permission))
+        }
+    }
 
     @Test(timeout = 20000)
     fun C04ImmediateStopBeforeAdmitHasActualNoAcquisitionSettlement() = Fixture().use { f ->
