@@ -3,6 +3,7 @@ package com.samantha.assistant
 import android.app.Activity
 import android.app.Application
 import android.os.Looper
+import com.samantha.core.AudioKind
 import com.samantha.core.CommandIntent
 import com.samantha.core.DictationSession
 import com.samantha.core.RouteEnumeration
@@ -62,12 +63,15 @@ internal class ServiceVoiceCycleCoordinator(
         var pendingCapture: CaptureObservation? = null
         var permit: Permit? = null
         var request: WebSearchController.Request? = null
+        var modeResource: ServiceVoiceModeResource? = null
+        var speechSession: com.samantha.core.FullSpeechSession? = null
     }
     // Coordinator-owned semantic decision captured while the actual publication guard is active.
     // Never retain/re-read the actual owner's clearable result or proposal after its callback.
     private class CaptureObservation(val known: Boolean, val current: Boolean,
         val query: Query?, val confirmation: Boolean, val acknowledgedAt: Long?)
-    private class AccessObservation(val phase: Phase, val facts: WakeAccessFacts?)
+    private class AccessObservation(val phase: Phase, val facts: WakeAccessFacts?,
+        val context: OwnModeContext? = null, val confirmed: Boolean = false)
     private class Permit(val registration: Registration, val identity: Effect,
         val kind: ServiceVoiceEffect, val payload: Payload, val deadline: Long) {
         var consumed = false
@@ -112,6 +116,69 @@ internal class ServiceVoiceCycleCoordinator(
                     it.session === session && it.owner == owner
                 } == true
             }
+        }
+    }
+    /** Issued only from an actual addressed adapter read, never from snapshot/claimed owner data. */
+    private inner class OwnModeContext(private val r: Registration,
+        override val observation: ServiceVoiceModeObservation,
+        private val expectedPhase: Phase,
+        override val cycleDeadlineMs: Long,
+        override val phaseDeadlineMs: Long) : ServiceVoiceOwnModeContext {
+        private val c = r.owner
+        private val session = c.session
+        private val turn = c.turn
+        override val registration: ServiceVoiceRegistration get() = r
+        override val selection: RouteSelection get() = c.selection
+        override val selections: RouteSelectionAuthority get() = this@ServiceVoiceCycleCoordinator.selections
+        private fun bound(): Boolean = live(r) === c && c.session === session && c.turn === turn &&
+            c.phase == expectedPhase && c.cycleDeadline == cycleDeadlineMs && c.phaseDeadline == phaseDeadlineMs &&
+            r.modeResource === observation.resource &&
+            lastTime?.let { it < cycleDeadlineMs && it < phaseDeadlineMs } == true
+        override fun isCurrent(): Boolean {
+            if (!synchronized(lock) { bound() }) return false
+            // Addressed producer getter only: no clock, framework reads, use/admission or effects.
+            val latest = try { sourceMode(r) } catch (failure: Throwable) {
+                remember(c, failure, 5)
+                if (failure is Error) throw failure
+                return false
+            } ?: return false
+            return synchronized(lock) { bound() && sameMode(r, latest) &&
+                latest.resource === observation.resource && latest.owner == observation.owner && !latest.lost &&
+                latest.stage !in setOf(ServiceVoiceModeStage.REVOKED, ServiceVoiceModeStage.STOPPING,
+                    ServiceVoiceModeStage.CLOSED) }
+        }
+    }
+    private fun sourceMode(r: Registration): ServiceVoiceModeObservation? = when (r.kind) {
+        Kind.CAPTURE -> ports.capture.readMode(r)
+        Kind.PROMPT, Kind.PREVIEW, Kind.SPEAK -> ports.speech.readMode(r)
+        else -> null
+    }
+    /** Must be called under the private policy lock; no producer/authority calls here. */
+    private fun sameMode(r: Registration, view: ServiceVoiceModeObservation): Boolean {
+        if (view.registration !== r || view.selection !== r.owner.selection ||
+            r.modeResource !== view.resource || view.lost) return false
+        return when (view) {
+            is ServiceVoiceCaptureModeObservation -> r.kind == Kind.CAPTURE &&
+                r.reservation === view.reservation && view.owner == view.reservation.owner
+            is ServiceVoiceOutputModeObservation -> r.kind in setOf(Kind.PROMPT, Kind.PREVIEW, Kind.SPEAK) &&
+                r.speechSession === view.session
+        }
+    }
+    private fun modeContext(r: Registration): OwnModeContext? {
+        if (synchronized(lock) { live(r) == null }) return null
+        val view = read(r.owner, 5) { sourceMode(r) } ?: return null
+        return synchronized(lock) {
+            if (live(r) == null || view.registration !== r || view.selection !== r.owner.selection || view.lost) return null
+            // Capture was already bound before start. Output's owner reader verifies the real pending
+            // Record/Work/session before exposing it; a caller-supplied session is never learned here.
+            if (view is ServiceVoiceCaptureModeObservation && r.reservation !== view.reservation) return null
+            if (view is ServiceVoiceOutputModeObservation) {
+                if (r.speechSession == null) r.speechSession = view.session
+                else if (r.speechSession !== view.session) return null
+            }
+            if (r.modeResource == null) r.modeResource = view.resource
+            if (!sameMode(r, view)) return null
+            OwnModeContext(r, view, r.owner.phase, r.owner.cycleDeadline, r.owner.phaseDeadline)
         }
     }
     private val app = application
@@ -564,12 +631,14 @@ internal class ServiceVoiceCycleCoordinator(
                 } == p.payload.digest && p.payload.text == text
         } finally { actual.fill(0) }
         if (!matches) { stopOwned(c, ServiceVoiceStop.ADMISSION); return false }
-        val access = observeAccess(c) ?: return false
-        if (!selections.isCurrent(c.selection) || RuntimeAdmission.isQuarantined()) {
+        val access = observeAccess(c, requireConfirmed = kind != ServiceVoiceEffect.SEARCH_SEND) ?: return false
+        if (!selections.isCurrent(c.selection) || RuntimeAdmission.isQuarantined() ||
+            access.context?.let { !it.isCurrent() || !resourceCurrent(it) } == true) {
             stopOwned(c, ServiceVoiceStop.ADMISSION); return false
         }
         val now = time(c) ?: return false
-        if (access.facts?.let { !fresh(it, now) } == true) {
+        if (access.facts?.let { !fresh(it, now) } == true ||
+            (access.confirmed && access.context?.let { !reportFresh(it, now) } == true)) {
             stopOwned(c, ServiceVoiceStop.ADMISSION); return false
         }
         var expiredPermit = false
@@ -596,33 +665,83 @@ internal class ServiceVoiceCycleCoordinator(
     }
 
     private fun access(c: Current): Boolean = observeAccess(c) != null
-    private fun observeAccess(c: Current): AccessObservation? {
+    private fun observeAccess(c: Current, requireConfirmed: Boolean = false): AccessObservation? {
         val phase = synchronized(lock) {
             if (current !== c || c.revoked) return null
             c.phase
         }
-        // Actual platform/route/admission reads may block. Do not validate their age using a clock
-        // sampled before those reads. Own wake keeps its original owner/context classifier.
-        val facts = if (phase == Phase.STARTING || phase == Phase.WAKE) null
+        val r = synchronized(lock) { c.active?.takeIf { live(it) === c } }
+        val audioPhase = r != null && r.entered && r.kind in setOf(Kind.CAPTURE, Kind.PROMPT, Kind.PREVIEW, Kind.SPEAK)
+        val context = if (audioPhase) modeContext(checkNotNull(r)) else null
+        val hadResource = synchronized(lock) { r?.modeResource != null }
+        // Missing/retired proof after a real resource was observed cannot restart setup.
+        if (audioPhase && context == null && (hadResource || requireConfirmed)) {
+            stopOwned(c, ServiceVoiceStop.ADMISSION); return null
+        }
+        // Observe actual framework facts using only a privately issued addressed context. No wake
+        // identity/context is transplanted into capture or output. Original104 classifier is untouched.
+        val ownFacts = if (context == null) null else {
+            if (!context.isCurrent()) { stopOwned(c, ServiceVoiceStop.ADMISSION); return null }
+            read(c, 5) { ports.platform.observeServiceCurrent(context) } ?: return null
+        }
+        val plainFacts = if (context != null || phase == Phase.STARTING || phase == Phase.WAKE) null
             else { read(c, 5) { ports.platform.observeCurrent() } ?: return null }
+        val facts = ownFacts?.access ?: plainFacts?.access
         val selectionCurrent = selections.isCurrent(c.selection)
         val quarantined = RuntimeAdmission.isQuarantined()
+        val sameResource = context == null || (context.isCurrent() && resourceCurrent(context))
         val now = time(c) ?: return null
         if (expired(c, now)) return null
+        val confirmed = ownFacts?.mode == ServiceVoiceModeClassification.OWN_CONFIRMED
+        val modeAllowed = if (ownFacts != null) {
+            confirmed || (!requireConfirmed && ownFacts.mode == ServiceVoiceModeClassification.OWN_SETUP) ||
+                (!requireConfirmed && ownFacts.mode == ServiceVoiceModeClassification.NORMAL &&
+                    context?.observation?.stage == ServiceVoiceModeStage.NOT_STARTED)
+        } else !requireConfirmed && (plainFacts == null || plainFacts.mode == WakeModeClassification.NORMAL)
         val reason = when {
-            !selectionCurrent || quarantined -> ServiceVoiceStop.ADMISSION
-            facts != null && !fresh(facts.access, now) -> ServiceVoiceStop.ADMISSION
-            facts != null && facts.access.permissions != WakePolicy.Permissions.READY -> ServiceVoiceStop.PERMISSION
-            facts != null && facts.access.notifications != WakePolicy.Notifications.READY -> ServiceVoiceStop.PERMISSION
-            facts != null && facts.access.interruption != WakePolicy.Interruption.CLEAR -> ServiceVoiceStop.CALL
-            facts != null && facts.mode != WakeModeClassification.NORMAL -> ServiceVoiceStop.ADMISSION
+            !selectionCurrent || quarantined || !sameResource -> ServiceVoiceStop.ADMISSION
+            confirmed && context?.let { !reportFresh(it, now) } == true -> ServiceVoiceStop.ADMISSION
+            ownFacts?.mode == ServiceVoiceModeClassification.OWN_SETUP &&
+                context?.let { !setupCurrent(it, now) } == true -> ServiceVoiceStop.ADMISSION
+            facts != null && !fresh(facts, now) -> ServiceVoiceStop.ADMISSION
+            facts != null && facts.permissions != WakePolicy.Permissions.READY -> ServiceVoiceStop.PERMISSION
+            facts != null && facts.notifications != WakePolicy.Notifications.READY -> ServiceVoiceStop.PERMISSION
+            facts != null && facts.interruption != WakePolicy.Interruption.CLEAR -> ServiceVoiceStop.CALL
+            ownFacts?.mode == ServiceVoiceModeClassification.KNOWN_CALL -> ServiceVoiceStop.CALL
+            !modeAllowed -> ServiceVoiceStop.ADMISSION
             else -> null
         }
-        // Phase-owned COMMUNICATION proof remains OPEN; never coerce UNKNOWN to NORMAL.
         if (reason != null) { stopOwned(c, reason); return null }
         return synchronized(lock) {
-            if (current === c && !c.revoked && c.phase == phase) AccessObservation(phase, facts?.access) else null
+            if (current === c && !c.revoked && c.phase == phase &&
+                (r == null || live(r) === c)) AccessObservation(phase, facts, context, confirmed) else null
         }
+    }
+    private fun resourceCurrent(context: OwnModeContext): Boolean {
+        val observation = context.observation
+        val kind = when (observation) {
+            is ServiceVoiceCaptureModeObservation -> AudioKind.DICTATION
+            is ServiceVoiceOutputModeObservation -> AudioKind.SPEECH
+        }
+        val state = AudioRuntime.ownership.snapshot
+        return state.owner == observation.owner && state.kind == kind && !state.quarantined &&
+            AudioRuntime.ownership.canExecute(observation.owner) && !RuntimeAdmission.isQuarantined()
+    }
+    private fun setupCurrent(context: OwnModeContext, now: Long): Boolean {
+        val view = context.observation
+        return view.setupStartMs >= 0 && view.setupStartMs <= now &&
+            view.setupStartMs <= Long.MAX_VALUE - 5000L &&
+            view.setupDeadlineMs > view.setupStartMs && view.setupDeadlineMs <= view.setupStartMs + 5000L &&
+            now < view.setupDeadlineMs
+    }
+    private fun reportFresh(context: OwnModeContext, now: Long): Boolean {
+        val observation = context.observation
+        val times = when (observation) {
+            is ServiceVoiceCaptureModeObservation -> observation.report?.let { it.beginMs to it.endMs }
+            is ServiceVoiceOutputModeObservation -> observation.report?.let { it.beginMs to it.endMs }
+        } ?: return false
+        return times.first >= 0 && times.second >= times.first && times.second <= now &&
+            now - times.first <= 1000L
     }
     // Existing trusted wake freshness limit, not a new permit/observation TTL.
     private fun fresh(facts: WakeAccessFacts, now: Long): Boolean = facts.observedAtMs >= 0 &&
