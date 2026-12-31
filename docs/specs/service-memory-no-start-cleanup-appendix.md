@@ -1,6 +1,6 @@
 # #116: адресованное завершение чтения без запуска
 
-Implementation appendix к неизменному literal API0.2. ROOT source clarification принят отдельным review `/private/tmp/116-memory-read-no-start-cleanup-independent-precode-review.json`, SHA256 `a608be105889cf086aac54da7b436106a7bbe7c2e48edcc9438f6f102729a34f`. Шесть AC и22 семейства не меняются.
+Implementation appendix к неизменному `docs/specs/service-memory-literal-api-draft.md`, SHA256 `9660902ead454dd7f8904e0b319c5b014b30e375b6de6612e9c423ab7d46d355`. ROOT source clarification принят отдельным review `/private/tmp/116-memory-read-no-start-cleanup-independent-precode-review.json`, SHA256 `a608be105889cf086aac54da7b436106a7bbe7c2e48edcc9438f6f102729a34f`. Шесть AC и22 семейства не меняются.
 
 Минимальное добавление: `ServiceMemoryReadCleanup { val output: ServiceVoiceOutputResult?; val cleanup: ServiceVoiceIoSettlement }`; `takeReadCleanup(registration)` возвращает этот тип. Единственный issuer — private actual UI ReadRecord. Null output + SETTLED допустим только для terminal dismissed/cancelled exact record, в котором `startAttempted == false`: actual FullSpeech start ни разу не вызван. Нет synthetic FullSpeechSession. Перед вызовом start флаг attempt устанавливается необратимо. Attempt без retained actual session/physical cleanup proof возвращает UNKNOWN; actual started work сохраняет прежний addressed takeCleanupResult и не усиливает его known.
 
