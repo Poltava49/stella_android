@@ -251,7 +251,13 @@ def prepare_identity(
     control._need(
         c.start <= time.monotonic() < c.deadline, "ORIGINAL_IDENTITY_ENVELOPE"
     )
-    return c.observe_live_identity()
+    result = c.observe_live_identity()
+    control._need(
+        _finite(result["observed_monotonic"])
+        and c.start <= result["observed_monotonic"] <= time.monotonic() < c.deadline,
+        "ORIGINAL_IDENTITY_RETURN_ENVELOPE",
+    )
+    return result
 
 
 def _accepted_identity(c: Any, p: Any, g: Any, packet_sha: str) -> None:
