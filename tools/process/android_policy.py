@@ -31,6 +31,10 @@ JOBS = {
                     "ref": "${{ github.event.pull_request.head.sha || github.sha }}",
                 },
             },
+            {
+                "name": "Prepare pinned TinyASR build inputs",
+                "run": 'set -eu\nverified_dir="$(python3 -m tools.acquire_tinyasr_build_inputs --manifest config/tinyasr/model-manifest.json --cache-root "$RUNNER_TEMP/samantha-tinyasr-inputs")"\nprintf \'ORG_GRADLE_PROJECT_tinyAsrInputDir=%s\\n\' "$verified_dir" >> "$GITHUB_ENV"\n',
+            },
             {"run": "make android-check"},
             {
                 "if": "always()",
@@ -67,6 +71,10 @@ JOBS = {
                 "/etc/udev/rules.d/99-kvm4all.rules\n"
                 "sudo udevadm control --reload-rules\n"
                 "sudo udevadm trigger --name-match=kvm\n",
+            },
+            {
+                "name": "Prepare pinned TinyASR build inputs",
+                "run": 'set -eu\nverified_dir="$(python3 -m tools.acquire_tinyasr_build_inputs --manifest config/tinyasr/model-manifest.json --cache-root "$RUNNER_TEMP/samantha-tinyasr-inputs")"\nprintf \'ORG_GRADLE_PROJECT_tinyAsrInputDir=%s\\n\' "$verified_dir" >> "$GITHUB_ENV"\n',
             },
             {
                 "name": "Build APKs before starting emulator",
