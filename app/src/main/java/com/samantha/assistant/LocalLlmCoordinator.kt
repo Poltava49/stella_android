@@ -232,7 +232,12 @@ internal class LocalLlmCoordinator internal constructor(
         val bytes = try { promptBuilder(prompt.question) } catch (_: Exception) {
             return SummaryAdmission.Rejected(SummaryRejection.INVALID_PROMPT)
         }
-        if (!authority.allowed()) {
+        val allowed = try { authority.allowed() } catch (failure: Throwable) {
+            // No Job owns the prepared prompt yet; retain the exact guard failure.
+            bytes.fill(0)
+            throw failure
+        }
+        if (!allowed) {
             bytes.fill(0)
             return SummaryAdmission.Rejected(SummaryRejection.ACCESS_LOST)
         }
