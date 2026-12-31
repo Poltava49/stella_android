@@ -42,8 +42,11 @@ class TinyAsrNativeDictationThreeFixtureTest {
         require(runId.matches(Regex("[a-z0-9][a-z0-9-]{0,63}")))
         val started = SystemClock.elapsedRealtime()
         val packetDeadline = started + 180000L
-        val parent = File(instrumentation.targetContext.cacheDir, "tinyasr-functional-results")
-        check((parent.isDirectory || parent.mkdir()) && parent.canonicalFile == parent.absoluteFile)
+        val cache = instrumentation.targetContext.cacheDir.canonicalFile
+        val parent = File(cache, "tinyasr-functional-results")
+        check((parent.isDirectory || parent.mkdir()) && parent.canonicalFile == parent.absoluteFile) {
+            "Invalid private evidence directory: ${parent.absolutePath}; canonical=${parent.canonicalPath}"
+        }
         val evidence = File(parent, runId)
         check(evidence.canonicalFile == evidence.absoluteFile && evidence.mkdir()) { "Fresh evidence directory required" }
         val writer = PrivateEvidence(evidence)
