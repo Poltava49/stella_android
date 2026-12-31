@@ -25,6 +25,7 @@ import com.samantha.core.DictationPhase
 import com.samantha.core.DictationProposal
 import com.samantha.core.DictationSession
 import com.samantha.core.StopCause
+import com.samantha.core.WakeInvocationPolicy
 
 class VoiceInputActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
@@ -285,18 +286,26 @@ class VoiceInputActivity : Activity() {
         if (routeStatus.text.toString() != description) routeStatus.text = description
     }
 
-    private fun begin() {
+    private fun begin() = beginCapture { available.getOrNull(devices.selectedItemPosition)?.id }
+
+    internal fun beginFromWake(invocation: WakeInvocationPolicy.Invocation) {
+        (application as SamanthaApplication).wakeCoordinator.invocationBridge.authorizeBegin(invocation, this) { selection ->
+            beginCapture { selection.output.id }
+        }
+    }
+
+    private fun beginCapture(selectedOutputId: () -> Int?) {
         memoryActions?.clearSearch()
         if (!searchSettled()) return
         if (!active || !hasPermissions() || !unlocked() || AudioDiagnosticService.snapshot.running ||
             VoiceMemoryActions.isWorkerBusy() || AudioRuntime.isBusy() || InferenceRuntime.isBusy()) return
-        val selected = available.getOrNull(devices.selectedItemPosition) ?: return
+        val outputId = selectedOutputId() ?: return
         cancelAndClear(VoiceAdmissionReason.BEGIN_CAPTURE)
         val next = DictationCoordinator.reserve(observation = traceContext, traceHost = traceHost) { owner, proposal -> showProposal(owner, proposal) } ?: return
         bindSession(next)
         try {
             startForegroundService(Intent(this, AudioDiagnosticService::class.java)
-                .putExtra(AudioDiagnosticService.DEVICE_ID, selected.id)
+                .putExtra(AudioDiagnosticService.DEVICE_ID, outputId)
                 .putExtra(AudioDiagnosticService.DICTATION_TOKEN, next.token))
         } catch (_: IllegalStateException) {
             next.fail(next.token, DictationError.CAPTURE_ERROR)
@@ -387,8 +396,28 @@ class VoiceInputActivity : Activity() {
         handler.post(update)
     }
 
-    override fun onResume() { super.onResume(); resumed = true; questionActions?.onResume(); memoryActions?.onResume() }
+    private fun acknowledgeWakeTarget() {
+        val lookup = intent.getLongExtra("com.samantha.assistant.wake.LOOKUP_ID", -1)
+        if (lookup > 0 && resumed && hasWindowFocus()) {
+            (application as SamanthaApplication).wakeCoordinator.invocationBridge.targetResumed(lookup, this)
+        }
+    }
+
+    private fun retireWakeTarget() {
+        if (intent.getLongExtra("com.samantha.assistant.wake.LOOKUP_ID", -1) > 0) {
+            (application as SamanthaApplication).wakeCoordinator.invocationBridge.targetLost(this)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        questionActions?.onResume()
+        memoryActions?.onResume()
+        acknowledgeWakeTarget()
+    }
     override fun onPause() {
+        retireWakeTarget()
         resumed = false
         if (webPresented) { transcript.text = ""; intentLabel.text = ""; webPresented = false }
         memoryActions?.onPause(); questionActions?.onPause(); super.onPause()
@@ -403,6 +432,7 @@ class VoiceInputActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) acknowledgeWakeTarget() else retireWakeTarget()
         questionActions?.onFocusChanged(hasFocus)
         memoryActions?.onFocusChanged(hasFocus)
         if (!hasFocus && webPresented) { transcript.text = ""; intentLabel.text = ""; webPresented = false }

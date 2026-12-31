@@ -2,8 +2,82 @@ package com.samantha.assistant
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.SystemClock
+import com.samantha.core.RouteSelectionAuthority
 
-class SamanthaApplication : Application() {
+open class SamanthaApplication : Application() {
+    private lateinit var wakePlatform: AndroidWakePlatformPort
+    private var createdWake: WakeCoordinator? = null
+    private val defaultCaptureFactory: CaptureBackendFactory by lazy { AndroidCaptureBackendFactory() }
+    internal open val captureBackendFactory: CaptureBackendFactory get() = defaultCaptureFactory
+
+    override fun onCreate() {
+        super.onCreate()
+        // Observe Activity creation before the first screen; this does not enable listening.
+        wakePlatform = AndroidWakePlatformPort(this)
+    }
+
+    internal open fun createWakeAssemblyPorts(): WakeAssemblyPorts = WakeAssemblyPorts(
+        clock = SystemClock::elapsedRealtime,
+        platform = wakePlatform,
+        model = AndroidTinyAsrWakeModelPort(this),
+        capture = captureBackendFactory,
+        native = TinyAsrWakeDriver(TinyAsrNativeBridge()),
+        navigation = AndroidWakeNavigationPort(this),
+    )
+
+    internal val wakeCoordinator: WakeCoordinator by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        check(Looper.myLooper() === Looper.getMainLooper()) { "Wake component requires main" }
+        synchronized(componentMonitor) {
+            check(componentApplication == null) { "Wake component cannot be recreated in this process" }
+            // Retain the attempt before allocation. Failed lazy initializers cannot retry resources.
+            componentApplication = this
+            var control: HandlerThread? = null
+            var decoder: HandlerThread? = null
+            try {
+                val ownControl = HandlerThread("samantha-wake-control")
+                control = ownControl
+                ownControl.start()
+                val ownDecoder = HandlerThread("samantha-wake-decoder")
+                decoder = ownDecoder
+                ownDecoder.start()
+                WakeCoordinator(this,
+                    WakeLanes(Handler(Looper.getMainLooper()), Handler(ownControl.looper),
+                        AudioRuntime.handler, Handler(ownDecoder.looper)),
+                    createWakeAssemblyPorts(), RouteSelectionAuthority()).also { createdWake = it }
+            } catch (failure: Throwable) {
+                componentStartupFailure = failure
+                listOf(control, decoder).forEachIndexed { index, thread ->
+                    try { thread?.quitSafely() }
+                    catch (cleanup: Throwable) { componentCleanupFailures[index] = cleanup }
+                }
+                val primary = if (failure is Error) failure
+                    else componentCleanupFailures.firstOrNull { it is Error } ?: failure
+                (listOf(failure) + componentCleanupFailures.toList()).forEach { other ->
+                    if (other != null && other !== primary) {
+                        try { primary.addSuppressed(other) } catch (_: Throwable) { /* Original slots remain retained. */ }
+                    }
+                }
+                throw primary
+            }
+        }
+    }
+
+    private companion object {
+        val componentMonitor = Any()
+        var componentApplication: SamanthaApplication? = null
+        var componentStartupFailure: Throwable? = null
+        val componentCleanupFailures = arrayOfNulls<Throwable>(2)
+    }
+
+    private fun stopWakeForMemory() {
+        val coordinator = createdWake ?: return
+        coordinator.stopForMemory()
+    }
+
     override fun onTrimMemory(level: Int) {
         val memoryObservation = MemoryResourceProbe.applicationTrim(level)
         VoiceAdmissionTrace.mark(VoiceAdmissionTrace.capture(), VoiceAdmissionEvent.CALLBACK,
@@ -11,6 +85,7 @@ class SamanthaApplication : Application() {
             reason = VoiceAdmissionReason.APP_TRIM, trim = level)
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            stopWakeForMemory()
             DictationCoordinator.cancelActive(VoiceAdmissionReason.APP_TRIM)
             LocalLlmCoordinator.get(this).cancel(traceReason = VoiceAdmissionReason.APP_TRIM)
         }
@@ -21,6 +96,7 @@ class SamanthaApplication : Application() {
             VoiceAdmissionOrigin.APPLICATION, stage = VoiceAdmissionStage.ENTER,
             reason = VoiceAdmissionReason.APP_LOW_MEMORY)
         super.onLowMemory()
+        stopWakeForMemory()
         DictationCoordinator.cancelActive(VoiceAdmissionReason.APP_LOW_MEMORY)
         LocalLlmCoordinator.get(this).cancel(traceReason = VoiceAdmissionReason.APP_LOW_MEMORY)
     }

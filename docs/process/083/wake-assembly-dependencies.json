@@ -1,0 +1,588 @@
+{
+  "version": 1,
+  "kind": "proposed_assembly_source_inventory",
+  "base_sha": "83dc30dd5e97bb30e3e38357d1d6afc37c752075",
+  "spec": "wake-service-assembly-spec.md",
+  "acceptance": "DRAFT_BEFORE_EXACT_S_P_REVIEW",
+  "groups": {
+    "main": {
+      "sha": "83dc30dd5e97bb30e3e38357d1d6afc37c752075",
+      "status": "MAIN_SOURCE_REUSE",
+      "files": [
+        {
+          "path": "core/src/main/kotlin/com/samantha/core/WakeServiceSessionPolicy.kt",
+          "blob": "0139924dfb4463483e47f70fe8d771549bf52dcd",
+          "sha256": "0db185853b7eeb5dfe0dd214f3b485385119c1fe7b4168d87653e86432ebe46f"
+        },
+        {
+          "path": "core/src/main/kotlin/com/samantha/core/WakeInvocationPolicy.kt",
+          "blob": "b1be680c52830eeaa74beff48f0dd0a08bcd58c6",
+          "sha256": "e4a2cc149451dcd92de694fa56b3fb9f0ea4bcd27d2c4b1db30d8c202c400beb"
+        },
+        {
+          "path": "core/src/main/kotlin/com/samantha/core/WakeResultParser.kt",
+          "blob": "1fd39551229c9345062c1858a729a1f4152555f2",
+          "sha256": "da18eabc662a1c3adcab8dbf39e2d3535600d2d11350bec8542fb214e27dfc79"
+        },
+        {
+          "path": "core/src/main/kotlin/com/samantha/core/RouteSelection.kt",
+          "blob": "26c82b276937dff376c188757a9808a1f0495e37",
+          "sha256": "41d215bc03cf6175e27a4da1707cbeee01f9bffa8fc2d56ef11e398a55dfc112"
+        },
+        {
+          "path": "core/src/main/kotlin/com/samantha/core/SelectedRouteVerifier.kt",
+          "blob": "c8df27f4fe2804d8d573ca2ff54448ad6af8a60e",
+          "sha256": "6c0d1a418120216884d9a0aa82347511011b17bcbba13b3413bce1b665fbb154"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/VoiceInputActivity.kt",
+          "blob": "58959244048ff65bde45e97b7a08e5cafa6369b3",
+          "sha256": "8a0c50269c8c7fa94726f488ce2e20608d90d618ba31713e03f30dda5da2cd15"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/VoiceMemoryActions.kt",
+          "blob": "7b28d9de7e0b4b72ce7a749bb30e755051bd780b",
+          "sha256": "fb2ab679bac16d7bb22949f2cd6f4b8e84674726c507ccf117d5e63751ed1002"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/VoiceSearchActions.kt",
+          "blob": "e629463c7bc24fa035485a232b028f332228f1da",
+          "sha256": "86e5af47be50846dd49297fe1eead0568f8dde45a882cec6e49169629893c5d8"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/SpeechCoordinator.kt",
+          "blob": "9cb32b5e979bc62715306466886237b30a8b66c7",
+          "sha256": "c322ac43721ff3f882a222b4a9cd198456c44bc48e7a79364299de03ddb04975"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/WebSearchCoordinator.kt",
+          "blob": "dcd04bf4c5c9dd21269b897f301ebfbb1c76639b",
+          "sha256": "5c18633ad2040c687aa1bc44146dc5e9f515dd22860b1106dc5a6cf1be8c2927"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/ModelAssets.kt",
+          "blob": "1eea0e2074909560c76e56fe425aab2501b7d9ff",
+          "sha256": "29b52aaf5e0993b1161d63136a53678acb9cc51077841fabb24d9a479803d60a"
+        }
+      ]
+    },
+    "runtime86": {
+      "sha": "6bfbbedc71d23ac0188980188c2be781e1076556",
+      "status": "SOURCE_WITNESS_NOT_RUNTIME_ACCEPTANCE",
+      "files": [
+        {
+          "path": "core/src/main/kotlin/com/samantha/core/RuntimeAdmissionAuthority.kt",
+          "blob": "2086fdc39b9d2de679d650f3efd8f57d53f1452f",
+          "sha256": "abb52429f0b92bdb50773b469e561ae6bc1d100a833cfb6ee46a4eee7422d8c9"
+        },
+        {
+          "path": "core/src/main/kotlin/com/samantha/core/AudioOwnership.kt",
+          "blob": "f48f0392c74f81f83bff5d05480945213c4a1958",
+          "sha256": "ebeaae8cc25337e68eeebe98a6a2e5ea7a7b47bd7a5dc07a857a585b9f4abc94"
+        },
+        {
+          "path": "core/src/main/kotlin/com/samantha/core/InferenceOwnership.kt",
+          "blob": "afdf48061a03508848dcaf8f18bc8381620fb3e6",
+          "sha256": "7bda6138c74a0d4c419454eedd8a31cd79e27276ed5764167f3c50875775b43b"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/RuntimeAdmission.kt",
+          "blob": "ce7634b04074c194065940cda376e3d524e5ffc5",
+          "sha256": "05a80295f5b1c1117f867cacb6c1cca14ed8b009aeea426e50678d4bab3a0bcd"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/RuntimePublicationLane.kt",
+          "blob": "a5273b0b9ef3f9c6e8710ba25038bca435a9e5c0",
+          "sha256": "9c4216051c58fe0f67025751184cdd4f074b2cdc16e02198d82d0c8c789e7afe"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/AudioRuntime.kt",
+          "blob": "2dee9e0d12649716e5a0ec04dc533245a208539e",
+          "sha256": "04130d6107a37422f51abebc490ff0fb4d8c62c4862832bac7c49db7b8c5874e"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/InferenceRuntime.kt",
+          "blob": "d734ab8d41b95fbaddaa42d63ee147e3e8b3e288",
+          "sha256": "3f1cf34341c33a873e36bd52a8044a88df0976f44facdb76aa5ae8d3d92fe638"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/DictationCoordinator.kt",
+          "blob": "1d2550b8697479499a4ea3edf8f6e124ef1538aa",
+          "sha256": "820a4adc7bc3a4d6b133c98a283a162ffde8b77667681271b31bd79f6ed12708"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/SpeechCoordinator.kt",
+          "blob": "7df74d7811575d8d26143b5bd5c04ab007826cda",
+          "sha256": "c0fd89c94fd9744fee1de7a94f3c90b51d6a54b897468bb91e3c33e7ca25f94e"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/FullSpeechCoordinator.kt",
+          "blob": "f46b7391a1f79138edfb27ef4d215405a37b3947",
+          "sha256": "38bbf95971d6e37c936a312cba4b901b4b9bbafe0c58f824b163c5d1a060e8d7"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/LocalLlmCoordinator.kt",
+          "blob": "6a9bc2328a0c6f0930dbc8c7e4189987244d3251",
+          "sha256": "24899d722bd406ac207217c49f9ac30a8e3f202726f8ed0c4cdf3cd1dc3186c4"
+        }
+      ],
+      "production_kotlin_java_differences_from_main": [
+        "app/src/main/java/com/samantha/assistant/AudioDiagnosticService.kt",
+        "app/src/main/java/com/samantha/assistant/AudioRuntime.kt",
+        "app/src/main/java/com/samantha/assistant/DictationCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/FullSpeechCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/InferenceRuntime.kt",
+        "app/src/main/java/com/samantha/assistant/LocalLlmCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/RuntimeAdmission.kt",
+        "app/src/main/java/com/samantha/assistant/RuntimePublicationLane.kt",
+        "app/src/main/java/com/samantha/assistant/SpeechCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/SummaryRuntime.kt",
+        "app/src/main/java/com/samantha/assistant/VoiceSearchActions.kt",
+        "app/src/main/java/com/samantha/assistant/WebSearchActivity.kt",
+        "app/src/main/java/com/samantha/assistant/WebSearchPanel.kt",
+        "app/src/main/java/com/samantha/assistant/WebSearchSummaryBinding.kt",
+        "core/src/main/kotlin/com/samantha/core/AudioOwnership.kt",
+        "core/src/main/kotlin/com/samantha/core/InferenceOwnership.kt",
+        "core/src/main/kotlin/com/samantha/core/RouteSelection.kt",
+        "core/src/main/kotlin/com/samantha/core/RuntimeAdmissionAuthority.kt",
+        "core/src/main/kotlin/com/samantha/core/SelectedRouteVerifier.kt",
+        "core/src/main/kotlin/com/samantha/core/WebSearchSummaryPolicy.kt"
+      ]
+    },
+    "capture97": {
+      "sha": "54bbe0bd7fa2a4d975171acb29e449bf291a6561",
+      "status": "SOURCE_WITNESS_NOT_RUNTIME_ACCEPTANCE",
+      "files": [
+        {
+          "path": "app/src/main/java/com/samantha/assistant/CaptureBackend.kt",
+          "blob": "85ec3e3d7506c78c1a72b7039d89072cdf4f6f0a",
+          "sha256": "1b5443011096b9cc184f49ef22f9b178832a5bda767505236cb69f1c4e6f93c5"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/AndroidCaptureCallbackPlatform.kt",
+          "blob": "e8cf1dbbd238ba079aae95f5acf41aaa24f446c2",
+          "sha256": "4e671e2b8882de27839e387b4483e7ef68e2a21c9af8344bc3a055c10e519f87"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/AndroidCaptureRouteBackend.kt",
+          "blob": "20ffb44ade687ae16fc4f4ff84234013719204e8",
+          "sha256": "6bd059fc92f97b8e5d17443c6829de7cb3c5cec819f318b6ab87be526a3a6944"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/AndroidRecorderDriver.kt",
+          "blob": "5e334f76b2b32b8dac143c7fd93e54c350b24467",
+          "sha256": "567867f5b9cd8932e8c3f467ce9050bd02ac1eb6d62ed3534a315a8ff36e96cd"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/OwnedCaptureRecorder.kt",
+          "blob": "439070fa041def135dbc381c26b1ee73e0f3175e",
+          "sha256": "b851352bc8c80419fefaccc8294e0890b9ea9cb8f10dc6cf27d9122a6e15c6b9"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/SamanthaApplication.kt",
+          "blob": "6e71d81aeac285f90e784e4ae5f352be6cac22f7",
+          "sha256": "e0034aab77e59b957cd33a8f754d80b90962bc27ef9aa88e41a345ff1e88879b"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/AudioDiagnosticService.kt",
+          "blob": "801589444469587905959b8a4cb2878f82404637",
+          "sha256": "631ecc61a01078494a5d818c7154428fa9bda3ac56087b7cc9b503630a5ec70b"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/CaptureDelegate.kt",
+          "blob": "cbf65de0808999da4f5d5daef4b0ce019e19f972",
+          "sha256": "3a0ce3caa77f3c6e3fe7dc00a2d7aedece60c75d34b21e48cf49f08ecafe3c8e"
+        }
+      ],
+      "production_kotlin_java_differences_from_main": [
+        "app/src/main/java/com/samantha/assistant/AndroidCaptureCallbackPlatform.kt",
+        "app/src/main/java/com/samantha/assistant/AndroidCaptureRouteBackend.kt",
+        "app/src/main/java/com/samantha/assistant/AndroidRecorderDriver.kt",
+        "app/src/main/java/com/samantha/assistant/AudioDiagnosticService.kt",
+        "app/src/main/java/com/samantha/assistant/AudioRuntime.kt",
+        "app/src/main/java/com/samantha/assistant/CaptureBackend.kt",
+        "app/src/main/java/com/samantha/assistant/CaptureDelegate.kt",
+        "app/src/main/java/com/samantha/assistant/DictationCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/FullSpeechCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/InferenceRuntime.kt",
+        "app/src/main/java/com/samantha/assistant/LocalLlmCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/OwnedCaptureRecorder.kt",
+        "app/src/main/java/com/samantha/assistant/RuntimeAdmission.kt",
+        "app/src/main/java/com/samantha/assistant/RuntimePublicationLane.kt",
+        "app/src/main/java/com/samantha/assistant/SamanthaApplication.kt",
+        "app/src/main/java/com/samantha/assistant/SpeechCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/SummaryRuntime.kt",
+        "app/src/main/java/com/samantha/assistant/VoiceSearchActions.kt",
+        "app/src/main/java/com/samantha/assistant/WebSearchActivity.kt",
+        "app/src/main/java/com/samantha/assistant/WebSearchPanel.kt",
+        "app/src/main/java/com/samantha/assistant/WebSearchSummaryBinding.kt",
+        "core/src/main/kotlin/com/samantha/core/AudioOwnership.kt",
+        "core/src/main/kotlin/com/samantha/core/InferenceOwnership.kt",
+        "core/src/main/kotlin/com/samantha/core/RuntimeAdmissionAuthority.kt",
+        "core/src/main/kotlin/com/samantha/core/WebSearchSummaryPolicy.kt"
+      ]
+    },
+    "stream99": {
+      "sha": "c4e2e10167ca8db47c7377e228a02763bb87d456",
+      "status": "SOURCE_WITNESS_NOT_RUNTIME_ACCEPTANCE",
+      "files": [
+        {
+          "path": "app/src/main/java/com/samantha/assistant/WakeStreamContracts.kt",
+          "blob": "089cd60a63eb4b915bea4b0618cfc435f2f1845a",
+          "sha256": "25302c676de4853bd283d21c429525d403459ced138248476efda296adc25983"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/OwnedStreamObservations.kt",
+          "blob": "97feab1468683ec526fdce4dfe528d9edd15dcba",
+          "sha256": "0207babb91778ff47854564e8699abb2a83f6959c8f99d60509746aa66e4a073"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/OwnedWakeStreamFactory.kt",
+          "blob": "4348b7937b0b37025064c4be5a39e03a37f66d7b",
+          "sha256": "ce27f2ba946a8dc8515296c4298917d76d9f27c3366e7d469e7eb4d9ca6f7ab1"
+        },
+        {
+          "path": "app/src/main/java/com/samantha/assistant/OwnedWakeStreamQueue.kt",
+          "blob": "bfc16b4f783e93d92200df6afa96b281202b5c72",
+          "sha256": "597373ff9d432784de426b7dfab4c7bf77831cb8102b324214b3e673f67412a9"
+        }
+      ],
+      "production_kotlin_java_differences_from_main": [
+        "app/src/main/java/com/samantha/assistant/AndroidCaptureRouteBackend.kt",
+        "app/src/main/java/com/samantha/assistant/AndroidRecorderDriver.kt",
+        "app/src/main/java/com/samantha/assistant/AudioDiagnosticService.kt",
+        "app/src/main/java/com/samantha/assistant/AudioRuntime.kt",
+        "app/src/main/java/com/samantha/assistant/CaptureBackend.kt",
+        "app/src/main/java/com/samantha/assistant/CaptureDelegate.kt",
+        "app/src/main/java/com/samantha/assistant/DictationCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/FullSpeechCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/InferenceRuntime.kt",
+        "app/src/main/java/com/samantha/assistant/LocalLlmCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/OwnedCaptureRecorder.kt",
+        "app/src/main/java/com/samantha/assistant/OwnedStreamObservations.kt",
+        "app/src/main/java/com/samantha/assistant/OwnedWakeStreamFactory.kt",
+        "app/src/main/java/com/samantha/assistant/OwnedWakeStreamQueue.kt",
+        "app/src/main/java/com/samantha/assistant/RuntimeAdmission.kt",
+        "app/src/main/java/com/samantha/assistant/RuntimePublicationLane.kt",
+        "app/src/main/java/com/samantha/assistant/SamanthaApplication.kt",
+        "app/src/main/java/com/samantha/assistant/SpeechCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/SummaryRuntime.kt",
+        "app/src/main/java/com/samantha/assistant/VoiceSearchActions.kt",
+        "app/src/main/java/com/samantha/assistant/WakeStreamContracts.kt",
+        "app/src/main/java/com/samantha/assistant/WebSearchActivity.kt",
+        "app/src/main/java/com/samantha/assistant/WebSearchPanel.kt",
+        "app/src/main/java/com/samantha/assistant/WebSearchSummaryBinding.kt",
+        "core/src/main/kotlin/com/samantha/core/AudioOwnership.kt",
+        "core/src/main/kotlin/com/samantha/core/InferenceOwnership.kt",
+        "core/src/main/kotlin/com/samantha/core/RuntimeAdmissionAuthority.kt",
+        "core/src/main/kotlin/com/samantha/core/WebSearchSummaryPolicy.kt"
+      ]
+    }
+  },
+  "slices": [
+    {
+      "task": "ui-service",
+      "write": [
+        "app/src/main/java/com/samantha/assistant/WakeListeningActivity.kt",
+        "app/src/main/java/com/samantha/assistant/WakeListeningService.kt",
+        "app/src/main/res/layout/wake_listening.xml",
+        "app/src/main/res/values/wake_strings.xml"
+      ],
+      "depends": [
+        "accepted literal declarations",
+        "root component lookup"
+      ],
+      "forbidden": [
+        "Manifest",
+        "Application",
+        "MainActivity",
+        "coordinator"
+      ]
+    },
+    {
+      "task": "capture-adapter",
+      "write": [
+        "app/src/main/java/com/samantha/assistant/WakeCaptureAdapter.kt"
+      ],
+      "depends": [
+        "accepted97 backend",
+        "accepted99 queue",
+        "literal declarations"
+      ],
+      "forbidden": [
+        "CaptureDelegate",
+        "diagnostic",
+        "coordinator",
+        "core authorities"
+      ]
+    },
+    {
+      "task": "native-platform-adapters",
+      "write": [
+        "app/src/main/java/com/samantha/assistant/VoskWakeNativeDriver.kt",
+        "app/src/main/java/com/samantha/assistant/AndroidWakeModelPort.kt",
+        "app/src/main/java/com/samantha/assistant/AndroidWakePlatformPort.kt",
+        "app/src/main/java/com/samantha/assistant/AndroidWakeNavigationPort.kt"
+      ],
+      "depends": [
+        "ModelAssets/pinned Vosk",
+        "literal declarations"
+      ],
+      "forbidden": [
+        "batch decoder",
+        "models/deps",
+        "native runs",
+        "authority issuance"
+      ]
+    },
+    {
+      "task": "invocation-bridge",
+      "write": [
+        "app/src/main/java/com/samantha/assistant/WakeInvocationBridge.kt"
+      ],
+      "depends": [
+        "actual069",
+        "new target entry contract",
+        "literal declarations"
+      ],
+      "forbidden": [
+        "VoiceInputActivity",
+        "S81",
+        "legacy APIs"
+      ]
+    },
+    {
+      "task": "root-integration",
+      "write": [
+        "app/src/main/java/com/samantha/assistant/WakeAssemblyContracts.kt",
+        "app/src/main/java/com/samantha/assistant/WakeCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/SamanthaApplication.kt",
+        "app/src/main/java/com/samantha/assistant/VoiceInputActivity.kt",
+        "app/src/main/java/com/samantha/assistant/MainActivity.kt",
+        "app/src/main/AndroidManifest.xml",
+        "core/src/main/kotlin/com/samantha/core/AudioOwnership.kt",
+        "core/src/main/kotlin/com/samantha/core/InferenceOwnership.kt",
+        "app/src/main/java/com/samantha/assistant/CaptureBackend.kt",
+        "app/src/main/java/com/samantha/assistant/OwnedCaptureRecorder.kt",
+        "app/src/main/java/com/samantha/assistant/AndroidRecorderDriver.kt",
+        "core/src/main/kotlin/com/samantha/core/RuntimeAdmissionAuthority.kt",
+        "app/src/main/java/com/samantha/assistant/RuntimeAdmission.kt",
+        "app/src/main/java/com/samantha/assistant/RuntimePublicationLane.kt",
+        "app/src/main/java/com/samantha/assistant/AudioRuntime.kt",
+        "app/src/main/java/com/samantha/assistant/InferenceRuntime.kt",
+        "app/src/main/java/com/samantha/assistant/DictationCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/SpeechCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/FullSpeechCoordinator.kt",
+        "app/src/main/java/com/samantha/assistant/AndroidCaptureCallbackPlatform.kt",
+        "app/src/main/java/com/samantha/assistant/AndroidCaptureRouteBackend.kt",
+        "app/src/main/java/com/samantha/assistant/CaptureDelegate.kt",
+        "app/src/main/java/com/samantha/assistant/AudioDiagnosticService.kt",
+        "app/src/main/java/com/samantha/assistant/WakeStreamContracts.kt",
+        "app/src/main/java/com/samantha/assistant/OwnedStreamObservations.kt",
+        "app/src/main/java/com/samantha/assistant/OwnedWakeStreamFactory.kt",
+        "app/src/main/java/com/samantha/assistant/OwnedWakeStreamQueue.kt",
+        "app/src/main/java/com/samantha/assistant/LocalLlmCoordinator.kt"
+      ],
+      "depends": [
+        "accepted exact dependencies",
+        "all slices independent review",
+        "S0.4 additive Pcm16ByteReader contract/P10 acceptance",
+        "Independent mixed LocalLlmCoordinator normal-operation projection"
+      ],
+      "forbidden": [
+        "unrelated92",
+        "wholesale86/97/99 ancestry import",
+        "deleting old flows"
+      ]
+    },
+    {
+      "task": "independent-tests",
+      "write": [
+        "app/src/androidTest/java/com/samantha/assistant/WakeAssembly*Test.kt",
+        "app/src/androidTest/java/com/samantha/assistant/WakeAssemblyTestApplication.kt",
+        "app/src/androidTest/java/com/samantha/assistant/WakeAssemblyTestRunner.kt"
+      ],
+      "depends": [
+        "exact accepted P",
+        "same production coordinator/startup composition"
+      ],
+      "forbidden": [
+        "production algorithm",
+        "private UI state mutation",
+        "authority reset",
+        "new native experiment"
+      ]
+    }
+  ],
+  "rules": [
+    "Pins are source witnesses; root freezes accepted dependency versions before code grant.",
+    "Preserve main95 RouteSelection/SelectedRouteVerifier; older86 copies are not upgrades.",
+    "WebSearchSummaryPolicy differences are unrelated92 and not wake projection.",
+    "86 requires all shared callers on one authority; standalone core copy is insufficient.",
+    "97 CaptureDelegate remains dictation; do not treat as wake coordinator.",
+    "No full merge or cherry-pick ancestry permission follows from inventory.",
+    "Root owns overlapping declarations/Application/Manifest/target/enum seams.",
+    "No builds/model/ADB executed.",
+    "99 c4e2e10 contains actual six-argument checks factory and reserveWorker cleanup; code-source presence is not runtime acceptance.",
+    "No extra managed PCM buffer is permitted; S0.4 byte read declaration/root file scope is proposed until independent S/P review."
+  ],
+  "source_freeze": {
+    "accepted_S03_sha256": "e2280ca58a671f1e0daca763dcc4ddc07da26604c09a23643eeb575ccb4b0577",
+    "accepted_P03_sha256": "4a3ad83ddade519ab71b6118b0e8d5c3679340a61d4a03406cae7b5f71681d22",
+    "receipt_sha256": "5514950ed142b80193e76236da3278724bb043c8de8b918725f83f548803e57a",
+    "byte_pcm_delta": "S0.4/P10 separate precode acceptance required; Pcm16ByteReader.readPcm16(ByteArray,Int,Int):Int, implemented by same OwnedCaptureRecorder/AndroidRecorderDriver, legacy Short interfaces unchanged.",
+    "runtime86_production_identical_to": "a617df048fc489b3de516dbd874f50a23e95d9d1"
+  },
+  "import_projection": {
+    "reviewed_dependency_candidates_required": true,
+    "exact_86_blob_candidates": [
+      "core/src/main/kotlin/com/samantha/core/RuntimeAdmissionAuthority.kt",
+      "core/src/main/kotlin/com/samantha/core/AudioOwnership.kt",
+      "core/src/main/kotlin/com/samantha/core/InferenceOwnership.kt",
+      "app/src/main/java/com/samantha/assistant/RuntimeAdmission.kt",
+      "app/src/main/java/com/samantha/assistant/RuntimePublicationLane.kt",
+      "app/src/main/java/com/samantha/assistant/AudioRuntime.kt",
+      "app/src/main/java/com/samantha/assistant/InferenceRuntime.kt",
+      "app/src/main/java/com/samantha/assistant/DictationCoordinator.kt",
+      "app/src/main/java/com/samantha/assistant/SpeechCoordinator.kt",
+      "app/src/main/java/com/samantha/assistant/FullSpeechCoordinator.kt"
+    ],
+    "exact_97_blob_candidates": [
+      "app/src/main/java/com/samantha/assistant/CaptureBackend.kt",
+      "app/src/main/java/com/samantha/assistant/AndroidCaptureCallbackPlatform.kt",
+      "app/src/main/java/com/samantha/assistant/AndroidCaptureRouteBackend.kt",
+      "app/src/main/java/com/samantha/assistant/AndroidRecorderDriver.kt",
+      "app/src/main/java/com/samantha/assistant/OwnedCaptureRecorder.kt",
+      "app/src/main/java/com/samantha/assistant/CaptureDelegate.kt",
+      "app/src/main/java/com/samantha/assistant/AudioDiagnosticService.kt"
+    ],
+    "overlap_rule": "AudioDiagnosticService uses97 rather than older86; 86 core kinds require additive VOICE_ACTIVATION only after S0.4/P acceptance. Preserve accepted main route95 blobs.",
+    "exact_99_blob_candidates": [
+      "app/src/main/java/com/samantha/assistant/WakeStreamContracts.kt",
+      "app/src/main/java/com/samantha/assistant/OwnedStreamObservations.kt",
+      "app/src/main/java/com/samantha/assistant/OwnedWakeStreamFactory.kt",
+      "app/src/main/java/com/samantha/assistant/OwnedWakeStreamQueue.kt"
+    ],
+    "excluded_unchanged_main_files": [
+      "core/src/main/kotlin/com/samantha/core/RouteSelection.kt",
+      "core/src/main/kotlin/com/samantha/core/SelectedRouteVerifier.kt",
+      "core/src/main/kotlin/com/samantha/core/WebSearchSummaryPolicy.kt",
+      "app/src/main/java/com/samantha/assistant/SummaryRuntime.kt",
+      "app/src/main/java/com/samantha/assistant/WebSearchSummaryBinding.kt",
+      "app/src/main/java/com/samantha/assistant/WebSearchPanel.kt",
+      "app/src/main/java/com/samantha/assistant/VoiceSearchActions.kt",
+      "app/src/main/java/com/samantha/assistant/WebSearchActivity.kt"
+    ],
+    "mixed_local_llm": {
+      "path": "app/src/main/java/com/samantha/assistant/LocalLlmCoordinator.kt",
+      "source_sha": "6bfbbedc71d23ac0188980188c2be781e1076556",
+      "source_blob": "6a9bc2328a0c6f0930dbc8c7e4189987244d3251",
+      "base_sha": "83dc30dd5e97bb30e3e38357d1d6afc37c752075",
+      "base_blob": "92f1bb17a1bb63731208334b52e41ee6626c44cd",
+      "mode": "INTEGRATION_PATCH_REQUIRED_NOT_WHOLE_BLOB_IMPORT",
+      "scope": [
+        {
+          "symbol": "unsubscribe",
+          "start": 109,
+          "end": 120,
+          "take": "86 operation/publication/retained cleanup semantics only; summary-specific branches excluded"
+        },
+        {
+          "symbol": "answer",
+          "start": 136,
+          "end": 226,
+          "take": "86 operation/publication/retained cleanup semantics only; summary-specific branches excluded"
+        },
+        {
+          "symbol": "install",
+          "start": 424,
+          "end": 446,
+          "take": "86 operation/publication/retained cleanup semantics only; summary-specific branches excluded"
+        },
+        {
+          "symbol": "delete",
+          "start": 447,
+          "end": 450,
+          "take": "86 operation/publication/retained cleanup semantics only; summary-specific branches excluded"
+        },
+        {
+          "symbol": "cancel",
+          "start": 451,
+          "end": 495,
+          "take": "86 operation/publication/retained cleanup semantics only; summary-specific branches excluded"
+        },
+        {
+          "symbol": "completeIfSettled",
+          "start": 534,
+          "end": 588,
+          "take": "86 operation/publication/retained cleanup semantics only; summary-specific branches excluded"
+        },
+        {
+          "symbol": "start",
+          "start": 589,
+          "end": 705,
+          "take": "86 operation/publication/retained cleanup semantics only; summary-specific branches excluded"
+        },
+        {
+          "symbol": "use",
+          "start": 706,
+          "end": 715,
+          "take": "86 operation/publication/retained cleanup semantics only; summary-specific branches excluded"
+        },
+        {
+          "symbol": "acknowledge",
+          "start": 716,
+          "end": 722,
+          "take": "86 operation/publication/retained cleanup semantics only; summary-specific branches excluded"
+        },
+        {
+          "symbol": "deliver",
+          "start": 723,
+          "end": 729,
+          "take": "86 operation/publication/retained cleanup semantics only; summary-specific branches excluded"
+        },
+        {
+          "symbol": "checkCancellation",
+          "start": 730,
+          "end": 735,
+          "take": "86 operation/publication/retained cleanup semantics only; summary-specific branches excluded"
+        },
+        {
+          "symbol": "publish",
+          "start": 736,
+          "end": 794,
+          "take": "86 operation/publication/retained cleanup semantics only; summary-specific branches excluded"
+        },
+        {
+          "symbol": "shutdownForTests",
+          "start": 796,
+          "end": 825,
+          "take": "86 operation/publication/retained cleanup semantics only; summary-specific branches excluded"
+        }
+      ],
+      "include_declarations": [
+        "PublicationReceipt and UseCompletion imports",
+        "Job.publication / outputs / pendingPublications / publicationSettled",
+        "Output reference holder",
+        "lastAcceptedJobByOwner for stale output/receipt retirement"
+      ],
+      "exclude_declarations": [
+        "WebSummaryPrompt / ByteBuffer / CodingErrorAction imports",
+        "summaryFinalDeliveryReceiver constructor argument",
+        "SummaryRequest / SummaryPhase / SummarySettlement / summaries",
+        "Job.summary / summaryBytes",
+        "summarize / cancelSummary / summary helper generation and delivery methods"
+      ],
+      "integration_rules": [
+        "Keep main constructor signature/promptBuilder and normal answer/install/delete behavior; no summary entrypoint.",
+        "Wrap actual engine/source/store operations with86 beginUse/finishUse; guard denial before native/source operations.",
+        "Issue publication receipt after inference acquire; refusal completes own unused lease without work.",
+        "Use86 retained output/receipt batch reservation, stale owner cancellation and main RuntimePublicationLane.",
+        "completeIfSettled keeps unconditional normal-job publication-settled branch; omit entire summary settlement branch.",
+        "start keeps normal owner/epoch/lease/publication/job lifecycle; omit summary parameter, wiring and branches.",
+        "unsubscribe/cancel/shutdown keep generic output invalidation and receipt retirement; omit summary callbacks/maps.",
+        "No automatic patch application permitted: root implementation author constructs exact projection and obtains independent legacy/86 regression review."
+      ]
+    }
+  }
+}

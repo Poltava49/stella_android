@@ -8,8 +8,8 @@ from typing import Any
 from .common import canonical
 
 MARKERS = ("app/build.gradle.kts", "settings.gradle.kts", "gradlew")
-PYTHON_FILES = "PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_llm_assets.py"
-SOURCES = "checks,tools.process,tools.prepare_asr_assets,tools.prepare_llm_assets"
+PYTHON_FILES = "PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_llm_assets.py test_prepare_tinyasr_assets.py"
+SOURCES = "checks,tools.process,tools.prepare_asr_assets,tools.prepare_llm_assets,tools.prepare_tinyasr_assets"
 RECIPES = {
     "android-check": "./gradlew --no-daemon :core:test :core:jacocoTestCoverageVerification "
     ":app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest "
