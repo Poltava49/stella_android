@@ -135,7 +135,6 @@ class Suite(unittest.TestCase):
             }
 
     def test_B23_fatal_error_diagnostic_before_original_wait(self) -> None:
-
         class FatalSynthetic(BaseException):
             pass
 

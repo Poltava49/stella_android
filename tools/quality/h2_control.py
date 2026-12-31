@@ -43,7 +43,6 @@ def sha(raw: bytes) -> str:
 
 
 def _json(raw: bytes) -> dict[str, Any]:
-
     def pairs(items: Any) -> Any:
         result = {}
         for key, value in items:

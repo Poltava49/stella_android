@@ -81,7 +81,6 @@ class Budget:
             self.entries()
 
     def locked(self) -> Any:
-
         class Lock:
             def __enter__(inner) -> Any:
                 inner.fd = os.open(

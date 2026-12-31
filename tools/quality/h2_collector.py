@@ -17,7 +17,7 @@ from tools.quality import h2_control as control, h2_budget
 REPO = Path(__file__).resolve().parents[2]
 APPROVAL_REPO = REPO
 BUDGET_SOURCE_SHA256 = (
-    "bd998bd0522ba9594547246c36f1181129f3f58eabc2f00a49cd846390e731d9"
+    "374910842c0dfe49eeebe349be8959839e57a4c5ef44db09718ad55d0e80dc73"
 )
 PACKET_FIELDS = {
     "schema_version",
