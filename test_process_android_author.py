@@ -73,7 +73,7 @@ class AndroidPolicyAuthorTests(unittest.TestCase):
         for old, new in (
             ("test_prepare_llm_assets.py", ""),
             (
-                "--source=checks,tools.process,tools.prepare_asr_assets,tools.prepare_llm_assets",
+                "--source=checks,tools.process,tools.prepare_asr_assets,tools.prepare_asr_fixture,tools.prepare_llm_assets",
                 "--source=checks,tools.process",
             ),
             (":app:assembleRelease", ""),
