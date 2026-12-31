@@ -137,10 +137,12 @@ internal interface ServiceVoicePlatformPort {
     fun routes(): RouteEnumeration
     fun startService(lookupId: Long)
     fun observeCurrent(): WakeModeAccessFacts
+    fun observeServiceCurrent(context: ServiceVoiceOwnModeContext): ServiceVoiceModeAccessFacts
 }
 
 /** Interface boundary only. Private production adapter uses the existing capture/108 ownership. */
 internal interface ServiceVoiceCaptureAdapter {
+    fun readMode(registration: ServiceVoiceRegistration): ServiceVoiceCaptureModeObservation?
     fun reserve(
         registration: ServiceVoiceRegistration,
         mode: ServiceVoiceCapture,
@@ -170,6 +172,7 @@ internal interface ServiceVoiceSearchAdapter {
 
 /** Output cleanup remains an actual addressed leaf receipt, not observer/onDone/Boolean evidence. */
 internal interface ServiceVoiceSpeechAdapter {
+    fun readMode(registration: ServiceVoiceRegistration): ServiceVoiceOutputModeObservation?
     fun prompt(
         registration: ServiceVoiceRegistration,
         prompt: ServiceVoicePrompt,
