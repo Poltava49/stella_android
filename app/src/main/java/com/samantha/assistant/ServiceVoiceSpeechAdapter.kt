@@ -171,18 +171,27 @@ private class BoundServiceVoiceSpeechAdapter(
         observer.outputSettled(record.registration)
     }
     override fun takeCleanup(registration: ServiceVoiceRegistration): ServiceVoiceOutputResult? {
-        val record = synchronized(lock) { records[registration]?.takeIf { it.notified && !it.taken } } ?: return null
-        val session = record.session ?: return null
-        val cleanup = record.recoveredCleanup ?: coordinator.takeCleanupResult(session) ?: return null
+        val read = synchronized(lock) {
+            val record = records[registration] ?: return@synchronized null
+            if (!record.notified || record.taken) return@synchronized null
+            val session = record.session ?: return@synchronized null
+            Triple(record, session, record.recoveredCleanup)
+        } ?: return null
+        val (record, session, recovered) = read
+        val cleanup = recovered ?: coordinator.takeCleanupResult(session) ?: return null
         val result = OutputReceipt(session, cleanup)
-        synchronized(lock) {
+        return synchronized(lock) {
+            // The owner read occurs outside our lock. Only this atomic recheck may issue
+            // the result, including when several readers observed the same recovered receipt.
+            if (records[registration] !== record || record.session !== session || record.taken ||
+                record.recoveredCleanup !== recovered) return@synchronized null
             record.taken = true
             record.recoveredCleanup = null
             record.text = null
             record.payload = null
             if (cleanup.known) records.remove(registration)
+            result
         }
-        return result
     }
     override fun stop(registration: ServiceVoiceRegistration) {
         val record = synchronized(lock) { records[registration] } ?: return
