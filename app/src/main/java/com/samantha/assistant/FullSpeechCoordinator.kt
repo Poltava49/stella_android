@@ -24,7 +24,7 @@ internal class FullSpeechCoordinator(
 ) {
     private class CleanupReceipt(override val known: Boolean) : FullSpeechCleanupResult
     private class Service(var commit: FullSpeechCommitHook?, var observer: FullSpeechCleanupObserver?,
-        val startedAt: Long, var chunks: List<String>) {
+        val startedAt: Long, var chunks: List<String>, val mode: ServiceVoiceOutputModeBinding? = null) {
         var index = 0
         var receipt: FullSpeechCleanupResult? = null
         var taken = false
@@ -40,8 +40,67 @@ internal class FullSpeechCoordinator(
         val cleanupQueued = AtomicBoolean()
         @Volatile var cleaned = false
         @Volatile var quarantined = false
+        val modeLock = Any()
+        @Volatile var modeLost = false
+        var activeUse: UseAttempt? = null
+        var configureUse: UseAttempt? = null
+        var configureCompletion: UseCompletion? = null
+        var configureSucceeded = false
+        var routeStartedAt: Long? = null
+        val modeResource = if (service?.mode == null) null else ModeResource()
         lateinit var poll: Runnable
         lateinit var watchdog: Runnable
+    }
+    private class ModeResource : ServiceVoiceModeResource
+    private class ModeView(
+        override val registration: ServiceVoiceRegistration,
+        override val resource: ServiceVoiceModeResource,
+        override val selection: RouteSelection,
+        override val owner: Long,
+        override val stage: ServiceVoiceModeStage,
+        override val setupStartMs: Long,
+        override val setupDeadlineMs: Long,
+        override val activeUse: UseAttempt?,
+        override val modeUse: UseAttempt?,
+        override val modeCompletion: UseCompletion?,
+        override val modeSetConfirmed: Boolean,
+        override val focusUse: UseAttempt?,
+        override val focusCompletion: UseCompletion?,
+        override val focusGranted: Boolean,
+        override val lost: Boolean,
+        override val session: FullSpeechSession,
+        override val report: ServiceVoiceOutputReport?,
+    ) : ServiceVoiceOutputModeObservation
+    private inner class ModeOwner(private val work: Work,
+        override val binding: ServiceVoiceOutputModeBinding) : FullSpeechModeOwner {
+        override val session: FullSpeechSession get() = work.session
+        override fun activeUse(): UseAttempt? = synchronized(work.modeLock) { work.activeUse }
+        override fun nowMs(): Long = modeNow(work)
+    }
+    private fun modeNow(work: Work): Long {
+        val service = checkNotNull(work.service)
+        return synchronized(service.clockLock) {
+            nowMillis().also { check(it >= service.lastClock); service.lastClock = it }
+        }
+    }
+    private fun modeReadyToSpeak(work: Work): Boolean {
+        val observed = readServiceMode(work.session) ?: return false
+        val report = observed.report ?: return false
+        val selection = observed.selection
+        val now = modeNow(work)
+        fun direction(values: List<RoutePort>, role: RouteRole) = values.size <= 128 &&
+            values.all { it.role == role } && values.map { it.id }.toSet().size == values.size
+        if (observed.stage != ServiceVoiceModeStage.CONFIRMED || !observed.modeSetConfirmed ||
+            observed.modeCompletion != UseCompletion.CURRENT || observed.focusCompletion != UseCompletion.CURRENT ||
+            !observed.focusGranted || report.beginMs < 0L || report.endMs < report.beginMs ||
+            now < report.endMs || now - report.beginMs > 1000L || !report.routeMatches ||
+            report.communicationOutput != selection.output ||
+            !direction(report.ports.inputs, RouteRole.INPUT) || !direction(report.ports.outputs, RouteRole.OUTPUT) ||
+            selection.input.family == RouteFamily.OTHER || selection.output.family == RouteFamily.OTHER ||
+            !report.ports.inputs.contains(selection.input) || !report.ports.outputs.contains(selection.output)) return false
+        val fresh = readServiceMode(work.session) ?: return false
+        return fresh.resource === observed.resource && fresh.session === work.session &&
+            fresh.selection === selection && fresh.stage == ServiceVoiceModeStage.CONFIRMED && !fresh.lost
     }
     private val worker = AudioRuntime.handler
     private val main = Handler(Looper.getMainLooper())
@@ -57,6 +116,60 @@ internal class FullSpeechCoordinator(
         commit: FullSpeechCommitHook, cleanup: FullSpeechCleanupObserver): FullSpeechSession? =
         startWork(text, deviceId, authorized, commit, cleanup)
 
+    @Synchronized fun start(text: String, deviceId: Int, authorized: () -> Boolean,
+        commit: FullSpeechCommitHook, cleanup: FullSpeechCleanupObserver,
+        mode: ServiceVoiceOutputModeBinding): FullSpeechSession? =
+        startWork(text, deviceId, authorized, commit, cleanup, mode)
+
+    /** Addressed cached observation: no worker wait, clock, admission acquisition or platform IO. */
+    fun readServiceMode(session: FullSpeechSession): ServiceVoiceOutputModeObservation? {
+        val work = synchronized(serviceWorks) { serviceWorks[session] } ?: return null
+        val service = work.service ?: return null
+        val mode = service.mode ?: return null
+        fun currentWork() = current === work && !work.cleaned && !work.quarantined &&
+            !work.cleanupQueued.get() && !work.modeLost && work.authorized != null &&
+            synchronized(serviceWorks) { serviceWorks[session] === work } &&
+            AudioRuntime.ownership.canExecute(session.token)
+        if (!currentWork()) return null
+        val driver = work.driver as? FullSpeechModeDriver ?: return null
+        val observed = driver.readServiceMode() ?: return null
+        if (observed.lost || observed.stage in setOf(ServiceVoiceModeStage.REVOKED,
+                ServiceVoiceModeStage.STOPPING, ServiceVoiceModeStage.CLOSED)) return null
+        val timing = session.timing()
+        if (timing.phase !in setOf(SpeechPhase.INITIALIZING, SpeechPhase.CONNECTING, SpeechPhase.SPEAKING)) return null
+        val result = synchronized(work.modeLock) {
+            val start = work.routeStartedAt ?: timing.createdAtMs
+            if (start < 0L || timing.createdAtMs < 0L || start > Long.MAX_VALUE - 5000L ||
+                timing.createdAtMs > Long.MAX_VALUE - 1200000L || service.startedAt > Long.MAX_VALUE - 60000L)
+                return@synchronized null
+            val deadline = minOf(start + 5000L, timing.createdAtMs + 1200000L, service.startedAt + 60000L)
+            if (work.configureCompletion != null && !work.configureSucceeded) return@synchronized null
+            val same = work.configureUse != null && observed.modeUse === work.configureUse &&
+                observed.focusUse === work.configureUse
+            val settled = same && work.configureSucceeded && work.configureCompletion == UseCompletion.CURRENT
+            val positive = settled && observed.focusGranted && !observed.lost
+            val stage = when {
+                observed.lost -> ServiceVoiceModeStage.REVOKED
+                positive && observed.report?.routeMatches == true -> ServiceVoiceModeStage.CONFIRMED
+                positive -> ServiceVoiceModeStage.ROUTE_PROBING
+                work.activeUse === work.configureUse && work.configureCompletion == null &&
+                    observed.modeUse === work.configureUse && observed.focusGranted &&
+                    observed.stage == ServiceVoiceModeStage.MODE_CONFIRMED -> ServiceVoiceModeStage.MODE_SETTING
+                observed.stage == ServiceVoiceModeStage.CONFIRMED -> ServiceVoiceModeStage.ROUTE_PROBING
+                else -> observed.stage
+            }
+            ModeView(mode.registration, checkNotNull(work.modeResource), mode.selection, session.token, stage,
+                start, deadline, work.activeUse, observed.modeUse, work.configureCompletion,
+                positive, observed.focusUse, work.configureCompletion, observed.focusGranted, observed.lost,
+                session, observed.report)
+        }
+        val fresh = driver.readServiceMode()
+        if (!currentWork() || work.driver !== driver || fresh == null || fresh.lost ||
+            fresh.stage in setOf(ServiceVoiceModeStage.REVOKED, ServiceVoiceModeStage.STOPPING, ServiceVoiceModeStage.CLOSED) ||
+            fresh.modeUse !== observed.modeUse || fresh.focusUse !== observed.focusUse) return null
+        return result
+    }
+
     fun takeCleanupResult(session: FullSpeechSession): FullSpeechCleanupResult? = synchronized(serviceWorks) {
         val work = serviceWorks[session] ?: return@synchronized null
         val service = checkNotNull(work.service)
@@ -68,11 +181,12 @@ internal class FullSpeechCoordinator(
     }
 
     private fun startWork(text: String, deviceId: Int, authorized: () -> Boolean,
-        commit: FullSpeechCommitHook?, cleanup: FullSpeechCleanupObserver?): FullSpeechSession? {
+        commit: FullSpeechCommitHook?, cleanup: FullSpeechCleanupObserver?,
+        mode: ServiceVoiceOutputModeBinding? = null): FullSpeechSession? {
         val plan = (FullSpeechPolicy.prepare(text) as? FullSpeechPreparation.Ready)?.plan ?: return null
         if (!allowed(authorized) || unavailable()) return null
         val allocation = AudioRuntime.nextOwner() as? OwnerAllocation.Granted ?: return null
-        val service = if (commit != null) Service(commit, checkNotNull(cleanup), nowMillis().also { check(it >= 0L) }, plan.chunks) else null
+        val service = if (commit != null) Service(commit, checkNotNull(cleanup), nowMillis().also { check(it >= 0L) }, plan.chunks, mode) else null
         val session = FullSpeechSession(allocation.owner, plan, nowMillis)
         val work = Work(session, plan.chunks.maxOf { it.length }, authorized, service)
         if (!AudioRuntime.ownership.acquire(session.token, AudioKind.SPEECH)) return null
@@ -101,6 +215,7 @@ internal class FullSpeechCoordinator(
                     operation(work) { driver.installFullSpeechCommit(session, object : FullSpeechCommitHook {
                         override fun beforeSpeak(session: FullSpeechSession, chunk: String, utteranceId: String): Boolean {
                             if (session !== work.session || !maySendCached(work)) return false
+                            if (mode != null && !modeReadyToSpeak(work)) return false
                             val index = service.index
                             if (index !in service.chunks.indices || service.chunks[index] != chunk ||
                                 utteranceId != "samantha-full-speech-${session.token}-$index") return false
@@ -110,6 +225,11 @@ internal class FullSpeechCoordinator(
                             return true
                         }
                     }) }
+                }
+                if (mode != null) {
+                    val driver = work.driver as? FullSpeechModeDriver
+                        ?: return@Runnable fail(work, FullSpeechError.INIT_ERROR)
+                    operation(work) { driver.installServiceMode(ModeOwner(work, mode)) }
                 }
                 if (!maySend(work)) return@Runnable cleanup(work)
                 operation(work) { work.driver!!.initialize(listener(work, deviceId)) }
@@ -153,12 +273,14 @@ internal class FullSpeechCoordinator(
             work.authorized = null
             if (!work.cleaned) cleanup(work)
         } else {
+            if (work.service.mode != null) work.modeLost = true
             try { work.session.cancel(token) }
             finally { work.authorized = null; if (!work.cleaned) cleanup(work) }
         }
     }
     /** Worker owns the attempt; install returned resources in action before revocation is observed. */
-    private fun <T> operation(work: Work, action: () -> T): T {
+    private fun <T> operation(work: Work, configure: Boolean = false, action: () -> T): T {
+        if (work.service?.mode != null) return operationMode(work, configure, action)
         val gate = AudioRuntime.ownership
         val attempt = gate.beginUse(work.session.token) ?: throw IllegalStateException("Audio admission denied")
         var primary: Throwable? = null
@@ -176,6 +298,44 @@ internal class FullSpeechCoordinator(
         }
     }
 
+    private fun <T> operationMode(work: Work, configure: Boolean, action: () -> T): T {
+        val gate = AudioRuntime.ownership
+        val attempt = gate.beginUse(work.session.token) ?: throw IllegalStateException("Audio admission denied")
+        var primary: Throwable? = null
+        try {
+            synchronized(work.modeLock) {
+                work.activeUse = attempt
+                if (configure) {
+                    work.configureUse = attempt
+                    work.configureCompletion = null
+                    work.configureSucceeded = false
+                }
+            }
+            val result = action()
+            if (configure) synchronized(work.modeLock) { work.configureSucceeded = result == true }
+            return result
+        }
+        catch (error: Throwable) { primary = error; throw error }
+        finally {
+            val completion = try { gate.finishUse(attempt) } catch (failure: Throwable) {
+                synchronized(work.modeLock) {
+                    work.activeUse = null
+                    if (configure) work.configureCompletion = null
+                }
+                work.service?.let { service -> synchronized(serviceWorks) { service.failures.add(failure) }; service.useKnown = false }
+                if (primary == null) throw failure
+                if (primary !== failure) try { primary.addSuppressed(failure) } catch (_: Throwable) { }
+                throw primary
+            }
+            synchronized(work.modeLock) {
+                work.activeUse = null
+                if (configure) work.configureCompletion = completion
+            }
+            if (completion == UseCompletion.IGNORED) work.service?.useKnown = false
+            if (primary == null && completion != UseCompletion.CURRENT) throw IllegalStateException("Audio admission revoked")
+        }
+    }
+
     private fun listener(work: Work, deviceId: Int) = object : SpeechDriver.Listener {
         override fun onInitialized(error: SpeechError?) = dispatch(work) {
             if (work.session.snapshot.phase != SpeechPhase.INITIALIZING) return@dispatch
@@ -187,7 +347,11 @@ internal class FullSpeechCoordinator(
             if (limit <= 0 || work.largestChunk > limit) return@dispatch fail(work, FullSpeechError.ENGINE_LIMIT)
             if (work.session.initialized(work.session.token, true)) {
                 if (!maySend(work)) return@dispatch cleanup(work)
-                val configured = operation(work) { driver.configureRoute(deviceId) }
+                if (work.service?.mode != null) {
+                    val timing = work.session.timing()
+                    synchronized(work.modeLock) { work.routeStartedAt = timing.phaseStartedAtMs }
+                }
+                val configured = operation(work, configure = work.service?.mode != null) { driver.configureRoute(deviceId) }
                 if (!maySend(work)) return@dispatch cleanup(work)
                 if (!configured) fail(work, FullSpeechError.ROUTE_REJECTED) else poll(work)
             }
@@ -211,6 +375,7 @@ internal class FullSpeechCoordinator(
     private fun revokeImmediately(work: Work, error: FullSpeechError) {
         if (current !== work || work.cleaned || work.cleanupQueued.get() ||
             work.session.snapshot.phase !in setOf(SpeechPhase.INITIALIZING, SpeechPhase.CONNECTING, SpeechPhase.SPEAKING)) return
+        if (work.service?.mode != null) work.modeLost = true
         if (work.session.fail(work.session.token, error)) cleanup(work)
     }
     private fun dispatch(work: Work, action: () -> Unit) {
@@ -294,6 +459,7 @@ internal class FullSpeechCoordinator(
         catch (error: Throwable) { cleanupAfterFailure(work, error) }
     }
     private fun fail(work: Work, error: FullSpeechError) {
+        if (work.service?.mode != null) work.modeLost = true
         work.session.fail(work.session.token, error)
         cleanup(work)
     }
@@ -341,6 +507,7 @@ internal class FullSpeechCoordinator(
     }
     private fun cleanupAfterFailure(work: Work, error: Throwable): Nothing {
         if (work.service == null) { cleanup(work); throw error }
+        if (work.service.mode != null) work.modeLost = true
         synchronized(serviceWorks) { checkNotNull(work.service).failures.add(error) }
         try { cleanup(work) } catch (secondary: Throwable) {
             if (secondary !== error) try { error.addSuppressed(secondary) } catch (_: Throwable) { }

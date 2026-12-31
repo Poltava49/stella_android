@@ -43,6 +43,10 @@ private class BoundServiceVoiceSpeechAdapter(
         var recoveredCleanup: FullSpeechCleanupResult? = null
         var committed = false
     }
+    private class ModeBinding(private val record: Record) : ServiceVoiceOutputModeBinding {
+        override val registration: ServiceVoiceRegistration get() = record.registration
+        override val selection: RouteSelection get() = record.selection
+    }
     private class OutputReceipt(
         override val session: FullSpeechSession,
         override val cleanup: FullSpeechCleanupResult,
@@ -129,7 +133,7 @@ private class BoundServiceVoiceSpeechAdapter(
                         }
                         return true
                     }
-                }, FullSpeechCleanupObserver { actual -> cleanupArrived(record, actual) })
+                }, FullSpeechCleanupObserver { actual -> cleanupArrived(record, actual) }, ModeBinding(record))
         } catch (failure: Throwable) {
             record.live.set(false)
             throw failure
@@ -169,6 +173,23 @@ private class BoundServiceVoiceSpeechAdapter(
         record.text = null
         record.payload = null
         observer.outputSettled(record.registration)
+    }
+    override fun readMode(registration: ServiceVoiceRegistration): ServiceVoiceOutputModeObservation? {
+        val read = synchronized(lock) {
+            val record = records[registration] ?: return@synchronized null
+            if (!record.live.get() || !record.returned || record.notified || record.taken) return@synchronized null
+            val session = record.session ?: return@synchronized null
+            Pair(record, session)
+        } ?: return null
+        val (record, session) = read
+        if (!selections.isCurrent(record.selection)) return null
+        val observed = coordinator.readServiceMode(session) ?: return null
+        return synchronized(lock) {
+            if (records[registration] !== record || record.session !== session || !record.live.get() ||
+                !record.returned || record.notified || record.taken || observed.registration !== registration ||
+                observed.selection !== record.selection || observed.session !== session ||
+                !selections.isCurrent(record.selection)) null else observed
+        }
     }
     override fun takeCleanup(registration: ServiceVoiceRegistration): ServiceVoiceOutputResult? {
         val read = synchronized(lock) {
