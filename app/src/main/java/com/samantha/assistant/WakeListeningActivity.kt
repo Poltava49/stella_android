@@ -57,7 +57,7 @@ class WakeListeningActivity : Activity() {
         stop = content.findViewById(R.id.wake_stop)
         refresh = content.findViewById(R.id.wake_refresh)
         serviceMode = CheckBox(this).apply {
-            text = "Голосовой поиск в сервисе"
+            setText(R.string.service_voice_mode)
             isChecked = intent?.getBooleanExtra(WakeListeningService.MODE_SERVICE, false) == true
         }
         content.findViewById<LinearLayout>(R.id.wake_card).addView(serviceMode, 1)
@@ -159,15 +159,9 @@ class WakeListeningActivity : Activity() {
             render()
             return
         }
-        val builder = AlertDialog.Builder(this).setTitle(R.string.wake_consent_title)
-        if (service) builder.setMessage(
-            "Саманта будет ждать голосовой вызов и запишет команду через выбранную гарнитуру, " +
-                "в том числе при заблокированном экране. Голос не подтверждает личность. " +
-                "Отправка поискового запроса, чтение запроса и чтение ответа требуют отдельных " +
-                "голосовых подтверждений. Озвучивание идёт в выбранную гарнитуру. " +
-                "Ожидание вызова — до 10 минут. Команда — до 20 секунд, подтверждение — до 5 секунд. " +
-                "Один цикл не включается повторно. Нажмите Стоп для отмены.")
-        else builder.setMessage(R.string.wake_consent)
+        val builder = AlertDialog.Builder(this)
+            .setTitle(if (service) R.string.service_voice_consent_title else R.string.wake_consent_title)
+            .setMessage(if (service) R.string.service_voice_consent else R.string.wake_consent)
         consent = builder
             .setNegativeButton(R.string.wake_cancel, null)
             .setPositiveButton(R.string.wake_enable) { _, _ ->
@@ -222,6 +216,8 @@ class WakeListeningActivity : Activity() {
     }
 
     private fun render() {
+        start.setText(if (serviceMode.isChecked) R.string.service_voice_start else R.string.wake_enable)
+        stop.setText(if (serviceMode.isChecked) R.string.service_voice_stop else R.string.wake_stop)
         if (serviceMode.isChecked) {
             val snapshot = cycle.snapshot()
             val idle = !snapshot.busy && snapshot.phase == "OFF"
@@ -235,7 +231,7 @@ class WakeListeningActivity : Activity() {
             if (!snapshot.busy) serviceSession = null
             status.setText(admissionMessage ?: when {
                 snapshot.phase == "ERROR" -> R.string.wake_unknown
-                snapshot.busy -> R.string.wake_listening
+                snapshot.busy -> R.string.service_voice_mode
                 inputs.isEmpty() || outputs.isEmpty() -> R.string.wake_no_headset
                 else -> R.string.wake_off
             })
