@@ -45,7 +45,7 @@ internal data class ServiceVoiceCycleSnapshot(
     val busy: Boolean,
 )
 
-internal interface ServiceVoiceServiceHost : WakeServiceHost {
+internal interface ServiceVoiceServiceHost : WakeServiceHost, CaptureHost {
     /** Add playback to the same actual foreground host; failure stops its cycle. */
     fun addMediaPlaybackType()
 }
@@ -54,6 +54,7 @@ internal interface ServiceVoiceServiceHost : WakeServiceHost {
 internal data class ServiceVoiceCyclePorts(
     val clock: () -> Long,
     val platform: ServiceVoicePlatformPort,
+    val wake: WakeAssemblyPorts,
     val captureBackend: CaptureBackendFactory,
     val capture: ServiceVoiceCaptureAdapter,
     val wakeNative: WakeNativeDriver,
@@ -75,7 +76,7 @@ internal fun interface ServiceVoiceCyclePortsFactory {
 
 /** Read-only new-mode binding; its private production implementation belongs to the cycle owner. */
 internal sealed interface ServiceVoiceWakeBinding {
-    val registration: ServiceVoiceRegistration
+    val registration: ServiceVoiceRegistration?
     val observer: ServiceVoicePhaseObserver
 }
 
@@ -138,13 +139,14 @@ internal interface ServiceVoicePlatformPort {
 
 /** Interface boundary only. Private production adapter uses the existing capture/108 ownership. */
 internal interface ServiceVoiceCaptureAdapter {
-    fun start(
+    fun reserve(
         registration: ServiceVoiceRegistration,
         mode: ServiceVoiceCapture,
         selection: RouteSelection,
         access: ServiceVoiceCaptureAccess,
-        dictation: DictationSession,
-    )
+        host: ServiceVoiceServiceHost,
+    ): DictationServiceReservation?
+    fun start(registration: ServiceVoiceRegistration)
     fun takeOutcome(
         registration: ServiceVoiceRegistration,
         outcome: DictationServiceOutcome,
@@ -165,16 +167,22 @@ internal interface ServiceVoiceSearchAdapter {
 
 /** Output cleanup remains an actual addressed leaf receipt, not observer/onDone/Boolean evidence. */
 internal interface ServiceVoiceSpeechAdapter {
-    fun prompt(registration: ServiceVoiceRegistration, prompt: ServiceVoicePrompt)
+    fun prompt(
+        registration: ServiceVoiceRegistration,
+        prompt: ServiceVoicePrompt,
+        selection: RouteSelection,
+    )
     fun preview(
         registration: ServiceVoiceRegistration,
         query: ServiceVoiceQuery,
         permit: ServiceVoiceEffectPermit,
+        selection: RouteSelection,
     )
     fun result(
         registration: ServiceVoiceRegistration,
         result: ServiceVoiceResult,
         permit: ServiceVoiceEffectPermit,
+        selection: RouteSelection,
     )
     fun takeCleanup(registration: ServiceVoiceRegistration): ServiceVoiceOutputResult?
     fun stop(registration: ServiceVoiceRegistration)
