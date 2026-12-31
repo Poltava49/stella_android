@@ -41,7 +41,23 @@ class ServiceDictationReservationOutcomeIndependentTest {
     fun SC01ActualReservationRetainsAllocatedOwnerWithoutCaptureOrOutcome() {
         fresh()
         val notifications = AtomicInteger()
-        val reservation = checkNotNull(DictationCoordinator.reserveForService { notifications.incrementAndGet() })
+        val notified = CountDownLatch(1)
+        val failure = AtomicReference<Throwable>()
+        val retained = AtomicReference<DictationServiceOutcome>()
+        val reservationRef = AtomicReference<DictationServiceReservation>()
+        val reservation = checkNotNull(DictationCoordinator.reserveForService { actual ->
+            try {
+                notifications.incrementAndGet(); retained.set(actual)
+                val same = checkNotNull(reservationRef.get()).session
+                val result = checkNotNull(DictationCoordinator.takeServiceOutcome(actual, same))
+                assertNull(result.proposal)
+                assertNull(result.completion)
+                assertEquals(DictationServiceCleanup.KNOWN, result.cleanup)
+                assertNull(DictationCoordinator.takeServiceOutcome(actual, same))
+            } catch (problem: Throwable) { failure.set(problem) }
+            finally { notified.countDown() }
+        })
+        reservationRef.set(reservation)
         try {
             assertSame(reservation.session, DictationCoordinator.find(reservation.session.token))
             assertEquals(DictationPhase.CONNECTING, reservation.session.snapshot.phase)
@@ -65,7 +81,11 @@ class ServiceDictationReservationOutcomeIndependentTest {
         assertFalse(DictationCoordinator.isBusy())
         assertFalse(InferenceRuntime.isBusy())
         assertFalse(AudioRuntime.isBusy())
-        assertEquals(0, notifications.get())
+        assertTrue(notified.await(5, TimeUnit.SECONDS))
+        instrumentation.waitForIdleSync()
+        failure.get()?.let { throw AssertionError("Actual predecode terminal delivery assertion", it) }
+        assertEquals(1, notifications.get())
+        assertNull(DictationCoordinator.takeServiceOutcome(checkNotNull(retained.get()), reservation.session))
     }
 
     private class Turn(val reservation: DictationServiceReservation, val pcm: CapturedPcm)
