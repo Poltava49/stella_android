@@ -104,6 +104,7 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
             assertEquals(0, f.promptEffects.get())
             controlRelease.countDown(); await(f.promptSent)
             assertEquals(1, f.promptEffects.get())
+            assertEquals(1, f.host.playbackTypes.get())
             assertEquals("Чтобы прослушать запрос, скажите: повтори запрос.", f.promptText.get())
             assertEquals(1, f.captures.get())
         } finally { f.decodeRelease.countDown(); controlRelease.countDown() }
@@ -129,7 +130,7 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
         val decodedPcm = AtomicReference<ByteArray>()
         val eventBuffers = CopyOnWriteArrayList<ByteArray>()
         val promptEffects = AtomicInteger(); val promptText = AtomicReference<String>(); val promptSent = CountDownLatch(1)
-        val host = Host(app)
+        val host = Host(app, holdDecode)
         lateinit var cycle: ServiceVoiceCycleCoordinator
         lateinit var selection: RouteSelection
         lateinit var scenario: ActivityScenario<MainActivity>
@@ -138,7 +139,7 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
             try {
                 assertFalse(RuntimeAdmission.isQuarantined()); assertFalse(AudioRuntime.isBusy()); assertFalse(InferenceRuntime.isBusy())
                 val realWake = main { AndroidWakePlatformPort(app) }
-                val realCycle = main { WakeListeningService.ensureNotificationChannel(app); AndroidServiceVoicePlatformPort(app) }
+                val realCycle = main { WakeListeningService.ensureNotificationChannel(app); AndroidServiceVoicePlatformPort(app) { SystemClock.elapsedRealtime() + offset.get() } }
                 cycle = main { ServiceVoiceCycleCoordinator(app,
                     WakeLanes(mainHandler, control, AudioRuntime.handler, decoder), selections,
                     ServiceVoiceCyclePortsFactory { commit, observer ->
@@ -164,6 +165,8 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
                         val actualCapture = AndroidServiceVoiceCaptureAdapter(app, leaves.captureFactory,
                             dictation, DictationCoordinator.serviceNativeSupervisor, AudioRuntime.handler, observed)
                         val capture = object : ServiceVoiceCaptureAdapter by actualCapture {
+                            override fun readMode(registration: ServiceVoiceRegistration): ServiceVoiceCaptureModeObservation? =
+                                actualCapture.readMode(registration)
                             override fun reserve(registration: ServiceVoiceRegistration, mode: ServiceVoiceCapture,
                                 selection: RouteSelection, access: ServiceVoiceCaptureAccess,
                                 host: ServiceVoiceServiceHost): DictationServiceReservation? {
@@ -182,6 +185,13 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
                                 override fun routes() = leaves.enumeration
                                 override fun startService(lookupId: Long) {
                                     starts.incrementAndGet(); check(mainHandler.post { cycle.serviceStarted(lookupId, this@Fixture.host) })
+                                }
+                                override fun observeServiceCurrent(context: ServiceVoiceOwnModeContext): ServiceVoiceModeAccessFacts {
+                                    val actual = realCycle.observeServiceCurrent(context)
+                                    if (holdCurrent.compareAndSet(true, false)) {
+                                        currentRead.countDown(); check(currentRelease.await(5, TimeUnit.SECONDS))
+                                    }
+                                    return actual
                                 }
                                 override fun observeCurrent(): WakeModeAccessFacts {
                                     val actual = realCycle.observeCurrent()
@@ -209,6 +219,7 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
                             }, speech = if (holdDecode) createServiceVoiceSpeechAdapter(
                                 FullSpeechCoordinator({ PromptDriver(promptEffects, promptText, promptSent) }),
                                 commit, observer, selections) else object : ServiceVoiceSpeechAdapter {
+                                override fun readMode(registration: ServiceVoiceRegistration): ServiceVoiceOutputModeObservation? = error("No output record entered")
                                 override fun prompt(registration: ServiceVoiceRegistration, prompt: ServiceVoicePrompt, selection: RouteSelection) = error("Unexpected output")
                                 override fun preview(registration: ServiceVoiceRegistration, query: ServiceVoiceQuery,
                                     permit: ServiceVoiceEffectPermit, selection: RouteSelection) = error("Unexpected output")
@@ -288,12 +299,16 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
             }
         }
     }
-    private class Host(private val app: Application) : ServiceVoiceServiceHost {
-        val promotions = AtomicInteger(); val stops = AtomicInteger()
+    private class Host(private val app: Application, private val allowPrompt: Boolean) : ServiceVoiceServiceHost {
+        val promotions = AtomicInteger(); val stops = AtomicInteger(); val playbackTypes = AtomicInteger()
         private val held = AtomicBoolean()
         private var snapshot = AudioDiagnosticService.Snapshot("controlled")
         override fun promote(stopId: Long) { check(stopId > 0); promotions.incrementAndGet() }
-        override fun addMediaPlaybackType() = error("No output phase")
+        override fun addMediaPlaybackType() {
+            check(allowPrompt) { "No output phase" }
+            check(promotions.get() == 1 && stops.get() == 0) { "Playback requires same accepted live host" }
+            check(playbackTypes.incrementAndGet() == 1) { "Only one expected neutral-prompt type addition" }
+        }
         override fun permissionsGranted() = listOf(Manifest.permission.RECORD_AUDIO,
             Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
             .all { app.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
