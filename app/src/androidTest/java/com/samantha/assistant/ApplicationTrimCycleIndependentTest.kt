@@ -6,6 +6,7 @@ import android.app.Application
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.*
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -47,7 +48,40 @@ internal class TrimCycleLeaves(private val app: TrimCycleTestApplication, privat
     val decoderClosed = AtomicInteger(); val decodedPcm = AtomicReference<ByteArray>()
     val finished = AtomicInteger(); val foreignEffects = AtomicInteger()
     private val realWake = AndroidWakePlatformPort(app)
-    private val realCycle = AndroidServiceVoicePlatformPort(app)
+    private val rawMonitor = Any()
+    private val currentBackend = AtomicReference<CaptureRouteBackend>()
+    val createdBackends = CopyOnWriteArrayList<CaptureRouteBackend>()
+    val modeTransitions = CopyOnWriteArrayList<Pair<CaptureRouteBackend, Int>>()
+    val rawReads = CopyOnWriteArrayList<Pair<CaptureRouteBackend, Int>>()
+    val rawCatalogReads = AtomicInteger()
+    // Same functional backend instances receive actual owner setMode/restore calls.
+    // Synchronization only publishes this controlled leaf's mutable raw mode across lanes.
+    private val captureFactory = object : CaptureBackendFactory {
+        override fun create(context: Context, worker: Handler): CaptureRouteBackend {
+            val actual = leaves.captureFactory.create(context, worker)
+            createdBackends.add(actual)
+            currentBackend.set(actual)
+            return object : CaptureRouteBackend by actual {
+                override fun mode(): Int = synchronized(rawMonitor) { actual.mode() }
+                override fun setMode(mode: Int) = synchronized(rawMonitor) {
+                    actual.setMode(mode)
+                    modeTransitions.add(actual to actual.mode())
+                    Unit
+                }
+            }
+        }
+    }
+    private val rawAudio = object : ServiceVoiceRawAudioSource {
+        override fun routes(): RouteEnumeration {
+            rawCatalogReads.incrementAndGet()
+            return leaves.enumeration
+        }
+        override fun mode(): Int? = synchronized(rawMonitor) {
+            val actual = currentBackend.get() ?: return@synchronized null
+            actual.mode().also { rawReads.add(actual to it) }
+        }
+    }
+    private val realCycle = AndroidServiceVoicePlatformPort(app, SystemClock::elapsedRealtime, rawAudio)
     private val host = object : ServiceVoiceServiceHost {
         private val held = AtomicBoolean(); private var snapshot = AudioDiagnosticService.Snapshot("controlled trim")
         override fun promote(stopId: Long) { check(stopId > 0) }
@@ -94,7 +128,7 @@ internal class TrimCycleLeaves(private val app: TrimCycleTestApplication, privat
                 finished.incrementAndGet(); observer.dictationSettled(registration, outcome)
             }
         }
-        val actual = AndroidServiceVoiceCaptureAdapter(app, leaves.captureFactory, dictation,
+        val actual = AndroidServiceVoiceCaptureAdapter(app, captureFactory, dictation,
             DictationCoordinator.serviceNativeSupervisor, AudioRuntime.handler, observed)
         val capture = object : ServiceVoiceCaptureAdapter by actual {
             override fun reserve(registration: ServiceVoiceRegistration, mode: ServiceVoiceCapture, selection: RouteSelection,
@@ -125,10 +159,10 @@ internal class TrimCycleLeaves(private val app: TrimCycleTestApplication, privat
                 override fun startService(requestId: Long) = error("Actual bound cycle owns startup")
             }, object : WakeModelPort {
                 override fun prepare(isCancelled: () -> Boolean): File { check(!isCancelled()); return File(app.cacheDir, "trim-wake-not-opened") }
-            }, leaves.captureFactory, leaves.native, object : WakeNavigationPort {
+            }, captureFactory, leaves.native, object : WakeNavigationPort {
                 override fun openVoiceInput(lookupId: Long) { foreignEffects.incrementAndGet(); error("Service wake cannot navigate") }
             }),
-            captureBackend = leaves.captureFactory, capture = capture, wakeNative = leaves.native,
+            captureBackend = captureFactory, capture = capture, wakeNative = leaves.native,
             dictationFactory = dictation, dictationSupervisor = DictationCoordinator.serviceNativeSupervisor,
             search = object : ServiceVoiceSearchAdapter {
                 override fun start(registration: ServiceVoiceRegistration, query: ServiceVoiceQuery, selection: RouteSelection,
@@ -181,6 +215,16 @@ class ApplicationTrimCycleIndependentTest {
             leaves.leaves.shortPermits.set(2)
             // Actual command capture keeps its original20s limit; no fixture early finish.
             assertTrue(leaves.decoderEntered.await(25, TimeUnit.SECONDS))
+            // The six placements must actually traverse service own-mode classification,
+            // not escape through constant NORMAL or an unused raw injection.
+            assertEquals(2, leaves.createdBackends.size)
+            val commandBackend = leaves.createdBackends.last()
+            assertTrue(leaves.rawCatalogReads.get() > 0)
+            assertTrue(leaves.rawReads.any { it.first === commandBackend && it.second == AudioManager.MODE_IN_COMMUNICATION })
+            for (backend in leaves.createdBackends) {
+                val writes = leaves.modeTransitions.filter { it.first === backend }.map { it.second }
+                assertEquals(listOf(AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_NORMAL), writes)
+            }
             val registration = checkNotNull(leaves.registration.get())
             val reservation = checkNotNull(leaves.reservation.get())
             assertEquals(1, app.factoryCalls.get()); assertEquals(1, leaves.starts.get())
