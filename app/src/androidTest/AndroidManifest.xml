@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation
+        android:name="androidx.test.runner.AndroidJUnitRunner"
+        android:targetPackage="com.samantha.assistant" />
+    <instrumentation
+        android:name="com.samantha.assistant.Q7Instrumentation"
+        android:targetPackage="com.samantha.assistant"
+        android:functionalTest="false" />
+</manifest>

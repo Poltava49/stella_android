@@ -16,6 +16,7 @@ class WebSearchActivity : Activity() {
     private var injected: WebSearchCoordinator? = null
     private val coordinator get() = injected ?: WebSearchCoordinator.get(applicationContext)
     private lateinit var panel: WebSearchPanel
+    private var summary: WebSearchSummaryBinding? = null
     private lateinit var body: LinearLayout
     private var resumed = false
     private var resumeEntry: LinearLayout? = null
@@ -33,23 +34,34 @@ class WebSearchActivity : Activity() {
         panel = createPanel()
         UiStyle.install(this, body)
     }
-    private fun createPanel() = WebSearchPanel(this, body, coordinator, { resumed }, {}, null)
+    private fun createPanel(): WebSearchPanel {
+        val created = WebSearchPanel(this, body, coordinator, { resumed }, { summary?.onSearchChanged() }, null)
+        summary = WebSearchSummaryBinding(this, body, created, { resumed && hasWindowFocus() })
+        return created
+    }
     override fun onResume() {
         super.onResume()
         resumed = true
         panel.onResume()
+        summary?.onResume()
         openManualDraft()
     }
     override fun onPause() {
         resumed = false
         clearResumeEntry()
+        summary?.onPause()
         panel.onPause()
         super.onPause()
+    }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        summary?.onFocusChanged(hasFocus)
     }
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.clear() }
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (FullSpeechConfirmation.blocksUserActions(this)) return
+        if (summary?.back() == true) return
         try {
             if (coordinator.state().state is Core.State.Review) openManualDraft() else super.onBackPressed()
         } catch (_: SourceAuthorityException) {
@@ -59,6 +71,8 @@ class WebSearchActivity : Activity() {
     /** Instrumentation-only binding; the production process singleton is never replaced. */
     internal fun bindForTest(value: WebSearchCoordinator) {
         check(android.os.Looper.myLooper() === android.os.Looper.getMainLooper())
+        summary?.onPause()
+        summary = null
         panel.onPause()
         clearResumeEntry()
         body.removeViews(1, body.childCount - 1)
@@ -66,6 +80,7 @@ class WebSearchActivity : Activity() {
         panel = createPanel()
         if (resumed) {
             panel.onResume()
+            summary?.onResume()
             openManualDraft()
         }
     }

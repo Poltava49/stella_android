@@ -15,8 +15,8 @@ from tools.process.project import validate_project
 
 ROOT = Path(__file__).resolve().parent
 MARKERS = ("app/build.gradle.kts", "settings.gradle.kts", "gradlew")
-ANDROID_FILES = "PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_llm_assets.py"
-PURE_FILES = "PYTHON_FILES := checks.py test_checks.py tools test_process*.py"
+ANDROID_FILES = "PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_llm_assets.py test_h2_budget_author.py test_h2_budget_independent.py tests/quality/h2_budget_independent"
+PURE_FILES = "PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_h2_budget_author.py test_h2_budget_independent.py tests/quality/h2_budget_independent"
 ANDROID_SOURCE = (
     "checks,tools.process,tools.prepare_asr_assets,tools.prepare_llm_assets"
 )
