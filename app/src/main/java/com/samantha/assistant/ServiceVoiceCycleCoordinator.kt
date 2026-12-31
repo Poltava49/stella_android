@@ -227,9 +227,9 @@ internal class ServiceVoiceCycleCoordinator(
         override val observer: ServiceVoicePhaseObserver get() = this@ServiceVoiceCycleCoordinator.observer
     }
     private val binding = WakeBinding()
-    private val sharedWakeLeaves = ports.wake.capture === ports.captureBackend &&
-        ports.wake.native === ports.wakeNative
-    private val wake = WakeCoordinator(app, lanes, ports.wake.copy(platform = boundWakePlatform()), selections,
+    private val sharedWakeLeaves = this.ports.wake.capture === this.ports.captureBackend &&
+        this.ports.wake.native === this.ports.wakeNative
+    private val wake = WakeCoordinator(app, lanes, this.ports.wake.copy(platform = boundWakePlatform()), selections,
         service = binding)
 
     private fun boundWakePlatform(): WakePlatformPort = object : WakeOwnModePlatformPort {
