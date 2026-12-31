@@ -79,7 +79,7 @@ open class SamanthaApplication : Application() {
     }
 
     /** Inert leaf construction; actual capture/native/search/speech begin only through their owners. */
-    private fun createServiceVoicePorts(
+    internal open fun createServiceVoicePorts(
         lanes: WakeLanes,
         selections: RouteSelectionAuthority,
         commit: ServiceVoiceEffectCommitGate,
