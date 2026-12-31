@@ -322,7 +322,10 @@ internal object DictationCoordinator {
     fun decode(context: Context, session: DictationSession, pcm: CapturedPcm) {
         val selected = decoder
         if (selected === productionDecoder) decode(context, session, pcm, productionFactory, productionSupervisor)
-        else {
+        else if (selected is DictationObservedDecoderFactory) {
+            // Factory routing is not resource proof; actual port observations/settlement still decide.
+            decode(context, session, pcm, selected, productionSupervisor)
+        } else {
             // Preserve the callable legacy invocation but never infer resource absence from its String.
             decodeOwned(context, session, pcm, DictationObservedDecoderFactory { selected }, productionSupervisor, false)
         }
