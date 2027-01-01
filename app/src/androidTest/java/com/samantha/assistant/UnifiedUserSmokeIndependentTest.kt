@@ -21,6 +21,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -39,6 +40,11 @@ class UnifiedUserSmokeIndependentTest {
         Manifest.permission.BLUETOOTH_CONNECT,
         Manifest.permission.POST_NOTIFICATIONS,
     )
+
+    @Before
+    fun requireExactProductionApplication() {
+        assertSame(SamanthaApplication::class.java, context.applicationContext.javaClass)
+    }
 
     @Test
     fun ap01DefaultLauncherVisitsAllFiveDestinationsAndBackReturnsToSameHome() {
