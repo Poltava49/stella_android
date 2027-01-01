@@ -93,7 +93,7 @@ internal class WebSearchCoordinator internal constructor(
         lateinit var thread: Thread
     }
     private val handler = Handler(Looper.getMainLooper())
-    private val core = Core(::policyNow)
+    private val core = Core(::policyNow, if (provider == WebSearchProvider.MWMBL) 100 else 20)
     private var current: Session? = null
     private var search: Search? = null
     private var storeWork: StoreWork? = null
