@@ -241,6 +241,10 @@ internal class WebSearchPanel(
             isSaveEnabled = false
         }
         selected = plain(R.id.web_selected_source, "").apply { visibility = View.GONE }
+        if (provider == WebSearchProvider.MWMBL) {
+            body.addView(plain(View.NO_ID, activity.getString(R.string.web_mwmbl_intro)))
+            MwmblSearchUi.add(activity, body, canOpen = ::canAct)
+        }
         body.addView(query)
         review = button(R.id.web_review, R.string.web_review) {
             session?.let { owner ->
@@ -252,10 +256,12 @@ internal class WebSearchPanel(
         body.addView(status)
         body.addView(selected)
         body.addView(results)
-        body.addView(button(R.id.web_settings, R.string.web_settings) {
+        body.addView(button(R.id.web_settings, if (provider == WebSearchProvider.MWMBL) R.string.web_mwmbl_settings else R.string.web_settings) {
             activity.startActivity(Intent(activity, WebSearchSettingsActivity::class.java))
         })
     }
+
+    val provider: WebSearchProvider get() = coordinator.provider
 
     val busy: Boolean get() {
         main()
@@ -396,6 +402,11 @@ internal class WebSearchPanel(
         if (source != null && (state !== renderedState || view.busy)) retireSource()
         renderedState = state
         renderedBusy = view.busy
+        if (state is Core.State.Review) recordSearchDiagnostic(
+            { (activity.application as? SamanthaApplication)?.activeDeviceDiagnosticSink() }) {
+            DeviceDiagnosticEvent.Stage(DiagnosticArea.SEARCH, DiagnosticStage.AWAITING_CONFIRMATION,
+                DiagnosticCode.NONE, if (view.busy) DiagnosticFlag.YES else DiagnosticFlag.NO)
+        }
         clearResults()
         if (state === Core.State.RestartRequired) query.text.clear()
         val editing = state is Core.State.Draft || state is Core.State.Error || state === Core.State.Cancelled || state is Core.State.EmptyResults
@@ -405,12 +416,12 @@ internal class WebSearchPanel(
         query.isEnabled = !view.busy
         status.text = when (state) {
             is Core.State.Draft -> if (view.busy) activity.getString(R.string.web_loading) else ""
-            is Core.State.Review -> activity.getString(R.string.web_provider_consent)
+            is Core.State.Review -> activity.getString(if (provider == WebSearchProvider.MWMBL) R.string.web_mwmbl_consent else R.string.web_provider_consent)
             is Core.State.Searching -> activity.getString(R.string.web_searching)
             is Core.State.Stopping -> activity.getString(R.string.web_stopping)
             Core.State.Cancelled -> activity.getString(R.string.web_cancelled)
             Core.State.RestartRequired -> activity.getString(R.string.web_restart_required)
-            is Core.State.Error -> activity.getString(webErrorResource(state.code))
+            is Core.State.Error -> activity.getString(if (provider == WebSearchProvider.MWMBL) mwmblErrorResource(state.code) else webErrorResource(state.code))
             is Core.State.EmptyResults -> activity.getString(if (state.reason == Core.EmptyReason.Empty) R.string.web_empty else R.string.web_no_safe)
             is Core.State.Results -> activity.getString(R.string.web_skipped, state.skipped)
         }

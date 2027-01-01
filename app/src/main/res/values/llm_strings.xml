@@ -2,7 +2,7 @@
     <string name="llm_title">Локальный ответ</string>
     <string name="llm_intro">Ответ работает на телефоне. Модель может ошибаться. Вопрос и ответ не сохраняются. Заметки модели недоступны. Голосовой вопрос можно записать в отдельном режиме и проверить перед отправкой.</string>
     <!-- Qwen3-1.7B and SHA-256 are official identifiers, not numeric ranges. -->
-    <string name="llm_model_instruction" tools:ignore="TypographyDashes">Установите Qwen3-1.7B Q4_K_M (1,28 ГБ) из файла. Ссылка, точная версия и SHA-256 указаны в инструкции проекта. Нужен запас места для копии.</string>
+    <string name="llm_model_instruction" tools:ignore="TypographyDashes">Скачайте Qwen3-1.7B Q4_K_M (1,28 ГБ) здесь или выберите готовый файл. Саманта проверит размер и SHA-256. Нужен запас свободного места для установки.</string>
     <string name="llm_install">Выбрать файл модели</string>
     <string name="llm_delete">Удалить модель</string>
     <string name="llm_question_hint">Введите вопрос</string>
@@ -20,4 +20,25 @@
     <string name="llm_installed">Модель установлена.</string>
     <string name="llm_deleted">Модель удалена.</string>
     <string name="llm_invalid">Введите от 1 до 2048 символов, до 8192 байт UTF-8. Служебные маркеры модели запрещены.</string>
+    <string name="llm_model_help">Как получить модель</string>
+    <string name="llm_model_help_open">Открыть загрузку</string>
+    <string name="llm_model_help_close">Закрыть справку</string>
+    <string name="llm_model_help_error">Не удалось открыть ссылку</string>
+    <string name="llm_model_help_details" tools:ignore="TypographyDashes">Qwen3-1.7B Q4_K_M\nЛицензия: Apache-2.0\nВерсия: daeb8e2d528a760970442092f6bf1e55c3b659eb\nРазмер: 1282439264 байта\nSHA-256: d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5\n\nФайл загружается во внешнем браузере только по кнопке «Открыть загрузку». Исходный файл и приватная копия требуют примерно 2,57 ГБ плюс запас приложения. После успешной установки исходный файл можно удалить вручную. Справка не удаляет модель и заметки.\n\nВернитесь в Саманту, нажмите «Выбрать файл модели» и выберите скачанный файл. Саманта проверит размер и SHA-256. Открытие браузера не означает успешную загрузку, установку или готовность ответа.\n\nОфициальная ссылка:\n%1$s</string>
+    <string name="llm_download">Скачать модель · 1,28 ГБ</string>
+    <string name="llm_download_details">Модель бесплатна. Оператор может брать плату за трафик. Размер: 1282439264 байта. Оставьте экран загрузки открытым. Уход с экрана отменит загрузку. Голос и ответы включаются отдельно после установки.</string>
+    <string name="llm_download_space">Свободно: %1$d байт. Нужен размер модели плюс 1048576 байт запаса.</string>
+    <string name="llm_download_space_unknown">Не удалось проверить свободное место.</string>
+    <string name="llm_download_metered">Эта сеть может быть платной. Скачать 1282439264 байта? Стоимость трафика зависит от оператора. Согласие действует только для этой попытки.</string>
+    <string name="llm_download_confirm">Разрешить трафик и скачать</string>
+    <string name="llm_download_decline">Отмена</string>
+    <string name="llm_download_cancel">Отменить загрузку</string>
+    <string name="llm_download_connecting">Подключение…</string>
+    <string name="llm_download_receiving">Получено %1$d из %2$d байт</string>
+    <string name="llm_download_verifying">Проверка модели…</string>
+    <string name="llm_download_offline">Нет доступной сети. Подключитесь к интернету и повторите загрузку.</string>
+    <string name="llm_download_metered_changed">Сеть стала платной. Загрузка отменена. Для новой попытки подтвердите трафик.</string>
+    <string name="llm_download_storage">Недостаточно места или хранилище недоступно. Освободите место и повторите загрузку.</string>
+    <string name="llm_download_deadline">Время загрузки истекло. После остановки можно начать новую попытку.</string>
+    <string name="llm_download_error">Не удалось скачать или проверить модель. После остановки повторите попытку или выберите файл модели.</string>
 </resources>

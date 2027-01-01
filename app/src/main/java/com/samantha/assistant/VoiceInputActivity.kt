@@ -5,8 +5,6 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -25,8 +23,10 @@ import com.samantha.core.DictationPhase
 import com.samantha.core.DictationProposal
 import com.samantha.core.DictationSession
 import com.samantha.core.StopCause
+import com.samantha.core.WakeInvocationPolicy
 
 class VoiceInputActivity : Activity() {
+    private enum class CaptureOrigin { MANUAL, AUTHORIZED_WAKE }
     private val handler = Handler(Looper.getMainLooper())
     private val webBack = OnBackInvokedCallback { onBackPressed() }
     @Volatile private var active = false
@@ -35,6 +35,10 @@ class VoiceInputActivity : Activity() {
     private var questionActions: VoiceQuestionActions? = null
     private var questionMode = false
     private var resumed = false
+    private var observedPermissions: Array<DiagnosticFlag>? = null
+    private var lastDiagnosticContext: DeviceDiagnosticEvent.Context? = null
+    private var lastDiagnosticGate: DeviceDiagnosticEvent.Gate? = null
+    private var lastDiagnosticStage: DeviceDiagnosticEvent.Stage? = null
     private var webPresented = false
     private var actionsGeneration = Any()
     private lateinit var heading: TextView
@@ -42,10 +46,28 @@ class VoiceInputActivity : Activity() {
     private lateinit var routeMemory: Button
     private lateinit var routeQuestion: Button
     private lateinit var routeStatus: TextView
+    private lateinit var serviceMemoryLayout: LinearLayout
     private lateinit var actionsContainer: LinearLayout
     private val traceContext = VoiceAdmissionTrace.capture()
     private val traceHost: Int? = traceContext?.let { System.identityHashCode(this) }
-    private var available = emptyList<AudioDeviceInfo>()
+    private var available = emptyList<VoiceDeviceFact>()
+    internal var deviceCatalogFactory: (VoiceInputActivity) -> VoiceDeviceCatalog = {
+        AndroidVoiceDeviceCatalog(it, handler)
+    }
+    private val deviceCatalog by lazy { deviceCatalogFactory(this) }
+    private var deviceAdapter: ArrayAdapter<String>? = null
+    private var selectedDevice: VoiceDeviceFact? = null
+    private var selectionRevoked = false
+    private var selectionDepth = 0
+    private var catalogGeneration: Any? = null
+    private var catalogListener: (() -> Unit)? = null
+    private var observedCatalog: VoiceDeviceCatalog? = null
+    private var catalogReadUnavailable = false
+    private var catalogEventsUnavailable = false
+    private var firstCatalogReadFailure: RuntimeException? = null
+    private var firstCatalogRegistrationFailure: RuntimeException? = null
+    private var firstCatalogUnregisterFailure: RuntimeException? = null
+    private lateinit var catalogHint: TextView
     private lateinit var devices: Spinner
     private lateinit var status: TextView
     private lateinit var transcript: TextView
@@ -58,7 +80,7 @@ class VoiceInputActivity : Activity() {
     internal var searchCoordinatorFactory: () -> WebSearchCoordinator = { WebSearchCoordinator.get(applicationContext) }
     @Volatile internal var speechFactory: () -> SpeechDriver = { AndroidSpeechDriver(applicationContext, AudioRuntime.handler) }
     @Volatile internal var speechHeadsetReader: () -> Int? = {
-        available.getOrNull(devices.selectedItemPosition)?.id
+        selectedDevice?.takeIf { selected -> available.any { sameDevice(it, selected) } }?.id
     }
     private val permissions = arrayOf(Manifest.permission.RECORD_AUDIO,
         Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
@@ -67,6 +89,14 @@ class VoiceInputActivity : Activity() {
             if (!active) return
             val accessUnlocked = unlocked()
             val accessPermissions = if (accessUnlocked) hasPermissions() else null
+            diagnosticObservation {
+                val observed = if (accessPermissions != null) observedPermissions else null
+                recordDiagnostic(DeviceDiagnosticEvent.Context(
+                    observed?.get(0) ?: DiagnosticFlag.UNKNOWN,
+                    observed?.get(1) ?: DiagnosticFlag.UNKNOWN,
+                    observed?.get(2) ?: DiagnosticFlag.UNKNOWN,
+                    if (accessUnlocked) DiagnosticFlag.NO else DiagnosticFlag.YES))
+            }
             if (!accessUnlocked || accessPermissions == false) {
                 cancelAndClear(VoiceAdmissionReason.AUTHORIZATION, accessPermissions, accessUnlocked)
             }
@@ -83,29 +113,7 @@ class VoiceInputActivity : Activity() {
                 memoryActions?.clear()
                 questionActions?.clear()
             }
-            start.isEnabled = hasPermissions() && unlocked() && available.isNotEmpty() &&
-                !AudioDiagnosticService.snapshot.running && !DictationCoordinator.isBusy() &&
-                !VoiceMemoryActions.isWorkerBusy() && !AudioRuntime.isBusy() && !InferenceRuntime.isBusy() && searchSettled()
-            devices.isEnabled = !DictationCoordinator.isBusy() && !AudioRuntime.isBusy()
-            finish.isEnabled = phase == DictationPhase.CAPTURING
-            cancel.isEnabled = current != null
-            status.setText(when {
-                InferenceRuntime.isQuarantined() -> R.string.inference_cleanup_error
-                AudioRuntime.ownership.snapshot.quarantined -> R.string.speech_cleanup_error
-                !unlocked() -> R.string.voice_locked
-                !hasPermissions() -> R.string.permissions_required
-                current == null && (DictationCoordinator.isBusy() || AudioRuntime.isBusy() || InferenceRuntime.isBusy()) -> R.string.voice_busy
-                current == null && available.isEmpty() -> R.string.voice_no_headset
-                current == null -> R.string.voice_ready
-                phase == DictationPhase.CONNECTING -> R.string.voice_connecting
-                phase == DictationPhase.CAPTURING -> R.string.voice_speak
-                phase == DictationPhase.WAITING_FOR_RELEASE -> R.string.voice_releasing
-                phase == DictationPhase.DECODING -> R.string.voice_decoding
-                phase == DictationPhase.COMPLETED -> if (current.snapshot.stopCause == StopCause.LIMIT)
-                    R.string.voice_review_limit else R.string.voice_review
-                phase == DictationPhase.CANCELLED -> R.string.voice_cancelled
-                else -> voiceError(current.snapshot.error)
-            })
+            renderCaptureControls()
             memoryActions?.refreshSpeechControls()
             questionActions?.refresh()
             renderRouteAvailability()
@@ -143,7 +151,22 @@ class VoiceInputActivity : Activity() {
         layout.addView(routeStatus)
         status = UiStyle.text(TextView(this).apply { id = R.id.voice_status; isSaveEnabled = false }, 14f, Palette.MUTED)
         layout.addView(status)
+        layout.addView(UiStyle.text(TextView(this).apply { setText(R.string.voice_capture_headsets) }, 18f))
+        catalogHint = UiStyle.text(TextView(this).apply {
+            isSaveEnabled = false
+            setText(R.string.voice_headset_hint)
+        }, 14f, Palette.MUTED)
+        layout.addView(catalogHint)
         devices = object : Spinner(this) {
+            override fun setSelection(position: Int) {
+                chooseCaptureSelection(position)
+                super.setSelection(position)
+            }
+            override fun setSelection(position: Int, animate: Boolean) {
+                chooseCaptureSelection(position)
+                super.setSelection(position)
+                super.setSelection(position, animate)
+            }
             override fun performClick(): Boolean =
                 if (FullSpeechConfirmation.blocksUserActions(this@VoiceInputActivity)) false else super.performClick()
         }.apply {
@@ -196,6 +219,8 @@ class VoiceInputActivity : Activity() {
         }
         layout.addView(actionsContainer)
         installSelectedActions()
+        serviceMemoryLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isSaveEnabled = false }
+        layout.addView(serviceMemoryLayout)
         UiStyle.install(this, layout)
     }
 
@@ -286,22 +311,44 @@ class VoiceInputActivity : Activity() {
     }
 
     private fun begin() {
+        val selected = selectedDevice ?: return
+        beginCapture { selectedDevice?.takeIf { sameDevice(it, selected) }?.id }
+    }
+
+    internal fun beginFromWake(invocation: WakeInvocationPolicy.Invocation) {
+        (application as SamanthaApplication).wakeCoordinator.invocationBridge.authorizeBegin(invocation, this) { selection ->
+            beginCapture(CaptureOrigin.AUTHORIZED_WAKE) { selection.output.id }
+        }
+    }
+
+    private fun beginCapture(origin: CaptureOrigin = CaptureOrigin.MANUAL, selectedOutputId: () -> Int?) {
         memoryActions?.clearSearch()
-        if (!searchSettled()) return
-        if (!active || !hasPermissions() || !unlocked() || AudioDiagnosticService.snapshot.running ||
-            VoiceMemoryActions.isWorkerBusy() || AudioRuntime.isBusy() || InferenceRuntime.isBusy()) return
-        val selected = available.getOrNull(devices.selectedItemPosition) ?: return
+        if (!active) return
+        if (origin == CaptureOrigin.MANUAL) refreshDevices()
+        val outputId = selectedOutputId() ?: return
+        val blocker = captureBlocker(outputId, origin)
+        diagnosticObservation { recordCaptureState(session?.snapshot?.phase, blocker) }
+        if (blocker != null) return
         cancelAndClear(VoiceAdmissionReason.BEGIN_CAPTURE)
         val next = DictationCoordinator.reserve(observation = traceContext, traceHost = traceHost) { owner, proposal -> showProposal(owner, proposal) } ?: return
         bindSession(next)
+        diagnosticObservation { recordCaptureState(next.snapshot.phase, null) }
         try {
             startForegroundService(Intent(this, AudioDiagnosticService::class.java)
-                .putExtra(AudioDiagnosticService.DEVICE_ID, selected.id)
+                .putExtra(AudioDiagnosticService.DEVICE_ID, outputId)
                 .putExtra(AudioDiagnosticService.DICTATION_TOKEN, next.token))
         } catch (_: IllegalStateException) {
+            diagnosticObservation {
+                recordDiagnostic(DeviceDiagnosticEvent.Stage(DiagnosticArea.CAPTURE, DiagnosticStage.FAILED,
+                    DiagnosticCode.REQUEST_REJECTED, DiagnosticFlag.UNKNOWN))
+            }
             next.fail(next.token, DictationError.CAPTURE_ERROR)
             DictationCoordinator.discard(next)
         } catch (_: SecurityException) {
+            diagnosticObservation {
+                recordDiagnostic(DeviceDiagnosticEvent.Stage(DiagnosticArea.CAPTURE, DiagnosticStage.FAILED,
+                    DiagnosticCode.SECURITY_ERROR, DiagnosticFlag.UNKNOWN))
+            }
             next.fail(next.token, DictationError.CAPTURE_ERROR)
             DictationCoordinator.discard(next)
         }
@@ -364,14 +411,218 @@ class VoiceInputActivity : Activity() {
         webPresented = false
     }
 
-    private fun hasPermissions() = permissions.all { permissionReader(it) == PackageManager.PERMISSION_GRANTED }
+    private fun hasPermissions(): Boolean {
+        var observed: Array<DiagnosticFlag>? = null
+        diagnosticObservation {
+            observed = arrayOf(DiagnosticFlag.UNKNOWN, DiagnosticFlag.UNKNOWN, DiagnosticFlag.UNKNOWN)
+        }
+        var index = 0
+        // Preserve the original all() short circuit and platform-read order.
+        val allowed = permissions.all { permission ->
+            val granted = permissionReader(permission) == PackageManager.PERMISSION_GRANTED
+            diagnosticObservation { observed?.set(index, if (granted) DiagnosticFlag.YES else DiagnosticFlag.NO) }
+            index++
+            granted
+        }
+        observedPermissions = observed
+        return allowed
+    }
+
+    /** Optional observation must never initialize diagnostics or change a product outcome. */
+    private fun recordDiagnostic(event: DeviceDiagnosticEvent) {
+        try {
+            val sink = (application as? SamanthaApplication)?.activeDeviceDiagnosticSink()
+            if (sink == null) {
+                lastDiagnosticContext = null
+                lastDiagnosticGate = null
+                lastDiagnosticStage = null
+                return
+            }
+            val unchanged = when (event) {
+                is DeviceDiagnosticEvent.Context -> event == lastDiagnosticContext
+                is DeviceDiagnosticEvent.Gate -> event == lastDiagnosticGate
+                is DeviceDiagnosticEvent.Stage -> event == lastDiagnosticStage
+                else -> false
+            }
+            if (unchanged) return
+            sink.record(event)
+            when (event) {
+                is DeviceDiagnosticEvent.Context -> lastDiagnosticContext = event
+                is DeviceDiagnosticEvent.Gate -> lastDiagnosticGate = event
+                is DeviceDiagnosticEvent.Stage -> lastDiagnosticStage = event
+                else -> Unit
+            }
+        } catch (_: Throwable) { /* Observation cannot replace capture behavior or its original failure. */ }
+    }
+
+    private inline fun diagnosticObservation(block: () -> Unit) {
+        try { block() } catch (_: Throwable) { /* Optional observation cannot interrupt mandatory cleanup. */ }
+    }
+
+    private fun recordCaptureState(phase: DictationPhase?, blocker: Int?) = diagnosticObservation {
+        val gate = when (blocker) {
+            R.string.inference_cleanup_error -> DiagnosticGate.INFERENCE_CLEAN
+            R.string.speech_cleanup_error -> DiagnosticGate.AUDIO_CLEAN
+            R.string.voice_route_inactive -> DiagnosticGate.LIFECYCLE
+            R.string.voice_locked -> DiagnosticGate.UNLOCKED
+            R.string.permissions_required -> DiagnosticGate.PERMISSIONS
+            R.string.voice_route_confirmation -> DiagnosticGate.CONFIRMATION_CLEAR
+            R.string.voice_capture_running -> DiagnosticGate.DIAGNOSTIC_IDLE
+            R.string.voice_memory_busy -> DiagnosticGate.MEMORY_IDLE
+            R.string.voice_search_busy -> DiagnosticGate.SEARCH_SETTLED
+            R.string.voice_no_headset, R.string.voice_choose_headset -> DiagnosticGate.SELECTED_ROUTE
+            else -> null
+        }
+        if (gate != null) recordDiagnostic(DeviceDiagnosticEvent.Gate(
+            DiagnosticArea.CAPTURE, gate, DiagnosticFlag.NO))
+        val stage = when (phase) {
+            DictationPhase.CONNECTING -> DiagnosticStage.CONNECTING
+            DictationPhase.CAPTURING -> DiagnosticStage.CAPTURING
+            DictationPhase.WAITING_FOR_RELEASE -> DiagnosticStage.RELEASING
+            DictationPhase.DECODING -> DiagnosticStage.DECODING
+            DictationPhase.COMPLETED -> DiagnosticStage.AWAITING_CONFIRMATION
+            DictationPhase.CANCELLED -> DiagnosticStage.CANCELLED
+            DictationPhase.FAILED -> DiagnosticStage.FAILED
+            else -> DiagnosticStage.IDLE
+        }
+        val code = when (blocker) {
+            R.string.inference_cleanup_error, R.string.speech_cleanup_error -> DiagnosticCode.QUARANTINED
+            R.string.voice_locked -> DiagnosticCode.LOCKED
+            R.string.permissions_required -> DiagnosticCode.ACCESS_DENIED
+            R.string.voice_no_headset -> DiagnosticCode.NO_DEVICE
+            R.string.voice_choose_headset -> DiagnosticCode.ROUTE_REJECTED
+            R.string.voice_catalog_unavailable -> DiagnosticCode.PROVIDER_UNAVAILABLE
+            R.string.voice_capture_running, R.string.voice_busy, R.string.voice_memory_busy,
+            R.string.voice_search_busy, R.string.voice_route_confirmation -> DiagnosticCode.BUSY
+            R.string.voice_route_inactive -> DiagnosticCode.REQUEST_REJECTED
+            else -> if (phase == null) DiagnosticCode.READY else DiagnosticCode.NONE
+        }
+        val busy = when (phase) {
+            DictationPhase.CONNECTING, DictationPhase.CAPTURING,
+            DictationPhase.WAITING_FOR_RELEASE, DictationPhase.DECODING -> DiagnosticFlag.YES
+            else -> if (blocker == null) DiagnosticFlag.NO else DiagnosticFlag.UNKNOWN
+        }
+        recordDiagnostic(DeviceDiagnosticEvent.Stage(DiagnosticArea.CAPTURE, stage, code, busy))
+    }
     private fun unlocked() = !getSystemService(KeyguardManager::class.java).isDeviceLocked
 
     private fun refreshDevices() {
-        available = if (hasPermissions()) getSystemService(AudioManager::class.java)
-            .availableCommunicationDevices.filter(::isHeadset) else emptyList()
-        devices.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
-            available.map { getString(R.string.device_label, it.productName, it.id) })
+        val previous = selectedDevice
+        try {
+            available = if (hasPermissions()) deviceCatalog.snapshot().filter { it.isCaptureCandidate() } else emptyList()
+            catalogReadUnavailable = false
+        } catch (failure: RuntimeException) {
+            if (firstCatalogReadFailure == null) firstCatalogReadFailure = failure
+            catalogReadUnavailable = true
+            available = emptyList()
+        }
+        val retained = previous?.let { old -> available.firstOrNull { sameDevice(it, old) } }
+        if (previous != null && retained == null) selectionRevoked = true
+        selectedDevice = retained ?: if (previous == null && !selectionRevoked) available.firstOrNull() else null
+        val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
+            available.map { it.displayLabel(this) })
+        selectionDepth++
+        try {
+            deviceAdapter = adapter
+            devices.adapter = adapter
+            devices.setSelection(selectedDevice?.let { selected -> available.indexOfFirst { sameDevice(it, selected) } } ?: -1)
+        } finally { selectionDepth-- }
+        catalogHint.setText(when {
+            catalogEventsUnavailable -> R.string.voice_catalog_events_unavailable
+            selectionRevoked && selectedDevice == null && available.isNotEmpty() -> R.string.voice_choose_headset
+            else -> R.string.voice_headset_hint
+        })
+        questionActions?.fullSpeechControls?.reloadHeadsets()
+        renderCaptureControls()
+    }
+
+    private fun sameDevice(first: VoiceDeviceFact, second: VoiceDeviceFact): Boolean =
+        first.id == second.id && first.type == second.type && first.isSink == second.isSink
+
+    private fun chooseCaptureSelection(position: Int) {
+        if (selectionDepth != 0 || !::devices.isInitialized || !active || !hasPermissions() || !unlocked() ||
+            FullSpeechConfirmation.blocksUserActions(this) || DictationCoordinator.isBusy() || AudioRuntime.isBusy() ||
+            devices.adapter !== deviceAdapter) return
+        selectedDevice = available.getOrNull(position)
+        selectionRevoked = selectedDevice == null
+        if (::start.isInitialized) renderCaptureControls()
+    }
+
+    /** One evaluation supplies both the Start state and its idle explanation; click evaluates it again. */
+    private fun captureBlocker(outputId: Int? = selectedDevice?.id, origin: CaptureOrigin = CaptureOrigin.MANUAL): Int? = when {
+        InferenceRuntime.isQuarantined() -> R.string.inference_cleanup_error
+        AudioRuntime.ownership.snapshot.quarantined -> R.string.speech_cleanup_error
+        !active -> R.string.voice_route_inactive
+        !unlocked() -> R.string.voice_locked
+        !hasPermissions() -> R.string.permissions_required
+        FullSpeechConfirmation.blocksUserActions(this) -> R.string.voice_route_confirmation
+        AudioDiagnosticService.snapshot.running -> R.string.voice_capture_running
+        DictationCoordinator.isBusy() || AudioRuntime.isBusy() || InferenceRuntime.isBusy() -> R.string.voice_busy
+        VoiceMemoryActions.isWorkerBusy() -> R.string.voice_memory_busy
+        !searchSettled() -> R.string.voice_search_busy
+        // The private wake bridge already supplied its current selection; the real backend revalidates it.
+        origin == CaptureOrigin.AUTHORIZED_WAKE -> null
+        catalogReadUnavailable -> R.string.voice_catalog_unavailable
+        available.isEmpty() -> R.string.voice_no_headset
+        outputId == null || available.none { it.id == outputId } -> R.string.voice_choose_headset
+        else -> null
+    }
+
+    private fun renderCaptureControls() {
+        val current = session
+        val phase = current?.snapshot?.phase
+        val blocker = captureBlocker()
+        recordCaptureState(phase, blocker)
+        start.isEnabled = blocker == null
+        devices.isEnabled = !DictationCoordinator.isBusy() && !AudioRuntime.isBusy()
+        finish.isEnabled = phase == DictationPhase.CAPTURING
+        cancel.isEnabled = current != null
+        status.setText(when {
+            blocker != null && blocker in setOf(R.string.inference_cleanup_error, R.string.speech_cleanup_error,
+                R.string.voice_locked, R.string.permissions_required) -> checkNotNull(blocker)
+            current == null -> blocker ?: R.string.voice_ready
+            phase == DictationPhase.CONNECTING -> R.string.voice_connecting
+            phase == DictationPhase.CAPTURING -> R.string.voice_speak
+            phase == DictationPhase.WAITING_FOR_RELEASE -> R.string.voice_releasing
+            phase == DictationPhase.DECODING -> R.string.voice_decoding
+            phase == DictationPhase.COMPLETED -> blocker ?: if (current.snapshot.stopCause == StopCause.LIMIT)
+                R.string.voice_review_limit else R.string.voice_review
+            phase == DictationPhase.CANCELLED -> blocker ?: R.string.voice_cancelled
+            else -> voiceError(current.snapshot.error)
+        })
+    }
+
+    private fun observeDeviceCatalog() {
+        val generation = Any()
+        catalogGeneration = generation
+        val listener: () -> Unit = {
+            if (active && catalogGeneration === generation) refreshDevices()
+        }
+        catalogListener = listener
+        catalogEventsUnavailable = false
+        try {
+            val catalog = deviceCatalog
+            observedCatalog = catalog
+            catalog.register(listener)
+        }
+        catch (failure: RuntimeException) {
+            if (firstCatalogRegistrationFailure == null) firstCatalogRegistrationFailure = failure
+            catalogEventsUnavailable = true
+            catalogGeneration = null
+            // Keep the attempted callback identity until onStop, including partial registration.
+        }
+    }
+
+    private fun stopObservingDeviceCatalog() {
+        catalogGeneration = null
+        val listener = catalogListener
+        catalogListener = null
+        val catalog = observedCatalog
+        observedCatalog = null
+        if (listener != null && catalog != null) try { catalog.unregister(listener) }
+        catch (failure: RuntimeException) {
+            if (firstCatalogUnregisterFailure == null) firstCatalogUnregisterFailure = failure
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -382,19 +633,48 @@ class VoiceInputActivity : Activity() {
     override fun onStart() {
         super.onStart()
         active = true
+        // Settings may have replaced the recording session while this Activity was stopped.
+        lastDiagnosticContext = null
+        lastDiagnosticGate = null
+        lastDiagnosticStage = null
+        observeDeviceCatalog()
         questionActions?.start()
         refreshDevices()
         handler.post(update)
     }
 
-    override fun onResume() { super.onResume(); resumed = true; questionActions?.onResume(); memoryActions?.onResume() }
+    private fun acknowledgeWakeTarget() {
+        val lookup = intent.getLongExtra("com.samantha.assistant.wake.LOOKUP_ID", -1)
+        if (lookup > 0 && resumed && hasWindowFocus()) {
+            (application as SamanthaApplication).wakeCoordinator.invocationBridge.targetResumed(lookup, this)
+        }
+    }
+
+    private fun retireWakeTarget() {
+        if (intent.getLongExtra("com.samantha.assistant.wake.LOOKUP_ID", -1) > 0) {
+            (application as SamanthaApplication).wakeCoordinator.invocationBridge.targetLost(this)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        (application as SamanthaApplication).attachServiceMemoryUi(this, serviceMemoryLayout)
+        questionActions?.onResume()
+        memoryActions?.onResume()
+        refreshDevices()
+        acknowledgeWakeTarget()
+    }
     override fun onPause() {
+        (application as SamanthaApplication).detachServiceMemoryUi(this)
+        retireWakeTarget()
         resumed = false
         if (webPresented) { transcript.text = ""; intentLabel.text = ""; webPresented = false }
         memoryActions?.onPause(); questionActions?.onPause(); super.onPause()
     }
     override fun onStop() {
         active = false
+        stopObservingDeviceCatalog()
         handler.removeCallbacks(update)
         cancelAndClear(VoiceAdmissionReason.ACTIVITY_STOP)
         questionActions?.stop()
@@ -403,6 +683,8 @@ class VoiceInputActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) acknowledgeWakeTarget() else retireWakeTarget()
+        (application as SamanthaApplication).serviceMemoryFocus(this, hasFocus)
         questionActions?.onFocusChanged(hasFocus)
         memoryActions?.onFocusChanged(hasFocus)
         if (!hasFocus && webPresented) { transcript.text = ""; intentLabel.text = ""; webPresented = false }
@@ -412,6 +694,7 @@ class VoiceInputActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (FullSpeechConfirmation.blocksUserActions(this)) return
+        if ((application as SamanthaApplication).serviceMemoryBack(this)) return
         if (memoryActions?.searchBack() == true) return
         super.onBackPressed()
     }

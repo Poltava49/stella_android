@@ -34,7 +34,7 @@
     <string name="voice_finish">Готово — распознать</string>
     <string name="voice_locked">Разблокируйте телефон для голосового ввода.</string>
     <string name="voice_busy">Аудиосессия или распознавание ещё заняты.</string>
-    <string name="voice_no_headset">Подключите гарнитуру. Запись остановлена.</string>
+    <string name="voice_no_headset">Гарнитура для записи не найдена. Нажмите «Обновить» и проверьте подключение для звонков в настройках Bluetooth.</string>
     <string name="voice_ready">Можно начать фразу. Запись остановлена.</string>
     <string name="voice_connecting">Подключение микрофона гарнитуры…</string>
     <string name="voice_speak">Говорите. Микрофон гарнитуры активен.</string>
@@ -94,4 +94,9 @@
     <string name="web_summary_generation_limit">Модель не завершила ответ в пределах лимита.</string>
     <string name="web_summary_resource_limit">Модели не хватило ресурсов для этих фрагментов.</string>
     <string name="web_summary_engine_error">Не удалось составить сводку.</string>
+    <string name="service_voice_mode">Голосовой поиск в сервисе</string>
+    <string name="service_voice_start">Включить голосовой поиск</string>
+    <string name="service_voice_stop">Остановить голосовой поиск</string>
+    <string name="service_voice_consent_title">Один цикл голосового поиска</string>
+    <string name="service_voice_consent">Саманта будет ждать голосовой вызов и запишет команду через выбранную гарнитуру, в том числе при заблокированном экране. Голос не подтверждает личность. Скажите «повтори запрос», чтобы прослушать запрос, «отправить поиск» для отправки и «озвучь результат» для чтения ответа. Эти подтверждения раздельные. Озвучивание идёт в выбранную гарнитуру. Ожидание вызова — до 10 минут. Команда — до 20 секунд, подтверждение — до 5 секунд. Один цикл ограничен 15 минутами и не включается повторно. Нажмите «Остановить голосовой поиск» для отмены.</string>
 </resources>

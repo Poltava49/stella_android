@@ -1,5 +1,5 @@
 .PHONY: setup format check process-check
-PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_llm_assets.py test_h2_budget_author.py test_h2_budget_independent.py tests/quality/h2_budget_independent
+PYTHON_FILES := checks.py test_checks.py tools test_process*.py test_prepare_asr_assets.py test_prepare_asr_fixture.py test_prepare_llm_assets.py test_prepare_tinyasr_assets.py test_verify_tinyasr_inputs_independent.py test_h2_budget_author.py test_h2_budget_independent.py tests/quality/h2_budget_independent
 
 setup:
 	uv sync --locked
@@ -20,7 +20,7 @@ check: setup
 
 process-check:
 	.venv/bin/python -m tools.process.project --repo .
-	.venv/bin/coverage run --branch --source=checks,tools.process,tools.prepare_asr_assets,tools.prepare_llm_assets -m unittest discover -v
+	.venv/bin/coverage run --branch --source=checks,tools.process,tools.prepare_asr_assets,tools.prepare_asr_fixture,tools.prepare_llm_assets,tools.prepare_tinyasr_assets,tools.verify_tinyasr_inputs -m unittest discover -v
 
 .PHONY: android-check
 android-check:

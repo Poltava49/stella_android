@@ -15,9 +15,6 @@ import com.samantha.core.MemoryCommandSession
 import com.samantha.core.MemoryError
 import com.samantha.core.SpeechMessage
 import java.util.UUID
-import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** Per-screen review; only the explicit button can claim a bounded process-wide job. */
 internal class VoiceMemoryActions(
@@ -151,34 +148,20 @@ internal class VoiceMemoryActions(
         val source = owner ?: return
         val next = command ?: return
         if (!authorized(source)) return clear()
-        if (!busy.compareAndSet(false, true)) {
-            status.setText(R.string.voice_command_busy)
-            return
-        }
-        if (!next.request()) {
-            busy.set(false)
-            return
-        }
         confirm.isEnabled = false
         status.setText(R.string.memory_busy)
-        try {
-            worker.execute {
-                val outcome = try {
-                    next.run { authorized(source) }
-                } finally {
-                    busy.set(false)
-                }
+        var outcome: MemoryCommandResult? = null
+        if (!MemoryCommandWorker.enqueueIfIdle(Runnable {
+                if (next.request()) outcome = next.run { authorized(source) }
+            }, {
                 activity.runOnUiThread {
-                    if (command !== next) return@runOnUiThread
-                    if (!authorized(source) || !next.canPresent()) return@runOnUiThread clear()
-                    render(outcome)
+                    if (command === next) {
+                        if (authorized(source) && next.canPresent()) render(outcome) else clear()
+                    }
                 }
-            }
-        } catch (_: RejectedExecutionException) {
-            busy.set(false)
-            next.cancel()
-            confirm.visibility = View.GONE
-            status.setText(R.string.memory_storage_error)
+            })) {
+            confirm.isEnabled = true
+            status.setText(R.string.voice_command_busy)
         }
     }
 
@@ -229,8 +212,6 @@ internal class VoiceMemoryActions(
 
     companion object {
         // Busy covers both queued and running work and survives destruction of its UI owner.
-        private val busy = AtomicBoolean()
-        private val worker = Executors.newSingleThreadExecutor()
-        fun isWorkerBusy(): Boolean = busy.get()
+        fun isWorkerBusy(): Boolean = MemoryCommandWorker.isBusy()
     }
 }

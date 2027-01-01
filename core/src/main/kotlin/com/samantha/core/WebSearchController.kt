@@ -3,7 +3,10 @@ package com.samantha.core
 import java.util.Collections
 
 /** Caller-serialized policy; supplied lifecycle/cleanup facts are not platform capabilities. */
-class WebSearchController(private val clock: () -> Long) {
+class WebSearchController(private val clock: () -> Long, private val inputResultLimit: Int) {
+    constructor(clock: () -> Long) : this(clock, 20)
+
+    init { require(inputResultLimit == 20 || inputResultLimit == 100) }
     class Owner internal constructor()
     class ReviewToken internal constructor()
     class Request internal constructor(val query: WebSearchQuery, val generation: Long, val credentialRevision: Long) {
@@ -114,7 +117,7 @@ class WebSearchController(private val clock: () -> Long) {
         is Outcome.Failure -> State.Error(if (outcome.code in transportCodes) outcome.code else Code.InvalidResponse)
         is Outcome.Success -> {
             val items = outcome.items
-            if (items.size !in 1..5 || outcome.skipped !in 0..20 || items.size + outcome.skipped > 20 ||
+            if (items.size !in 1..5 || outcome.skipped !in 0..inputResultLimit || items.size + outcome.skipped > inputResultLimit ||
                 items.map { it.url }.toSet().size != items.size || items.any { WebSearchResult.validate(it.title, it.url, it.description)?.url != it.url }) State.Error(Code.InvalidResponse)
             else State.Results(frozen(items), outcome.skipped)
         }

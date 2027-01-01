@@ -18,11 +18,17 @@ internal class SourceAuthorityException(val reason: SourceAuthorityFailure) : Il
     override fun toString() = "SourceAuthorityException(${reason.name})"
 }
 
+internal fun interface SearchCommitHook {
+    fun beforeFirstDispatch(request: Core.Request): Boolean
+}
+
 /** Main owns policy; only observed termination of both IO owners releases the barrier. */
 internal class WebSearchCoordinator internal constructor(
     private val store: WebSearchCredentialStore,
     private val transport: SearchTransport,
     private val clock: () -> Long = SystemClock::elapsedRealtime,
+    val provider: WebSearchProvider = WebSearchProvider.BRAVE,
+    private val diagnosticSink: () -> DeviceDiagnosticSink? = { null },
 ) {
     class Session internal constructor(internal var listener: ((ViewState) -> Unit)?) {
         internal var owner: Core.Owner? = null
@@ -57,11 +63,30 @@ internal class WebSearchCoordinator internal constructor(
         val revision: Long,
         val onRevoked: () -> Unit,
     )
-    private class Search(val effect: Core.Effect.Start) {
+    private class Search(val effect: Core.Effect.Start, val service: ServiceSearch? = null) {
         val cancellation = SearchCancellation()
         val outcome = AtomicReference<Core.Outcome>()
+        val failure = AtomicReference<Throwable>()
         lateinit var thread: Thread
     }
+    private class ServiceSearch(val session: Session, val owner: Core.Owner,
+        val query: com.samantha.core.WebSearchQuery, val hook: SearchCommitHook) {
+        var work: Search? = null
+        var result: ActualServiceResult? = null
+        var taken = false
+        val dispatched = AtomicBoolean()
+        @Volatile var eligible = true
+    }
+    private class ActualServiceResult(
+        val work: Search,
+        override val session: Session,
+        override val state: Core.State,
+        override val io: ServiceVoiceIoSettlement,
+    ) : WebSearchServiceResult {
+        override val request: Core.Request get() = work.effect.request
+    }
+    private var pendingService: ServiceSearch? = null
+    private val serviceSearches = java.util.IdentityHashMap<Session, ServiceSearch>()
     private class StoreWork(val action: () -> CredentialResult<CredentialStatus>, val secret: CharArray? = null, val mutation: Boolean = false) {
         val result = AtomicReference<CredentialResult<CredentialStatus>>()
         val reconciled = AtomicReference<CredentialStatus>()
@@ -69,7 +94,7 @@ internal class WebSearchCoordinator internal constructor(
         lateinit var thread: Thread
     }
     private val handler = Handler(Looper.getMainLooper())
-    private val core = Core(::policyNow)
+    private val core = Core(::policyNow, if (provider == WebSearchProvider.MWMBL) 100 else 20)
     private var current: Session? = null
     private var search: Search? = null
     private var storeWork: StoreWork? = null
@@ -176,10 +201,15 @@ internal class WebSearchCoordinator internal constructor(
     }
     fun detach(session: Session) {
         entry(allowSourceFault = true)
-        if (current !== session) { session.listener = null; session.owner = null; return }
+        if (current !== session) {
+            session.listener = null; session.owner = null
+            if (serviceSearches[session]?.taken == true) serviceSearches.remove(session)
+            return
+        }
         if (sourceFault) search?.cancellation?.cancel()
         else session.owner?.let { apply(Core.Event.Detach(it)) }
         session.owner = null; session.listener = null; current = null
+        if (serviceSearches[session]?.taken == true) serviceSearches.remove(session)
         publish(); schedulePump()
     }
     private fun owner(session: Session): Core.Owner? =
@@ -190,6 +220,40 @@ internal class WebSearchCoordinator internal constructor(
         entry()
         val token = (core.snapshot.state as? Core.State.Review)?.reviewToken ?: return
         owner(session)?.let { apply(Core.Event.Confirm(it, token)); publish() }
+    }
+    /** The hook is associated before this exact Search can start its worker. */
+    fun confirmService(session: Session, commit: SearchCommitHook): Boolean {
+        entry()
+        if (pendingService != null || busy() || serviceSearches[session]?.taken == false) return false
+        val admittedOwner = owner(session) ?: return false
+        val review = core.snapshot.state as? Core.State.Review ?: return false
+        val binding = ServiceSearch(session, admittedOwner, review.query, commit)
+        serviceSearches[session] = binding
+        pendingService = binding
+        try {
+            apply(Core.Event.Confirm(admittedOwner, review.reviewToken))
+        } finally { pendingService = null }
+        val accepted = binding.work != null
+        if (!accepted) serviceSearches.remove(session)
+        publish()
+        return accepted
+    }
+    /** A retired/foreign session cannot consume another Search's actual IO observation. */
+    fun takeServiceResult(session: Session): WebSearchServiceResult? {
+        entry(allowSourceFault = true)
+        val binding = serviceSearches[session] ?: return null
+        if (binding.session !== session || binding.taken) return null
+        val result = binding.result ?: return null
+        if (binding.work !== result.work || result.session !== session) return null
+        binding.taken = true
+        return result
+    }
+    private fun retainServiceResult(work: Search, state: Core.State, known: Boolean) {
+        val binding = work.service ?: return
+        if (binding.work !== work || binding.result != null || serviceSearches[binding.session] !== binding) return
+        // Called only after both original thread owners are observed terminated.
+        binding.result = ActualServiceResult(work, binding.session, state,
+            if (known) ServiceVoiceIoSettlement.SETTLED else ServiceVoiceIoSettlement.UNKNOWN)
     }
     fun cancel(session: Session) {
         entry(allowSourceFault = true)
@@ -247,6 +311,17 @@ internal class WebSearchCoordinator internal constructor(
         if (credential == null && storeWork == null && search == null && !blocked()) startStore(StoreWork({ store.status() }))
     }
     private fun apply(event: Core.Event): Core.Transition {
+        // Revoke only actual retained service associations before an invalidating policy step.
+        serviceSearches.values.forEach { binding ->
+            val invalid = when (event) {
+                is Core.Event.Attach, is Core.Event.Credentials -> true
+                is Core.Event.Cancel -> event.owner === binding.owner
+                is Core.Event.Detach -> event.owner === binding.owner
+                is Core.Event.Edit -> event.owner === binding.owner && binding.work != null
+                else -> false
+            }
+            if (invalid) binding.eligible = false
+        }
         if (sourceFault) throw SourceAuthorityException(SourceAuthorityFailure.REVOCATION_FAILED)
         if (invalidatesSources(event)) revokeSources()
         val transition = try { core.step(event) } catch (failure: SourceAuthorityException) {
@@ -264,11 +339,26 @@ internal class WebSearchCoordinator internal constructor(
             search?.cancellation?.cancel(); pendingMutation?.secret?.fill('\u0000'); pendingMutation = null
         }
         schedulePump()
+        if (event is Core.Event.Review || event is Core.Event.Confirm || event is Core.Event.Cancel || event is Core.Event.Finished) {
+            recordSearchState(diagnosticSink, transition.snapshot.state, busy())
+        }
+        if (event is Core.Event.Finished) recordSearchDiagnostic(diagnosticSink) {
+            DeviceDiagnosticEvent.Gate(DiagnosticArea.SEARCH, DiagnosticGate.SEARCH_SETTLED,
+                if (!event.cleanupKnown) DiagnosticFlag.NO else if (busy()) DiagnosticFlag.UNKNOWN else DiagnosticFlag.YES)
+        }
         return transition
     }
     private fun startSearch(effect: Core.Effect.Start) {
         if (busy() || blocked()) { sticky = true; return }
-        val work = Search(effect); search = work
+        val pending = pendingService
+        val binding = pending?.takeIf {
+            current === it.session && it.session.owner === it.owner &&
+                effect.request.query === it.query && serviceSearches[it.session] === it
+        }
+        if (pending != null && binding == null) { sticky = true; return }
+        val work = Search(effect, binding)
+        binding?.work = work
+        search = work
         work.thread = Thread({
             try {
                 work.cancellation.throwIfCancelled()
@@ -276,11 +366,11 @@ internal class WebSearchCoordinator internal constructor(
                 else work.outcome.set(transport.execute(effect.request, effect.deadlineElapsedMs, work.cancellation,
                     DispatchGate { request -> recheck(work, request) }))
             } catch (_: SearchCancelled) { work.outcome.set(Core.Outcome.Cancelled)
-            } catch (_: Exception) { work.outcome.set(Core.Outcome.Failure(Core.Code.NetworkError))
-            } catch (_: Throwable) { work.outcome.set(null)
+            } catch (failure: Exception) { work.failure.set(failure); work.outcome.set(Core.Outcome.Failure(Core.Code.NetworkError))
+            } catch (failure: Throwable) { work.failure.set(failure); work.outcome.set(null)
             } finally { work.cancellation.closeResources() }
         }, "samantha-web-search").apply { isDaemon = true }
-        try { work.thread.start() } catch (_: Throwable) { sticky = true; work.cancellation.cancel() }
+        try { work.thread.start() } catch (failure: Throwable) { work.failure.set(failure); sticky = true; work.cancellation.cancel() }
         schedulePump()
     }
     private fun recheck(work: Search, request: Core.Request): Boolean {
@@ -298,7 +388,14 @@ internal class WebSearchCoordinator internal constructor(
         }
         return try {
             val remaining = (work.effect.deadlineElapsedMs - clock()).coerceIn(0, 20000)
-            done.await(remaining, TimeUnit.MILLISECONDS) && allowed.get() && !work.cancellation.isCancelled
+            val checked = done.await(remaining, TimeUnit.MILLISECONDS) && allowed.get() && !work.cancellation.isCancelled
+            if (!checked) false else {
+                val binding = work.service
+                if (binding == null) true
+                else binding.eligible && request === work.effect.request && binding.work === work &&
+                    request.query === binding.query && binding.dispatched.compareAndSet(false, true) &&
+                    binding.hook.beforeFirstDispatch(request) && !work.cancellation.isCancelled
+            }
         } catch (_: InterruptedException) { Thread.currentThread().interrupt(); false }
     }
     private fun startStore(work: StoreWork) {
@@ -327,7 +424,9 @@ internal class WebSearchCoordinator internal constructor(
             // Observe the original owners' real exits; no new policy owner, IO, or retry.
             search?.let { work ->
                 if (work.thread.state === Thread.State.TERMINATED && work.cancellation.cleanupTerminated) {
-                    work.outcome.set(null); search = null
+                    work.outcome.set(null)
+                    retainServiceResult(work, Core.State.RestartRequired, false)
+                    search = null
                 }
             }
             storeWork?.let { work ->
@@ -341,10 +440,13 @@ internal class WebSearchCoordinator internal constructor(
         }
         search?.let { work ->
             if (work.thread.state === Thread.State.TERMINATED && work.cancellation.cleanupTerminated) {
-                search = null
+                if (work.service == null) search = null // Preserve the legacy manual ordering.
                 val outcome = work.outcome.getAndSet(null)
                 apply(Core.Event.Finished(work.effect.request.generation, work.effect.request.credentialRevision,
                     outcome ?: Core.Outcome.Cancelled, outcome != null && !work.cancellation.cleanupFailed))
+                retainServiceResult(work, core.snapshot.state,
+                    outcome != null && !work.cancellation.cleanupFailed && !blocked())
+                if (search === work) search = null
             }
         }
         storeWork?.let { work ->
@@ -421,8 +523,11 @@ internal class WebSearchCoordinator internal constructor(
         @Volatile private var instance: WebSearchCoordinator? = null
         fun get(context: Context): WebSearchCoordinator = instance ?: synchronized(this) {
             instance ?: run {
-                val store = AndroidWebSearchCredentialStore(context.applicationContext)
-                WebSearchCoordinator(store, BraveWebSearchAdapter(store)).also { instance = it }
+                // The immutable anonymous profile never constructs or reads the optional Brave store.
+                val app = context.applicationContext as? SamanthaApplication
+                val diagnostics = { app?.activeDeviceDiagnosticSink() }
+                WebSearchCoordinator(MwmblWebSearchSetup(), MwmblWebSearchAdapter(diagnosticSink = diagnostics),
+                    provider = WebSearchProvider.MWMBL, diagnosticSink = diagnostics).also { instance = it }
             }
         }
     }

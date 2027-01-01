@@ -1,0 +1,17 @@
+<resources>
+    <string name="voice_capture_headsets">Микрофон гарнитуры</string>
+    <string name="voice_headset_hint">Если гарнитуры нет в списке, нажмите «Обновить». Проверьте подключение для звонков в настройках Bluetooth.</string>
+    <string name="voice_choose_headset">Выберите гарнитуру для записи. Прежний выбор больше недоступен.</string>
+    <string name="voice_catalog_unavailable">Не удалось проверить гарнитуры. Проверьте разрешения и нажмите «Обновить».</string>
+    <string name="voice_catalog_events_unavailable">Автообновление гарнитур недоступно. Нажмите «Обновить» перед выбором.</string>
+    <string name="voice_capture_running">Запись ещё работает или освобождает микрофон. Дождитесь остановки.</string>
+    <string name="voice_memory_busy">Предыдущее действие с памятью ещё завершается.</string>
+    <string name="voice_search_busy">Предыдущий поиск ещё завершается или требует перезапуска.</string>
+    <string name="voice_device_unnamed">Гарнитура</string>
+    <string name="voice_device_sco">Bluetooth: звонки</string>
+    <string name="voice_device_ble">Bluetooth LE</string>
+    <string name="voice_device_wired">Проводная</string>
+    <string name="voice_device_usb">USB</string>
+    <string name="voice_device_other">Другой тип</string>
+    <string name="voice_device_label">%1$s · %2$s · %3$d</string>
+</resources>

@@ -9,10 +9,12 @@ import com.samantha.core.DictationError
 import com.samantha.core.DictationSession
 import com.samantha.core.InferenceKind
 import com.samantha.core.LocalAnswerPolicy
+import com.samantha.core.OwnerAllocation
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
@@ -62,7 +64,7 @@ class InferenceAdmissionTest {
     @Test fun existingAudioOwnershipRejectsLlmWithoutAcquiringInferenceLease() {
         val coordinator = coordinator()
         val observer = coordinator.subscribe { _, _ -> }
-        val audioOwner = AudioRuntime.nextOwner()
+        val audioOwner = (AudioRuntime.nextOwner() as? OwnerAllocation.Granted)?.owner ?: error("Unexpected Denied in audio owner test fixture")
         check(AudioRuntime.ownership.acquire(audioOwner, com.samantha.core.AudioKind.DIAGNOSTIC))
         try {
             assertFalse(coordinator.answer(observer, "Привет"))
@@ -125,10 +127,35 @@ class InferenceAdmissionTest {
         val session = reserve()
         val coordinator = coordinator()
         val observer = coordinator.subscribe { _, _ -> }
-        DictationCoordinator.decoder = DictationCoordinator.Decoder { _, _, _ ->
+        DictationCoordinator.decoder = object : DictationCoordinator.Decoder, DictationObservedDecoderFactory {
+            private val invocationOrdinals = AtomicInteger()
+            private val before = CopyOnWriteArrayList<Pair<Int, DictationNativeSnapshot>>()
+            private val after = CopyOnWriteArrayList<Pair<Int, DictationNativeSnapshot>>()
+        override fun recognize(context: android.content.Context, pcm: com.samantha.core.CapturedPcm,
+            cancelled: () -> Boolean): String = run {
             entered.countDown()
             check(release.await(10, TimeUnit.SECONDS))
             "Привет"
+        }
+        override fun create(port: DictationNativeOperationPort): DictationCoordinator.Decoder {
+            val source = this // This exact scoped source-audited body; not an arbitrary delegate.
+            return DictationCoordinator.Decoder { context, pcm, cancelled ->
+                val ordinal = invocationOrdinals.incrementAndGet()
+                before.add(ordinal to port.snapshot())
+                var primary: Throwable? = null
+                try { source.recognize(context, pcm, cancelled) }
+                catch (failure: Throwable) { primary = failure; throw failure }
+                finally {
+                    try { after.add(ordinal to port.snapshot()) }
+                    catch (failure: Throwable) {
+                        val original = primary
+                        if (original == null) throw failure
+                        if (original !== failure) try { original.addSuppressed(failure) }
+                        catch (_: Throwable) { /* Observation must not replace the original body failure. */ }
+                    }
+                }
+            }
+        }
         }
         try {
             assertTrue(DictationCoordinator.captureEnqueued(session, 103))
@@ -330,7 +357,33 @@ class InferenceAdmissionTest {
     @Test fun applicationPressureInvalidatesCompletedReviewWithoutStartingLlm() {
         val ready = CountDownLatch(1)
         val old = DictationCoordinator.decoder
-        DictationCoordinator.decoder = DictationCoordinator.Decoder { _, _, _ -> "Привет" }
+        DictationCoordinator.decoder = object : DictationCoordinator.Decoder, DictationObservedDecoderFactory {
+            private val invocationOrdinals = AtomicInteger()
+            private val before = CopyOnWriteArrayList<Pair<Int, DictationNativeSnapshot>>()
+            private val after = CopyOnWriteArrayList<Pair<Int, DictationNativeSnapshot>>()
+        override fun recognize(context: android.content.Context, pcm: com.samantha.core.CapturedPcm,
+            cancelled: () -> Boolean): String = run { "Привет"
+        }
+        override fun create(port: DictationNativeOperationPort): DictationCoordinator.Decoder {
+            val source = this // This exact scoped source-audited body; not an arbitrary delegate.
+            return DictationCoordinator.Decoder { context, pcm, cancelled ->
+                val ordinal = invocationOrdinals.incrementAndGet()
+                before.add(ordinal to port.snapshot())
+                var primary: Throwable? = null
+                try { source.recognize(context, pcm, cancelled) }
+                catch (failure: Throwable) { primary = failure; throw failure }
+                finally {
+                    try { after.add(ordinal to port.snapshot()) }
+                    catch (failure: Throwable) {
+                        val original = primary
+                        if (original == null) throw failure
+                        if (original !== failure) try { original.addSuppressed(failure) }
+                        catch (_: Throwable) { /* Observation must not replace the original body failure. */ }
+                    }
+                }
+            }
+        }
+        }
         val session = checkNotNull(DictationCoordinator.reserve { _, _ -> ready.countDown() })
         try {
             DictationCoordinator.decode(context, session, pcm(session))

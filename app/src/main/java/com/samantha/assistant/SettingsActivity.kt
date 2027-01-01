@@ -15,6 +15,7 @@ import android.widget.TextView
 
 /** Read-only app summaries. Configuration changes require an explicit system-settings action. */
 class SettingsActivity : Activity() {
+    private lateinit var diagnosticControls: DeviceDiagnosticsControls
     private lateinit var microphone: TextView
     private lateinit var bluetooth: TextView
     private lateinit var notifications: TextView
@@ -54,9 +55,10 @@ class SettingsActivity : Activity() {
         action(voice, R.id.shell_android_settings_button, R.string.shell_android_settings) {
             openSystem(Intent(Settings.ACTION_SETTINGS))
         }
-        val search = card(content, R.string.web_settings_title)
+        val keylessSearch = WebSearchCoordinator.get(this).provider == WebSearchProvider.MWMBL
+        val search = card(content, if (keylessSearch) R.string.web_mwmbl_settings_title else R.string.web_settings_title)
         webStatus = status(search, R.id.web_key_status)
-        action(search, R.id.web_settings_search, R.string.web_settings) {
+        action(search, R.id.web_settings_search, if (keylessSearch) R.string.web_mwmbl_settings else R.string.web_settings) {
             startActivity(Intent(this, WebSearchSettingsActivity::class.java))
         }
         val tools = card(content, R.string.shell_tools_title)
@@ -64,6 +66,7 @@ class SettingsActivity : Activity() {
         action(tools, R.id.shell_diagnostics_button, R.string.shell_diagnostics) {
             startActivity(Intent(this, MainActivity::class.java))
         }
+        diagnosticControls = DeviceDiagnosticsControls(this, tools, savedInstanceState)
         val about = card(content, R.string.shell_design_title)
         about.addView(UiStyle.text(TextView(this).apply { setText(R.string.shell_design_credit) }))
         action(about, R.id.shell_license_button, R.string.shell_license) {
@@ -82,6 +85,16 @@ class SettingsActivity : Activity() {
                 .show()
         }
         UiStyle.install(this, content, Destination.SETTINGS)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        diagnosticControls.saveState(outState)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        diagnosticControls.result(requestCode, resultCode, data)
     }
 
     private fun card(content: LinearLayout, title: Int): LinearLayout {
@@ -136,11 +149,13 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        stopWebStatus = WebSearchCoordinator.get(this).observeStatus { value ->
+        diagnosticControls.resume()
+        val web = WebSearchCoordinator.get(this)
+        stopWebStatus = web.observeStatus { value ->
             webStatus.setText(when {
-                value.error != null -> R.string.web_error_credential_storage_error
+                value.error != null -> if (web.provider == WebSearchProvider.MWMBL) mwmblErrorResource(value.error) else R.string.web_error_credential_storage_error
                 value.busy -> R.string.web_loading
-                value.configured -> R.string.web_configured
+                value.configured -> if (web.provider == WebSearchProvider.MWMBL) R.string.web_mwmbl_configured else R.string.web_configured
                 else -> R.string.web_not_configured
             })
         }
@@ -165,7 +180,13 @@ class SettingsActivity : Activity() {
     override fun onPause() {
         stopWebStatus?.invoke()
         stopWebStatus = null
+        diagnosticControls.pause()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        diagnosticControls.dispose()
+        super.onDestroy()
     }
 
     override fun onStop() {

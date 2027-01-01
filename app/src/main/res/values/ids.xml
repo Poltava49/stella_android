@@ -1,4 +1,5 @@
 <resources>
+    <item name="open_wake_button" type="id" />
     <item name="start_capture_button" type="id" />
     <item name="refresh_devices_button" type="id" />
     <item name="stop_capture_button" type="id" />

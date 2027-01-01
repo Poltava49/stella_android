@@ -48,6 +48,42 @@ class MemoryRepository(private val storage: MemoryStorage, private val lock: Any
         }
     }
 
+    fun all(guard: MemoryEffectGuard): List<MemoryNote> = synchronized(lock) {
+        val notes = ordered(readValidated(guard))
+        guard.requireCurrent(MemoryEffectBoundary.PUBLISH)
+        notes
+    }
+
+    fun search(query: String, guard: MemoryEffectGuard): List<MemoryNote> {
+        if (query.length > MAX_QUERY_LENGTH) throw MemoryException(MemoryError.INVALID_QUERY)
+        val needle = query.trim().lowercase(Locale.ROOT)
+        return synchronized(lock) {
+            val notes = ordered(readValidated(guard).filter { it.text.lowercase(Locale.ROOT).contains(needle) })
+            guard.requireCurrent(MemoryEffectBoundary.PUBLISH)
+            notes
+        }
+    }
+
+    fun save(note: MemoryNote, guard: MemoryEffectGuard) = save(note, guard) {}
+
+    /** Local commit-risk bookkeeping; this callback is not authorization or cleanup proof. */
+    internal fun save(note: MemoryNote, guard: MemoryEffectGuard, onWriteReturned: () -> Unit) {
+        if (!valid(note)) throw MemoryException(MemoryError.INVALID_TEXT)
+        synchronized(lock) {
+            val previous = readValidated(guard)
+            val existing = previous.find { it.id.equals(note.id, ignoreCase = true) }
+            if (existing != null) {
+                if (existing.createdAtEpochMillis != note.createdAtEpochMillis || existing.text != note.text) {
+                    throw MemoryException(MemoryError.CONFLICT)
+                }
+                guard.requireCurrent(MemoryEffectBoundary.PUBLISH)
+                return
+            }
+            if (previous.size >= MAX_NOTES) throw MemoryException(MemoryError.LIMIT)
+            commit(previous + note, guard, onWriteReturned)
+        }
+    }
+
     fun delete(id: String) {
         if (!validId(id)) throw MemoryException(MemoryError.INVALID_TEXT)
         synchronized(lock) {
@@ -77,6 +113,53 @@ class MemoryRepository(private val storage: MemoryStorage, private val lock: Any
         } catch (error: Exception) {
             // A write can commit before reporting failure. The next operation must read first.
             throw MemoryException(MemoryError.UNKNOWN, error)
+        }
+    }
+
+    private fun guardedStorage(): GuardedMemoryStorage = storage as? GuardedMemoryStorage
+        ?: throw MemoryException(MemoryError.STORAGE)
+
+    private fun readValidated(guard: MemoryEffectGuard): List<MemoryNote> {
+        try {
+            val guarded = guardedStorage()
+            // This check follows acquisition of the repository's shared transaction lock.
+            guard.requireCurrent(MemoryEffectBoundary.READ)
+            val notes = guarded.read(guard).toList()
+            guard.requireCurrent(MemoryEffectBoundary.READ)
+            if (notes.size > MAX_NOTES || notes.any { !valid(it) } ||
+                notes.map { it.id.lowercase(Locale.ROOT) }.toSet().size != notes.size) {
+                throw IllegalStateException("Invalid memory schema")
+            }
+            return notes
+        } catch (failure: MemoryAccessRevoked) {
+            throw failure
+        } catch (failure: MemoryCleanupUnknown) {
+            throw failure
+        } catch (failure: Exception) {
+            throw MemoryException(MemoryError.STORAGE, failure)
+        }
+    }
+
+    private fun commit(
+        expected: List<MemoryNote>,
+        guard: MemoryEffectGuard,
+        onWriteReturned: () -> Unit,
+    ) {
+        try {
+            val guarded = guardedStorage()
+            guard.requireCurrent(MemoryEffectBoundary.START_WRITE)
+            guarded.write(expected, guard)
+            onWriteReturned()
+            if (readValidated(guard) != expected) throw IllegalStateException("Memory write not confirmed")
+            guard.requireCurrent(MemoryEffectBoundary.PUBLISH, writeStarted = true)
+        } catch (failure: MemoryAccessRevoked) {
+            // The immutable typed denial is never replaced by a general storage wrapper.
+            throw failure
+        } catch (failure: MemoryCleanupUnknown) {
+            throw failure
+        } catch (failure: Exception) {
+            // Never repeat an uncertain write; any reconciliation must use this same guard.
+            throw MemoryException(MemoryError.UNKNOWN, failure)
         }
     }
 
