@@ -51,6 +51,7 @@ class WakeListeningActivity : Activity() {
     private var routeRevision = Any()
     private var deviceCallback: AudioDeviceCallback? = null
     private var callbackAudioManager: AudioManager? = null
+    private var callbackActive = false
     private var consent: AlertDialog? = null
     private var confirmedSelection: RouteSelection? = null
     private var resumed = false
@@ -152,31 +153,38 @@ class WakeListeningActivity : Activity() {
 
     private fun registerRouteCallback() {
         unregisterRouteCallback()
+        if (deviceCallback != null) return // Preserve an unconfirmed cleanup pair; UI admission is unchanged.
         val audio = getSystemService(AudioManager::class.java) ?: return
         val callback = object : AudioDeviceCallback() {
             private fun changed() {
-                if (resumed && deviceCallback === this) refreshRoutes()
+                if (resumed && callbackActive && deviceCallback === this) refreshRoutes()
             }
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = changed()
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = changed()
         }
         deviceCallback = callback
         callbackAudioManager = audio
-        try { audio.registerAudioDeviceCallback(callback, main) }
-        catch (_: RuntimeException) {
-            deviceCallback = null
-            callbackAudioManager = null
+        try {
+            audio.registerAudioDeviceCallback(callback, main)
+            callbackActive = true
+        } catch (_: RuntimeException) {
+            // Registration may have taken effect before throwing. Retain the exact pair for cleanup.
+            unregisterRouteCallback()
         }
     }
 
     private fun unregisterRouteCallback() {
         val callback = deviceCallback
         val audio = callbackAudioManager
-        // Invalidate queued delivery before the external unregister call, including resume/recreate.
-        deviceCallback = null
-        callbackAudioManager = null
-        if (callback != null && audio != null) try { audio.unregisterAudioDeviceCallback(callback) }
-        catch (_: RuntimeException) { /* Already invalidated; no callback can reconfigure this UI. */ }
+        // Deactivate queued delivery before external cleanup; retain identity until it returns.
+        callbackActive = false
+        if (callback != null && audio != null) try {
+            audio.unregisterAudioDeviceCallback(callback)
+            if (deviceCallback === callback && callbackAudioManager === audio) {
+                deviceCallback = null
+                callbackAudioManager = null
+            }
+        } catch (_: RuntimeException) { /* Still inactive; pause/destroy may retry this exact cleanup pair. */ }
     }
 
     private fun invalidateConsent() {
