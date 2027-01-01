@@ -402,6 +402,11 @@ internal class WebSearchPanel(
         if (source != null && (state !== renderedState || view.busy)) retireSource()
         renderedState = state
         renderedBusy = view.busy
+        if (state is Core.State.Review) recordSearchDiagnostic(
+            { (activity.application as? SamanthaApplication)?.activeDeviceDiagnosticSink() }) {
+            DeviceDiagnosticEvent.Stage(DiagnosticArea.SEARCH, DiagnosticStage.AWAITING_CONFIRMATION,
+                DiagnosticCode.NONE, if (view.busy) DiagnosticFlag.YES else DiagnosticFlag.NO)
+        }
         clearResults()
         if (state === Core.State.RestartRequired) query.text.clear()
         val editing = state is Core.State.Draft || state is Core.State.Error || state === Core.State.Cancelled || state is Core.State.EmptyResults

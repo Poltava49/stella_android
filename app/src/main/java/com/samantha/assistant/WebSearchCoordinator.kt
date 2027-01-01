@@ -28,6 +28,7 @@ internal class WebSearchCoordinator internal constructor(
     private val transport: SearchTransport,
     private val clock: () -> Long = SystemClock::elapsedRealtime,
     val provider: WebSearchProvider = WebSearchProvider.BRAVE,
+    private val diagnosticSink: () -> DeviceDiagnosticSink? = { null },
 ) {
     class Session internal constructor(internal var listener: ((ViewState) -> Unit)?) {
         internal var owner: Core.Owner? = null
@@ -338,6 +339,13 @@ internal class WebSearchCoordinator internal constructor(
             search?.cancellation?.cancel(); pendingMutation?.secret?.fill('\u0000'); pendingMutation = null
         }
         schedulePump()
+        if (event is Core.Event.Review || event is Core.Event.Confirm || event is Core.Event.Cancel || event is Core.Event.Finished) {
+            recordSearchState(diagnosticSink, transition.snapshot.state, busy())
+        }
+        if (event is Core.Event.Finished) recordSearchDiagnostic(diagnosticSink) {
+            DeviceDiagnosticEvent.Gate(DiagnosticArea.SEARCH, DiagnosticGate.SEARCH_SETTLED,
+                if (!event.cleanupKnown) DiagnosticFlag.NO else if (busy()) DiagnosticFlag.UNKNOWN else DiagnosticFlag.YES)
+        }
         return transition
     }
     private fun startSearch(effect: Core.Effect.Start) {
@@ -516,8 +524,10 @@ internal class WebSearchCoordinator internal constructor(
         fun get(context: Context): WebSearchCoordinator = instance ?: synchronized(this) {
             instance ?: run {
                 // The immutable anonymous profile never constructs or reads the optional Brave store.
-                WebSearchCoordinator(MwmblWebSearchSetup(), MwmblWebSearchAdapter(),
-                    provider = WebSearchProvider.MWMBL).also { instance = it }
+                val app = context.applicationContext as? SamanthaApplication
+                val diagnostics = { app?.activeDeviceDiagnosticSink() }
+                WebSearchCoordinator(MwmblWebSearchSetup(), MwmblWebSearchAdapter(diagnosticSink = diagnostics),
+                    provider = WebSearchProvider.MWMBL, diagnosticSink = diagnostics).also { instance = it }
             }
         }
     }

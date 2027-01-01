@@ -18,6 +18,7 @@ internal class MwmblWebSearchAdapter(
     private val clock: () -> Long = SystemClock::elapsedRealtime,
     private val connectionFactory: (URL) -> HttpsURLConnection = { it.openConnection() as HttpsURLConnection },
     private val rateGate: MwmblDispatchRateGate = MwmblDispatchRateGate.shared,
+    private val diagnosticSink: () -> DeviceDiagnosticSink? = { null },
 ) : SearchTransport {
     override fun execute(request: WebSearchController.Request, deadlineElapsedMs: Long,
         cancellation: SearchCancellation, gate: DispatchGate): Outcome {
@@ -51,6 +52,10 @@ internal class MwmblWebSearchAdapter(
             connection.setRequestProperty("Accept", "application/json")
             connection.setRequestProperty("Accept-Encoding", "identity")
             connection.setRequestProperty("User-Agent", "Samantha-Android")
+            recordSearchDiagnostic(diagnosticSink) {
+                DeviceDiagnosticEvent.Stage(DiagnosticArea.SEARCH, DiagnosticStage.CONNECTING,
+                    DiagnosticCode.NONE, DiagnosticFlag.YES)
+            }
             // Charge any held setup/authority callback to the original remaining budget.
             val dispatchStart = SystemClock.elapsedRealtime()
             val dispatchBudget = deadlineElapsedMs - checkedNow()
@@ -68,6 +73,10 @@ internal class MwmblWebSearchAdapter(
                 MwmblDispatchRateGate.Decision.INVALID_CLOCK -> return Outcome.Failure(Code.Timeout)
                 MwmblDispatchRateGate.Decision.DISPATCHED -> Unit
             }
+            recordSearchDiagnostic(diagnosticSink) {
+                DeviceDiagnosticEvent.Stage(DiagnosticArea.SEARCH, DiagnosticStage.SEARCHING,
+                    DiagnosticCode.NONE, DiagnosticFlag.YES)
+            }
             remaining()
             val status = connection.responseCode; remaining()
             val code = when (status) {
@@ -78,7 +87,13 @@ internal class MwmblWebSearchAdapter(
                 in 400..499 -> Code.RequestRejected
                 else -> Code.InvalidResponse
             }
-            if (code != null) return Outcome.Failure(code)
+            if (code != null) {
+                recordSearchDiagnostic(diagnosticSink) {
+                    DeviceDiagnosticEvent.Stage(DiagnosticArea.SEARCH, DiagnosticStage.FAILED,
+                        searchDiagnosticCode(code), DiagnosticFlag.YES)
+                }
+                return Outcome.Failure(code)
+            }
             val media = connection.contentType?.split(';')?.map { it.trim() } ?: emptyList()
             remaining()
             val encoding = connection.contentEncoding
