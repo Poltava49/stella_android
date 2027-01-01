@@ -8,7 +8,8 @@ import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 
 /** Fixed private destination. Only tests can supply a smaller, separate contract. */
-internal class LocalModelStore(private val directory: File, private val spec: Spec = PRODUCTION) {
+internal class LocalModelStore(private val directory: File, private val spec: Spec = PRODUCTION,
+    private val availableBytes: (File) -> Long = { StatFs(it.absolutePath).availableBytes }) {
     internal data class Spec(val size: Long, val sha256: String)
     val modelFile: File get() = File(directory, "qwen3.gguf")
     private val partial get() = File(directory, "import.partial")
@@ -17,6 +18,15 @@ internal class LocalModelStore(private val directory: File, private val spec: Sp
         if (!exists() || modelFile.length() != spec.size) throw IOException("Invalid model")
         modelFile.inputStream().use { validate(it, null, cancelled) }
     }
+    fun availableSpace(): Long {
+        directory.mkdirs()
+        if (!directory.isDirectory) throw IOException("Storage unavailable")
+        return availableBytes(directory)
+    }
+    fun preflight() {
+        if (availableSpace() < spec.size + 1048576L) throw IOException("Insufficient space")
+    }
+    internal val expectedSize: Long get() = spec.size
     fun install(input: InputStream, declaredSize: Long?, commitGate: ((() -> Unit) -> Unit) = { it() }, cancelled: () -> Boolean) {
         directory.mkdirs()
         if (!directory.isDirectory) throw IOException("Storage unavailable")
@@ -24,7 +34,7 @@ internal class LocalModelStore(private val directory: File, private val spec: Sp
         try {
             if (declaredSize != null && declaredSize != spec.size) throw IOException("Invalid size")
             // Require already available bytes; never evict another app's cache to install.
-            if (StatFs(directory.absolutePath).availableBytes < spec.size + 1048576L) throw IOException("Insufficient space")
+            preflight()
             partial.outputStream().use { validate(input, it, cancelled) }
             commitGate {
                 checkCancelled(cancelled)

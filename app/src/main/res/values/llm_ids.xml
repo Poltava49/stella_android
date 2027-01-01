@@ -9,4 +9,9 @@
     <item type="id" name="llm_model_help_open" />
     <item type="id" name="llm_model_help_close" />
     <item type="id" name="llm_model_help_error" />
+    <item type="id" name="llm_download" />
+    <item type="id" name="llm_download_space" />
+    <item type="id" name="llm_download_consent" />
+    <item type="id" name="llm_download_confirm" />
+    <item type="id" name="llm_download_decline" />
 </resources>
