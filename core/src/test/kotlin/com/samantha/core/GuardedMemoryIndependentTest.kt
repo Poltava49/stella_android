@@ -32,7 +32,7 @@ class GuardedMemoryIndependentTest {
         override fun read(): List<MemoryNote> { unguarded.incrementAndGet(); error("Unguarded read") }
         override fun write(notes: List<MemoryNote>) { unguarded.incrementAndGet(); error("Unguarded write") }
         override fun read(guard: MemoryEffectGuard): List<MemoryNote> {
-            received.add(guard); onRead?.invoke(reads.incrementAndGet()); return notes.toList()
+            received.add(guard); val count = reads.incrementAndGet(); onRead?.invoke(count); return notes.toList()
         }
         override fun write(notes: List<MemoryNote>, guard: MemoryEffectGuard) {
             received.add(guard); writes.incrementAndGet()
@@ -144,7 +144,8 @@ class GuardedMemoryIndependentTest {
     @Test fun revokeAfterWriteIsUnknownCommitWithoutForcedReadbackOrRetry() {
         val store = Store(); val guard = Guard(); store.onWrite = { store.notes = it.toList(); guard.current.set(false) }
         val command = session(MemoryRepository(store, Any()), guard); assertTrue(command.request())
-        assertEquals(MemoryCommandResult.Unknown, command.run { true })
+        assertNull(command.run { true })
+        assertEquals(MemoryError.UNKNOWN, command.snapshot.error); assertFalse(command.canPresent())
         assertEquals(MemoryCommandPhase.UNKNOWN, command.snapshot.phase); assertEquals(listOf(note), store.notes)
         assertEquals(1, store.writes.get()); assertEquals(1, store.reads.get())
         assertNull(command.run { true }); assertFalse(command.request())
@@ -153,7 +154,8 @@ class GuardedMemoryIndependentTest {
     @Test fun revokeInVerificationReadCannotProduceSavedOrAnotherRead() {
         val store = Store(); val guard = Guard(); store.onRead = { if (it == 2) guard.current.set(false) }
         val command = session(MemoryRepository(store, Any()), guard); assertTrue(command.request())
-        assertEquals(MemoryCommandResult.Unknown, command.run { true })
+        assertNull(command.run { true })
+        assertEquals(MemoryError.UNKNOWN, command.snapshot.error); assertFalse(command.canPresent())
         assertEquals(MemoryCommandPhase.UNKNOWN, command.snapshot.phase); assertEquals(listOf(note), store.notes)
         assertEquals(1, store.writes.get()); assertEquals(2, store.reads.get())
         assertNull(command.run { true }); assertEquals(2, store.reads.get())
@@ -181,8 +183,11 @@ class GuardedMemoryIndependentTest {
         val store = Store(); val guard = Guard()
         store.onWrite = { store.notes = it.toList(); guard.current.set(false); throw IOException("Unknown commit") }
         val command = session(MemoryRepository(store, Any()), guard); assertTrue(command.request())
-        assertEquals(MemoryCommandResult.Unknown, command.run { true })
+        assertNull(command.run { true })
+        assertEquals(MemoryError.UNKNOWN, command.snapshot.error); assertFalse(command.canPresent())
+        assertEquals(MemoryCommandPhase.UNKNOWN, command.snapshot.phase)
         assertEquals(1, store.writes.get()); assertEquals(1, store.reads.get()); assertEquals(listOf(note), store.notes)
+        assertNull(command.run { true }); assertFalse(command.request())
     }
 
     @Test fun guardErrorRetainsOriginalIdentityAndPerformsNoIo() {
@@ -226,7 +231,8 @@ class GuardedMemoryIndependentTest {
             throw MemoryAccessRevoked(true)
         }
         val command = session(MemoryRepository(store, Any()), guard); assertTrue(command.request())
-        assertEquals(MemoryCommandResult.Unknown, command.run { true })
+        assertNull(command.run { true })
+        assertEquals(MemoryError.UNKNOWN, command.snapshot.error); assertFalse(command.canPresent())
         assertEquals(MemoryCommandPhase.UNKNOWN, command.snapshot.phase)
         assertEquals(1, store.reads.get()); assertEquals(1, store.writes.get())
         assertNull(command.run { true }); assertFalse(command.request())
