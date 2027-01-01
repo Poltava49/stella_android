@@ -26,6 +26,7 @@ import com.samantha.core.StopCause
 import com.samantha.core.WakeInvocationPolicy
 
 class VoiceInputActivity : Activity() {
+    private enum class CaptureOrigin { MANUAL, AUTHORIZED_WAKE }
     private val handler = Handler(Looper.getMainLooper())
     private val webBack = OnBackInvokedCallback { onBackPressed() }
     @Volatile private var active = false
@@ -304,16 +305,16 @@ class VoiceInputActivity : Activity() {
 
     internal fun beginFromWake(invocation: WakeInvocationPolicy.Invocation) {
         (application as SamanthaApplication).wakeCoordinator.invocationBridge.authorizeBegin(invocation, this) { selection ->
-            beginCapture { selection.output.id }
+            beginCapture(CaptureOrigin.AUTHORIZED_WAKE) { selection.output.id }
         }
     }
 
-    private fun beginCapture(selectedOutputId: () -> Int?) {
+    private fun beginCapture(origin: CaptureOrigin = CaptureOrigin.MANUAL, selectedOutputId: () -> Int?) {
         memoryActions?.clearSearch()
         if (!active) return
-        refreshDevices()
+        if (origin == CaptureOrigin.MANUAL) refreshDevices()
         val outputId = selectedOutputId() ?: return
-        if (captureBlocker(outputId) != null) return
+        if (captureBlocker(outputId, origin) != null) return
         cancelAndClear(VoiceAdmissionReason.BEGIN_CAPTURE)
         val next = DictationCoordinator.reserve(observation = traceContext, traceHost = traceHost) { owner, proposal -> showProposal(owner, proposal) } ?: return
         bindSession(next)
@@ -433,7 +434,7 @@ class VoiceInputActivity : Activity() {
     }
 
     /** One evaluation supplies both the Start state and its idle explanation; click evaluates it again. */
-    private fun captureBlocker(outputId: Int? = selectedDevice?.id): Int? = when {
+    private fun captureBlocker(outputId: Int? = selectedDevice?.id, origin: CaptureOrigin = CaptureOrigin.MANUAL): Int? = when {
         InferenceRuntime.isQuarantined() -> R.string.inference_cleanup_error
         AudioRuntime.ownership.snapshot.quarantined -> R.string.speech_cleanup_error
         !active -> R.string.voice_route_inactive
@@ -444,6 +445,8 @@ class VoiceInputActivity : Activity() {
         DictationCoordinator.isBusy() || AudioRuntime.isBusy() || InferenceRuntime.isBusy() -> R.string.voice_busy
         VoiceMemoryActions.isWorkerBusy() -> R.string.voice_memory_busy
         !searchSettled() -> R.string.voice_search_busy
+        // The private wake bridge already supplied its current selection; the real backend revalidates it.
+        origin == CaptureOrigin.AUTHORIZED_WAKE -> null
         catalogReadUnavailable -> R.string.voice_catalog_unavailable
         available.isEmpty() -> R.string.voice_no_headset
         outputId == null || available.none { it.id == outputId } -> R.string.voice_choose_headset
