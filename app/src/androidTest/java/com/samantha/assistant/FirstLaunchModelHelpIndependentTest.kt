@@ -132,6 +132,8 @@ class FirstLaunchModelHelpIndependentTest {
     }
 
     private fun browserFault(failure: () -> RuntimeException) {
+        assertSame("Default Application is required for first-launch acceptance",
+            SamanthaApplication::class.java, context.applicationContext.javaClass)
         val calls = CopyOnWriteArrayList<Intent>()
         val monitor = object : Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
@@ -160,6 +162,8 @@ class FirstLaunchModelHelpIndependentTest {
     }
 
     private fun withScreen(block: (ActivityScenario<LocalAnswerActivity>, List<Intent>) -> Unit) {
+        assertSame("Default Application is required for first-launch acceptance",
+            SamanthaApplication::class.java, context.applicationContext.javaClass)
         val outgoing = CopyOnWriteArrayList<Intent>()
         val monitor = object : Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
