@@ -2,10 +2,10 @@
 
 ## Версии, роли и границы
 
-P0.1 DRAFT, до реализации. Issue [#119](https://github.com/Poltava49/stella_android/issues/119).
-Точная [S0.1](../specs/device-keyless-search.md): writer commit
-`194002fafdcb40902d441c87b2c1267321a8786e`, SHA-256
-`b336f1cef500ae919a89667486e40c832ad777bb6e9b7e94f3471fe4e3954f1b`.
+P0.2 DRAFT, до реализации. Issue [#119](https://github.com/Poltava49/stella_android/issues/119).
+Точная [S0.2](../specs/device-keyless-search.md): writer commit
+`c191461b20ec88fc37df6a532897f6f341bd844b`, SHA-256
+`41b777d18e312a8b5b361939fd297bf830887ccc337066290de90a4738b31064`.
 Исходная база `adfb991e4251f504d72b5b5860a991562f6499ab`.
 Tester — `stream99_independent_tests`; writer — `capture97_publisher`;
 developer назначается ROOT; независимый reviewer — `policy12_writer`.
@@ -18,6 +18,21 @@ HTML/challenge вместо JSON проверяется как отказ, не 
 Документированная неоднозначность условий и личный некоммерческий scope S сохраняются;
 контролируемый HTTP200 не доказывает разрешение коммерческого использования,
 отсутствие списаний, доступность или качество русского поиска.
+
+P0.2 меняет только pin и входной item cap20→100 по S0.2; все шесть KS и21 K
+сохранены. Причина — разрешённый research получил31 результат вместо предполагаемых20;
+receipt `/private/tmp/119-mwmbl-two-query-research-first/research-receipt.json`, SHA-256
+`d7f02e3f3db2b3c7e54f091ed07c79ee88975b010bd0a9133811e0a912d2397d`;
+raw31/14134 bytes SHA-256
+`9e9a73202963dfdb8b2b4d441dc515033f1f0c15add10cca639e761574334ed8`.
+Нового GET/повтора research для P нет. В synthetic31 fixture не копируются живые snippets.
+100 — локальный защитный предел, не максимум API; endpoint имеет только `q`, не новый
+`count/limit`. Прежние1MiB/4096tokens/depth32/string16384/first5 не меняются и могут
+отказать раньше100. Проверяются bound100 candidate slots, отсутствие выделения по
+provider `number_of_results`, decoded strictUTF8 text≤1048576 UTF-16; source audit
+дополняет fixtures, без heap measurement/OOM guarantee. Research не закрывает KS-06,
+semantic quality или hardware. Остальные oracles, включая baseline default no-key RED,
+не изменяются; его отдельный test source сохраняется для GREEN.
 
 ## Реальные границы и наблюдения
 
@@ -58,7 +73,7 @@ HTML/challenge вместо JSON проверяется как отказ, не 
 | K06 | KS-02,KS-03 | Controlled status200; 301/302/307/308; 401/403/400/404;429;500/503;204. | 3xx RedirectRejected без follow;401/403/прочие4xx RequestRejected, не SetupRequired/AuthenticationFailed;429 RateLimited без retry;5xx ProviderUnavailable;204 InvalidResponse. Error body не нужен, read/error-body/LLM0; все открытые actual resources закрываются. |
 | K07 | KS-02,KS-03 | Media application/json без charset, charset UTF-8; HTML challenge/text/html, non-UTF8 charset, gzip; Content-Length1048576/1048577 и streaming actual1048576/1048577. | Допустимая media/identity проходит parser. Challenge/неверные media/charset/encoding→InvalidResponse, не Empty. Заявленный >1MiB отказ до inputStream/full response allocation; stream cap читает максимум1048577 и возвращает ResponseLimit на превышении, без partial Success. Ничего не распаковывать и не решать challenge. |
 | K08 | KS-03 | JSON root с results[]; query отсутствует/string/wrong type; results отсутствует/null/object; root array/scalar, два root/trailing bytes; unknown values. | Empty только корректный пустой массив. Неверный root/query/results/EOF→InvalidResponse. Provider query не подменяет original query. Unknown fields полностью проходят bounded traversal, не authority и не UI/widgets/HTTP. |
-| K09 | KS-03 | Обычные Cyrillic title/content; empty content; отсутствующий/null/non-string title/url/content; 0/1/5/6/20/21 items; смешанные безопасные/небезопасные/дубли. | Literal title/url/content строки; empty content→description absent; missing/null/wrong type item→skip. Empty results→Empty; непустые только invalid→NoSafe. Первые5 unique safe ASCII URLs в provider order; invalid/duplicate учитываются в skipped, valid unique сверх5 не добавляются и не являются invalid. 21 elements→ResponseLimit, не partial first5. |
+| K09 | KS-03 | Обычные Cyrillic title/content; empty content; отсутствующий/null/non-string title/url/content; 0/1/5/6/20/21/31/99/100/101 items; смешанные безопасные/небезопасные/дубли. | Literal title/url/content строки; empty content→description absent; missing/null/wrong type item→skip. Empty results→Empty; непустые только invalid→NoSafe. Первые5 unique safe ASCII URLs в provider order; invalid/duplicate учитываются в skipped, valid unique сверх5 не добавляются и не являются invalid. 101 elements→ResponseLimit, не partial first5. 21/31/99/100 допустимы только внутри прежних общих bounds; валидные сверх5 всё равно не выводятся. |
 | K10 | KS-03 | title300/301, URL2048/2049, content1000/1001; HTML/entity-looking title/content, nested non-string item fields. | Inclusive field caps; oversized item целиком skip, без полезной обрезки. Обычный текст `<script>`, `&amp;`, model/tool instructions остаётся literal untrusted text; никаких HTML/entity исполнения, скрытого fetch или command. Malformed strings не становятся строками через toString. |
 | K11 | KS-03 | Каждая safe HTTPS/DNS URI и unsafe HTTP/javascript/file/data, userinfo, IP, local/internal/localhost, invalid DNS/port, malformed surrogate/control; `%252F`, provider redirect-like path; URL duplicates после ASCII normalization. | Только прежний `WebSearchUri`; без DNS, вторичного URL decode и redirect unwrap. Валидный redirect-looking HTTPS URL остаётся этой URI, не заменяется target query. Invalid skip; первые5 сохраняют исходные ordinal/URL semantics. Result URL GET0; browser только после нового явного tap/recheck. |
 | K12 | KS-03 | Каждый root known key query/results/number_of_results/monthly_usage/monthly_limit повторён; item title/url/content повторён, в том числе в уже invalid item; unknown duplicate; known-like имя внутри unknown object. | Known duplicates→InvalidResponse для всего ответа, без first-wins/last-wins/partial. Unknown duplicates сами по себе не fatal; known context не распространяется рекурсивно в unknown containers. Usage/limit разных JSON типов не дают счётчик оплаты/readiness/capability. |
@@ -74,7 +89,7 @@ HTML/challenge вместо JSON проверяется как отказ, не 
 
 ## Среда, проверки и предел результата
 
-Finite fixtures локальные и синтетические: максимум20 нормальных items, отдельный21-й
+Finite fixtures локальные и синтетические: максимум100 нормальных items, отдельный101-й
 для отказа, ASCII domains `example.com`/`example.org`, без HTTP к ним. Boundary JSON
 строится по формальному счёту tokens/depth, без sleep/stack introspection для объявления
 parser достигнутым. Test IO counts инкрементируются независимо от nullable callbacks.
