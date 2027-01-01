@@ -9,8 +9,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     defaultConfig { ndk { abiFilters += listOf("arm64-v8a", "x86_64") } }
     sourceSets {
-        getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/asrAssets"))
-        getByName("androidTest").assets.srcDir(layout.buildDirectory.dir("generated/asrTestAssets"))
+        getByName("androidTest").assets.srcDir(layout.buildDirectory.dir("generated/asrFixtureAssets"))
         getByName("androidTest").assets.srcDir(layout.buildDirectory.dir("generated/llmTestAssets"))
     }
     testOptions { execution = "ANDROIDX_TEST_ORCHESTRATOR" }
@@ -18,8 +17,6 @@ android {
 }
 dependencies {
     implementation(project(":core"))
-    implementation("com.alphacephei:vosk-android:0.3.75@aar")
-    implementation("net.java.dev.jna:jna:5.18.1@aar")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test:core:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
@@ -28,15 +25,16 @@ dependencies {
     androidTestUtil("androidx.test:orchestrator:1.6.1")
 }
 
-val prepareAsrAssets by tasks.registering(Exec::class) {
+val prepareAsrFixture by tasks.registering(Exec::class) {
     workingDir(rootProject.projectDir)
-    commandLine("python3", "tools/prepare_asr_assets.py")
-    inputs.file(rootProject.file("tools/prepare_asr_assets.py"))
-    inputs.dir(rootProject.file("licenses"))
-    outputs.dir(layout.buildDirectory.dir("generated/asrAssets"))
-    outputs.dir(layout.buildDirectory.dir("generated/asrTestAssets"))
+    commandLine("python3", "tools/prepare_asr_fixture.py")
+    inputs.file(rootProject.file("tools/prepare_asr_fixture.py"))
+    inputs.file(rootProject.file("licenses/Apache-2.0.txt"))
+    // Verify the exact licensed WAV even on a reused local cache. Never fetch an ASR model.
+    outputs.upToDateWhen { false }
+    outputs.dir(layout.buildDirectory.dir("generated/asrFixtureAssets"))
 }
-tasks.named("preBuild") { dependsOn(prepareAsrAssets) }
+tasks.named("preBuild") { dependsOn(prepareAsrFixture) }
 
 val prepareLlmAssets by tasks.registering(Exec::class) {
     workingDir(rootProject.projectDir)
