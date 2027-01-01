@@ -57,7 +57,7 @@ class WakeAssemblyTestApplication : SamanthaApplication() {
                 override fun accessFacts(current: WakeOwnModeContext?) = real.accessFacts(current)
                 // Only routes are CONTROLLED. Backend.mode does not set AudioManager.mode;
                 // actual NORMAL remains a platform fact, not physical own-mode proof.
-                override fun routes() = if (f.catalogAvailable.get()) f.enumeration else RouteEnumeration(emptyList(), emptyList())
+                override fun routes() = if (f.catalogAvailable.get()) f.routeEnumerationOverride ?: f.enumeration else RouteEnumeration(emptyList(), emptyList())
                 override fun startService(requestId: Long) { f.serviceStarts.incrementAndGet(); real.startService(requestId) }
             },
             model = object : WakeModelPort {
@@ -84,6 +84,8 @@ internal class WakeAssemblyFixture {
     val catalogAvailable = AtomicBoolean(true)
     val enumeration = RouteEnumeration(listOf(RoutePort(INPUT, RouteRole.INPUT, RouteFamily.USB_HEADSET)),
         listOf(RoutePort(OUTPUT, RouteRole.OUTPUT, RouteFamily.USB_HEADSET)))
+    // Optional external catalog only; old journeys keep the original immutable default.
+    @Volatile var routeEnumerationOverride: RouteEnumeration? = null
     val input = CapturePort(INPUT, AudioDeviceInfo.TYPE_USB_HEADSET, true, false, "CONTROLLED104", "CONTROLLED_ROUTE input")
     val output = CapturePort(OUTPUT, AudioDeviceInfo.TYPE_USB_HEADSET, false, true, "CONTROLLED104", "CONTROLLED_ROUTE output")
     val serviceStarts = AtomicInteger()
