@@ -5,6 +5,7 @@ import android.app.Application
 import android.annotation.SuppressLint
 import android.net.Uri
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.provider.OpenableColumns
 import com.samantha.core.LocalAnswerPolicy
@@ -33,6 +34,9 @@ internal class LocalLlmCoordinator internal constructor(
     private val promptBuilder: (String) -> ByteArray = LocalAnswerPolicy::prompt,
     private val summaryFinalDeliveryReceiver: ((Runnable) -> Unit)? = null,
     private val summaryPromptBuilder: (WebSummaryPrompt) -> ByteArray = WebSummaryPrompt::renderModelPrompt,
+    private val downloadFactory: () -> DeviceModelDownload = { HttpsDeviceModelDownload() },
+    private val networkState: () -> DeviceModelNetwork = { deviceModelNetwork(application) },
+    private val downloadClock: () -> Long = SystemClock::elapsedRealtime,
 ) {
     internal interface Engine {
         fun create(): Long
@@ -53,10 +57,25 @@ internal class LocalLlmCoordinator internal constructor(
         override fun close(handle: Long) = native.close(handle)
     }
     internal enum class Status { IDLE, BUSY, STOPPING, DONE, LIMIT, CANCELLED, OVERFLOW, ERROR, INSTALLED, DELETED, INVALID }
-    internal data class State(val busy: Boolean, val installed: Boolean, val status: Status)
+    internal enum class DownloadPhase { CONNECTING, RECEIVING, VERIFYING }
+    internal enum class DownloadError { NETWORK, METERED, STORAGE, TRANSFER, DEADLINE }
+    internal data class DownloadProgress(val phase: DownloadPhase, val bytes: Long, val total: Long)
+    internal data class State(val busy: Boolean, val installed: Boolean, val status: Status,
+        val download: DownloadProgress? = null, val downloadError: DownloadError? = null)
     private class Job(val owner: Long, val lease: InferenceLease, val publication: PublicationReceipt,
         val observation: VoiceAdmissionTraceContext?, val traceHost: Int?) {
         val cancelled = AtomicBoolean(false)
+        var downloading = false
+        var downloadEpoch: Epoch? = null
+        var allowMetered = false
+        var downloadStarted: Long? = null
+        var downloadLastClock: Long? = null
+        var downloadError: DownloadError? = null
+        var progress: DownloadProgress? = null
+        var visibleProgress: DownloadProgress? = null
+        var progressPending = false
+        var progressLastPublished: Long? = null
+        var downloadPoll: Runnable? = null
         var engine: Engine? = null
         var handle = 0L
         var stream: Closeable? = null
@@ -120,7 +139,17 @@ internal class LocalLlmCoordinator internal constructor(
         }
         cancel(token, VoiceAdmissionReason.OWNER_UNSUBSCRIBE)
     }
-    fun snapshot(): State = synchronized(lock) { State(job != null, store.exists(), status) }
+    fun snapshot(owner: Long? = null): State = synchronized(lock) { stateLocked(owner) }
+    private var lastDownloadError: DownloadError? = null
+    private fun stateLocked(owner: Long?): State {
+        val active = job
+        val eligible = active != null && active.owner == owner && !active.cancelled.get() &&
+            subscribers.containsKey(owner) && (!active.downloading || downloadOwnerCurrentLocked(active))
+        return State(active != null, store.exists(), status,
+            if (eligible) active?.visibleProgress else null, active?.downloadError ?: lastDownloadError)
+    }
+    fun downloadNetwork(): DeviceModelNetwork = try { networkState() } catch (_: Exception) { DeviceModelNetwork.OFFLINE }
+    fun downloadAvailableSpace(): Long? = try { store.availableSpace().takeIf { it >= 0 } } catch (_: Exception) { null }
     private fun epochFor(owner: Long): Epoch? = synchronized(lock) {
         ownerEpochs[owner]?.let { Epoch(cancellationEpoch, it) }
     }
@@ -527,6 +556,181 @@ internal class LocalLlmCoordinator internal constructor(
         }
     }
 
+    fun download(owner: Long): Boolean = download(owner, allowMetered = false)
+    fun download(owner: Long, allowMetered: Boolean): Boolean {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        val epoch = epochFor(owner) ?: return false
+        return start(owner, epoch, downloadRequest = true, allowMetered = allowMetered) { current ->
+            try {
+                downloadGuard(current)
+                try { use(current) { store.preflight() } } catch (failure: Exception) {
+                    if (failure !is CancellationException) synchronized(lock) { current.downloadError = DownloadError.STORAGE }
+                    throw failure
+                }
+                downloadGuard(current)
+                // Retain the actual Closeable even if a held factory returns after cancellation.
+                use(current) {
+                    val transport = downloadFactory()
+                    synchronized(lock) { current.stream = transport }
+                }
+                downloadGuard(current)
+                val transport = synchronized(lock) { current.stream as DeviceModelDownload }
+                val input = use(current) { transport.open { bytes ->
+                    downloadGuard(current)
+                    downloadProgress(current, bytes)
+                } }
+                downloadGuard(current)
+                use(current) { store.install(input, null, commitGate = { commit ->
+                    downloadGuard(current)
+                    synchronized(lock) {
+                        checkCancellation(current)
+                        commit()
+                        current.committed = true
+                    }
+                }) { current.cancelled.get() || !inference.canExecute(current.lease) } }
+                Status.INSTALLED
+            } catch (failure: Exception) {
+                synchronized(lock) {
+                    if (!current.cancelled.get() && current.downloadError == null) current.downloadError = DownloadError.TRANSFER
+                }
+                throw failure
+            } finally { scheduleSourceClose(current) }
+        }
+    }
+    // Existing subscriber epoch, not a new publication capability. Called under lock.
+    private fun downloadOwnerCurrentLocked(current: Job): Boolean {
+        val epoch = current.downloadEpoch ?: return false
+        return epoch.global == cancellationEpoch && epoch.owner == ownerEpochs[current.owner] &&
+            subscribers.containsKey(current.owner)
+    }
+    private fun downloadGuard(current: Job): Long {
+        checkCancellation(current)
+        val network = downloadNetwork()
+        val now = downloadClock()
+        synchronized(lock) {
+            checkCancellation(current)
+            if (job !== current || !downloadOwnerCurrentLocked(current)) throw CancellationException()
+            // Commit already won: a final VERIFYING observation cannot revoke the installed file.
+            if (current.committed) return checkNotNull(current.downloadLastClock)
+            val start = current.downloadStarted ?: throw java.io.IOException("Download clock")
+            val last = current.downloadLastClock ?: start
+            if (now < 0 || now < last || now < start) throw java.io.IOException("Download clock")
+            current.downloadLastClock = now
+            if (now - start >= DOWNLOAD_DEADLINE_MILLIS) {
+                current.downloadError = DownloadError.DEADLINE
+                throw java.io.IOException("Download deadline")
+            }
+            if (network == DeviceModelNetwork.OFFLINE) {
+                current.downloadError = DownloadError.NETWORK
+                throw java.io.IOException("Download network")
+            }
+            if (network == DeviceModelNetwork.METERED && !current.allowMetered) {
+                current.downloadError = DownloadError.METERED
+                throw java.io.IOException("Download metered")
+            }
+        }
+        return now
+    }
+    private fun downloadProgress(current: Job, bytes: Long) {
+        val now = downloadGuard(current)
+        var schedule = false
+        var delay = 0L
+        synchronized(lock) {
+            if (bytes !in 0..store.expectedSize || bytes < (current.progress?.bytes ?: 0L)) throw java.io.IOException("Download progress")
+            val phase = when {
+                bytes == store.expectedSize -> DownloadPhase.VERIFYING
+                bytes > 0 -> DownloadPhase.RECEIVING
+                else -> DownloadPhase.CONNECTING
+            }
+            current.progress = DownloadProgress(phase, bytes, store.expectedSize)
+            if (!current.progressPending) {
+                current.progressPending = true
+                schedule = true
+                current.pendingPublications++
+                delay = current.progressLastPublished?.let { maxOf(0L, 250L - (now - it)) } ?: 0L
+            }
+        }
+        if (schedule) {
+            val posted = main.postDelayed({
+                deliver(current, {
+                    val committedTime = synchronized(lock) {
+                        if (job !== current || current.cancelled.get() || !downloadOwnerCurrentLocked(current)) return@deliver
+                        if (current.committed) current.downloadLastClock else null
+                    }
+                    val publishedAt = committedTime ?: try { downloadGuard(current) } catch (_: Exception) {
+                        // Commit may win while the fresh network/clock observation is held.
+                        synchronized(lock) {
+                            if (job === current && current.committed && downloadOwnerCurrentLocked(current)) current.downloadLastClock
+                            else null
+                        } ?: run {
+                            synchronized(lock) {
+                                if (job === current && !current.committed && current.downloadError == null)
+                                    current.downloadError = DownloadError.TRANSFER
+                            }
+                            cancelDownload(current)
+                            return@deliver
+                        }
+                    }
+                    val delivery = synchronized(lock) {
+                        val listener = subscribers[current.owner]
+                        if (job !== current || current.cancelled.get() || listener == null || !downloadOwnerCurrentLocked(current)) null
+                        else {
+                            current.visibleProgress = current.progress
+                            current.progressLastPublished = publishedAt
+                            listener to stateLocked(current.owner)
+                        }
+                    }
+                    delivery?.let { it.first(it.second, null) }
+                }, ack = { synchronized(lock) { current.progressPending = false } }, reserved = true)
+            }, delay)
+            if (!posted) {
+                synchronized(lock) { current.progressPending = false }
+                acknowledge(current)
+                throw java.io.IOException("Download progress dispatch")
+            }
+        }
+    }
+    private fun beginDownloadObservation(current: Job) {
+        try {
+            val now = downloadClock()
+            if (now < 0) throw java.io.IOException("Download clock")
+            synchronized(lock) {
+                current.downloadStarted = now; current.downloadLastClock = now
+                current.progress = DownloadProgress(DownloadPhase.CONNECTING, 0, store.expectedSize)
+                current.visibleProgress = current.progress
+                current.progressLastPublished = now
+            }
+        } catch (_: Exception) { synchronized(lock) { current.downloadError = DownloadError.TRANSFER } }
+        val poll = object : Runnable {
+            override fun run() {
+                synchronized(lock) { if (job !== current || current.workerDone || current.committed) return }
+                try { downloadGuard(current) } catch (_: CancellationException) { return }
+                catch (_: Exception) {
+                    synchronized(lock) { if (current.downloadError == null) current.downloadError = DownloadError.TRANSFER }
+                    cancelDownload(current); return
+                }
+                if (!main.postDelayed(this, 250)) {
+                    synchronized(lock) { current.downloadError = DownloadError.TRANSFER }
+                    cancelDownload(current)
+                }
+            }
+        }
+        current.downloadPoll = poll
+        if (!main.postDelayed(poll, 250)) {
+            synchronized(lock) { current.downloadError = DownloadError.TRANSFER }
+            cancelDownload(current)
+        }
+    }
+    private fun cancelDownload(current: Job) {
+        synchronized(lock) {
+            if (job !== current || current.committed || current.cancelled.get()) return
+            current.cancelled.set(true)
+            ownerEpochs[current.owner]?.let { ownerEpochs[current.owner] = it + 1 }
+            status = Status.STOPPING
+        }
+        scheduleSourceClose(current)
+        publish()
+    }
     fun install(owner: Long, uri: Uri): Boolean {
         val epoch = epochFor(owner) ?: return false
         return start(owner, epoch) { current ->
@@ -610,12 +814,16 @@ internal class LocalLlmCoordinator internal constructor(
                 try {
                     stream.close()
                 } catch (_: Exception) {
+                    if (current.downloading) synchronized(lock) { current.cleanupSucceeded = false }
                     // A completed provider close exception cannot undo the model's committed install.
                     // It is not a native engine cleanup failure; retain the established v0.4 contract.
                 } catch (_: LinkageError) {
                     synchronized(lock) { current.cleanupSucceeded = false }
                 } catch (_: OutOfMemoryError) {
                     synchronized(lock) { current.cleanupSucceeded = false }
+                } catch (failure: Throwable) {
+                    if (current.downloading) synchronized(lock) { current.cleanupSucceeded = false }
+                    throw failure
                 } finally {
                     synchronized(lock) {
                         current.stream = null
@@ -638,7 +846,9 @@ internal class LocalLlmCoordinator internal constructor(
     private fun completeIfSettled(current: Job) {
         if (job !== current || !current.workerDone || current.pendingCloses != 0) return
         job = null
+        lastDownloadError = current.downloadError
         status = when {
+            current.downloadError != null && !current.committed -> Status.ERROR
             !current.cleanupSucceeded -> Status.ERROR
             current.cancelled.get() && !current.committed -> Status.CANCELLED
             else -> current.result
@@ -667,7 +877,8 @@ internal class LocalLlmCoordinator internal constructor(
 
     private fun start(owner: Long, epoch: Epoch,
         observation: VoiceAdmissionTraceContext? = VoiceAdmissionTrace.capture(), traceHost: Int? = null,
-        summary: SummaryRequest? = null, operation: (Job) -> Status): Boolean {
+        summary: SummaryRequest? = null, downloadRequest: Boolean = false, allowMetered: Boolean = false,
+        operation: (Job) -> Status): Boolean {
         val current = synchronized(lock) {
             if (epoch.global != cancellationEpoch || epoch.owner != ownerEpochs[owner]) {
                 observe(observation, traceHost, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.REJECT,
@@ -704,6 +915,9 @@ internal class LocalLlmCoordinator internal constructor(
                 }
                 Job(owner, lease, publication, observation, traceHost).also { job = it; latestJob = it; status = Status.BUSY
                     it.summary = summary
+                    it.downloading = downloadRequest; it.allowMetered = allowMetered
+                    it.downloadEpoch = if (downloadRequest) epoch else null
+                    lastDownloadError = null
                     summary?.current = it
                     observe(it, VoiceAdmissionEvent.ADMISSION, VoiceAdmissionStage.ACCEPT, result = VoiceAdmissionResult.ACCEPTED)
                 }
@@ -712,14 +926,23 @@ internal class LocalLlmCoordinator internal constructor(
                 return false
             }
         }
+        if (downloadRequest) beginDownloadObservation(current)
         publish()
         val timeout = Runnable {
             synchronized(lock) { if (job !== current) return@Runnable }
+            if (current.downloading) {
+                synchronized(lock) {
+                    if (job !== current || current.committed) return@Runnable
+                    current.downloadError = DownloadError.DEADLINE
+                }
+                cancelDownload(current)
+                return@Runnable
+            }
             val request = current.summary
             if (request == null) cancel(current.owner, VoiceAdmissionReason.DEADLINE, current.observation, current.traceHost)
             else cancelSummary(request.owner, request.ticket)
         }
-        main.postDelayed(timeout, deadlineMillis)
+        main.postDelayed(timeout, if (downloadRequest) DOWNLOAD_DEADLINE_MILLIS else deadlineMillis)
         try {
             synchronized(lock) {
             worker.execute {
@@ -743,6 +966,7 @@ internal class LocalLlmCoordinator internal constructor(
                         else -> VoiceAdmissionResult.FAILED
                     })
                 main.removeCallbacks(timeout)
+                current.downloadPoll?.let { main.removeCallbacks(it) }
                 synchronized(lock) {
                     current.result = result
                     current.workerDone = true
@@ -823,8 +1047,7 @@ internal class LocalLlmCoordinator internal constructor(
                     if (current.publicationSettled && current.pendingPublications == 0 && current.outputs.isEmpty()) inference.authority.closePublication(current.publication)
                     return@post
                 }
-                val state = State(job != null, store.exists(), status)
-                subscribers.map { (id, listener) -> Triple(listener, state, if (current?.owner == id) output else null) }
+                subscribers.map { (id, listener) -> Triple(listener, stateLocked(id), if (current?.owner == id) output else null) }
             }
             // Reserve the entire original subscriber batch before any inline listener/ack.
             if (current != null) synchronized(lock) { current.pendingPublications += delivery.size }
@@ -886,6 +1109,7 @@ internal class LocalLlmCoordinator internal constructor(
         main.removeCallbacksAndMessages(null)
     }
     companion object {
+        const val DOWNLOAD_DEADLINE_MILLIS = 1_800_000L
         /** Ownership transfers to install(), whose once-only closer handles every outcome. */
         @SuppressLint("Recycle")
         private fun openModelSource(application: Application, uri: Uri): Pair<java.io.InputStream, Long?> {

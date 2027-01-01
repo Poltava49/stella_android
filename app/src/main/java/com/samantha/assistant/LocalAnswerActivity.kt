@@ -18,12 +18,17 @@ import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 
-/** Text-only local inference; no access to notes, audio, network or command execution. */
+/** Local answers and explicit pinned-model acquisition; no access to private notes. */
 class LocalAnswerActivity : Activity() {
     private lateinit var question: EditText
     private lateinit var answer: TextView
     private lateinit var status: TextView
     private lateinit var ask: Button
+    private lateinit var download: Button
+    private lateinit var downloadSpace: TextView
+    private lateinit var downloadConsentHost: LinearLayout
+    private var downloadConsentPanel: LinearLayout? = null
+    private var downloadNotice: Int? = null
     private lateinit var install: Button
     private lateinit var delete: Button
     private lateinit var stop: Button
@@ -36,7 +41,7 @@ class LocalAnswerActivity : Activity() {
     private val refresh = object : Runnable {
         override fun run() {
             if (subscription == null) return
-            render(coordinator.snapshot(), null)
+            render(coordinator.snapshot(subscription), null)
             uiHandler.postDelayed(this, 100)
         }
     }
@@ -46,7 +51,7 @@ class LocalAnswerActivity : Activity() {
     private var answerGeneration = Any()
     private var cachedAnswer = ""
     private fun clearReading() {
-        fullSpeechControls.clear(); answerGeneration = Any(); cachedAnswer = ""
+        fullSpeechControls.clear(); answerGeneration = Any(); cachedAnswer = ""; downloadNotice = null
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(null)
@@ -65,6 +70,17 @@ class LocalAnswerActivity : Activity() {
                 .putExtra(VoiceInputActivity.EXTRA_LOCAL_QUESTION, true))
         }
         layout.addView(voiceQuestion)
+        downloadSpace = UiStyle.text(TextView(this).apply {
+            id = R.id.llm_download_space
+            isSaveEnabled = false
+        }, 14f)
+        layout.addView(downloadSpace)
+        layout.addView(UiStyle.text(TextView(this).apply { setText(R.string.llm_download_details) }, 14f))
+        download = button(R.id.llm_download, R.string.llm_download) { requestDownload() }
+        UiStyle.button(download, primary = true)
+        layout.addView(download)
+        downloadConsentHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isSaveEnabled = false }
+        layout.addView(downloadConsentHost)
         install = button(R.id.llm_install, R.string.llm_install) {
             if (canStart()) {
                 clearReading()
@@ -130,6 +146,7 @@ class LocalAnswerActivity : Activity() {
         val idle = canStart()
         ask.isEnabled = idle && state.installed
         install.isEnabled = idle
+        download.isEnabled = idle
         delete.isEnabled = idle && state.installed
         voiceQuestion.isEnabled = idle
         stop.isEnabled = state.busy && state.status != LocalLlmCoordinator.Status.STOPPING
@@ -152,6 +169,24 @@ class LocalAnswerActivity : Activity() {
                 LocalLlmCoordinator.Status.INVALID -> R.string.llm_invalid
             }
         })
+        if (!state.busy && downloadNotice != null) status.setText(downloadNotice!!)
+        state.downloadError?.let { error ->
+            status.setText(when (error) {
+                LocalLlmCoordinator.DownloadError.NETWORK -> R.string.llm_download_offline
+                LocalLlmCoordinator.DownloadError.METERED -> R.string.llm_download_metered_changed
+                LocalLlmCoordinator.DownloadError.STORAGE -> R.string.llm_download_storage
+                LocalLlmCoordinator.DownloadError.DEADLINE -> R.string.llm_download_deadline
+                LocalLlmCoordinator.DownloadError.TRANSFER -> R.string.llm_download_error
+            })
+        }
+        if (state.status != LocalLlmCoordinator.Status.STOPPING) state.download?.let { progress ->
+            status.text = when (progress.phase) {
+                LocalLlmCoordinator.DownloadPhase.CONNECTING -> getString(R.string.llm_download_connecting)
+                LocalLlmCoordinator.DownloadPhase.RECEIVING -> getString(R.string.llm_download_receiving, progress.bytes, progress.total)
+                LocalLlmCoordinator.DownloadPhase.VERIFYING -> getString(R.string.llm_download_verifying)
+            }
+        }
+        stop.setText(if (state.download != null) R.string.llm_download_cancel else R.string.llm_stop)
         if (text != null) { cachedAnswer = text; answer.text = text }
         if (!state.busy && state.status in setOf(LocalLlmCoordinator.Status.DONE, LocalLlmCoordinator.Status.LIMIT)) {
             fullSpeechControls.offer(answerGeneration, cachedAnswer)
@@ -167,23 +202,31 @@ class LocalAnswerActivity : Activity() {
     }
     private fun canStart(): Boolean = unlocked() && !coordinator.snapshot().busy &&
         !InferenceRuntime.isBusy() && !AudioRuntime.isBusy() && !AudioRuntime.ownership.snapshot.quarantined
-    override fun onResume() { super.onResume(); resumed = true; fullSpeechControls.onResume() }
+    override fun onResume() {
+        super.onResume(); resumed = true; fullSpeechControls.onResume()
+        downloadSpace.text = coordinator.downloadAvailableSpace()?.let { getString(R.string.llm_download_space, it) }
+            ?: getString(R.string.llm_download_space_unknown)
+    }
     override fun onPause() {
         resumed = false
+        closeDownloadConsent()
         closeModelHelp()
         fullSpeechControls.onPause()
         super.onPause()
     }
     override fun onDestroy() {
         resumed = false
+        closeDownloadConsent()
         closeModelHelp()
         super.onDestroy()
     }
     @Deprecated("Platform back compatibility")
     override fun onBackPressed() {
-        if (modelHelpPanel != null) closeModelHelp() else super.onBackPressed()
+        if (downloadConsentPanel != null) closeDownloadConsent()
+        else if (modelHelpPanel != null) closeModelHelp() else super.onBackPressed()
     }
     override fun onStop() {
+        closeDownloadConsent()
         clearReading()
         uiHandler.removeCallbacks(refresh)
         subscription?.let { coordinator.unsubscribe(it) }
@@ -198,6 +241,7 @@ class LocalAnswerActivity : Activity() {
         if (::fullSpeechControls.isInitialized) fullSpeechControls.onFocusChanged(hasFocus)
         if (!hasFocus && !unlocked() && ::question.isInitialized) {
             closeModelHelp()
+            closeDownloadConsent()
             subscription?.let { coordinator.cancel(it) }
             question.text.clear()
             answer.text = ""
@@ -213,6 +257,49 @@ class LocalAnswerActivity : Activity() {
                 if (!isFinishing && canStart()) subscription?.let { coordinator.install(it, uri) }
             }
         }
+    }
+    private fun canDownloadVisible(): Boolean = resumed && !isFinishing && !isDestroyed &&
+        hasWindowFocus() && subscription != null && !FullSpeechConfirmation.blocksUserActions(this) && canStart()
+    private fun requestDownload() {
+        if (!canDownloadVisible() || downloadConsentPanel != null) return
+        val owner = subscription ?: return
+        downloadSpace.text = coordinator.downloadAvailableSpace()?.let { getString(R.string.llm_download_space, it) }
+            ?: getString(R.string.llm_download_space_unknown)
+        downloadNotice = null
+        when (coordinator.downloadNetwork()) {
+            DeviceModelNetwork.OFFLINE -> { downloadNotice = R.string.llm_download_offline; status.setText(R.string.llm_download_offline) }
+            DeviceModelNetwork.UNMETERED -> startDownload(owner, false)
+            DeviceModelNetwork.METERED -> {
+                val panel = LinearLayout(this).apply {
+                    id = R.id.llm_download_consent
+                    orientation = LinearLayout.VERTICAL
+                    isSaveEnabled = false
+                }
+                panel.addView(UiStyle.text(TextView(this).apply { setText(R.string.llm_download_metered) }, 14f))
+                panel.addView(button(R.id.llm_download_confirm, R.string.llm_download_confirm) {
+                    if (downloadConsentPanel === panel && panel.parent === downloadConsentHost && subscription == owner) {
+                        closeDownloadConsent()
+                        if (canDownloadVisible()) startDownload(owner, true)
+                    }
+                })
+                panel.addView(button(R.id.llm_download_decline, R.string.llm_download_decline) {
+                    if (downloadConsentPanel === panel) closeDownloadConsent()
+                })
+                downloadConsentPanel = panel
+                downloadConsentHost.addView(panel)
+            }
+        }
+    }
+    private fun startDownload(owner: Long, allowMetered: Boolean) {
+        if (subscription != owner || !canDownloadVisible()) return
+        clearReading()
+        downloadNotice = null
+        coordinator.download(owner, allowMetered)
+    }
+    private fun closeDownloadConsent() {
+        if (downloadConsentPanel == null) return
+        downloadConsentPanel = null
+        downloadConsentHost.removeAllViews()
     }
     private fun showModelHelp() {
         if (!resumed || isFinishing || isDestroyed || !hasWindowFocus() ||
