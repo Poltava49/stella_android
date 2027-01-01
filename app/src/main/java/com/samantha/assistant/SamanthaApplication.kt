@@ -9,10 +9,16 @@ import android.os.SystemClock
 import com.samantha.core.RouteSelectionAuthority
 
 open class SamanthaApplication : Application() {
-    internal val deviceDiagnostics: DeviceDiagnostics by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    private val diagnosticLogger = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val info = try { packageManager.getPackageInfo(packageName, 0) } catch (_: Exception) { null }
         DeviceDiagnostics(DiagnosticBuildInfo(info?.versionName ?: "UNKNOWN", info?.longVersionCode,
             android.os.Build.VERSION.SDK_INT, android.os.Build.MODEL ?: "UNKNOWN"), SystemClock::elapsedRealtime)
+    }
+    /** Settings owns explicit initialization. Product event paths must use the non-initializing accessor. */
+    internal val deviceDiagnostics: DeviceDiagnostics get() = diagnosticLogger.value
+    internal fun activeDeviceDiagnosticSink(): DeviceDiagnosticSink? {
+        if (!diagnosticLogger.isInitialized()) return null
+        return diagnosticLogger.value.takeIf { it.state().recording }
     }
     internal val deviceDiagnosticExporter: DeviceDiagnosticExporter by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         DeviceDiagnosticExporter({ uri -> contentResolver.openOutputStream(uri, "w") })
