@@ -302,11 +302,7 @@ class ServiceMemoryUiRoutingIndependentTest {
                     selection = (cycle.select(WakeAssemblyFixture.INPUT, WakeAssemblyFixture.OUTPUT) as RouteSelectionResult.Selected).selection
                 }
             } catch (failure: Throwable) {
-                currentRelease.countDown(); decodeRelease.countDown()
-                if (this::scenario.isInitialized) scenario.close()
-                FullSpeechEnvironment.factory = null; FullSpeechEnvironment.headsetReader = null
-                controlThread.quitSafely(); decoderThread.quitSafely()
-                controlThread.join(3000); decoderThread.join(3000)
+                releaseFixture(failure, stopOwnCycle = false)
                 throw failure
             }
         }
@@ -359,19 +355,45 @@ class ServiceMemoryUiRoutingIndependentTest {
         }
         fun <T> main(action: () -> T): T = lane(mainHandler, action)
         fun drain() { repeat(4) { lane(AudioRuntime.handler) {}; lane(decoder) {}; lane(control) {}; main {} } }
-        override fun close() {
-            currentRelease.countDown(); decodeRelease.countDown()
-            try {
-                main { session.get()?.let { cycle.stop(it, ServiceVoiceStop.UI) } }; drain()
-                assertFalse("Actual own cleanup before thread quit", AudioRuntime.isBusy()); assertFalse(InferenceRuntime.isBusy())
-            } finally {
-                scenario.onActivity { memoryUi.detachVisible(it) }; scenario.close()
-                FullSpeechEnvironment.factory = null; FullSpeechEnvironment.headsetReader = null
-                controlThread.quitSafely(); decoderThread.quitSafely()
-                controlThread.join(3000); decoderThread.join(3000)
-                assertFalse(controlThread.isAlive); assertFalse(decoderThread.isAlive)
+        private class CleanupFailure(val primaryFailure: Throwable,
+            val cleanupFailures: List<Throwable>) : RuntimeException("Fixture cleanup failed", primaryFailure)
+
+        /** Keep every failure explicitly; no cleanup step depends on an earlier step succeeding. */
+        private fun releaseFixture(primary: Throwable? = null, stopOwnCycle: Boolean) {
+            val failures = mutableListOf<Throwable>()
+            fun attempt(action: () -> Unit) {
+                try { action() } catch (failure: Throwable) { failures.add(failure) }
             }
+            attempt { currentRelease.countDown() }
+            attempt { decodeRelease.countDown() }
+            if (stopOwnCycle) {
+                attempt { main { session.get()?.let { cycle.stop(it, ServiceVoiceStop.UI) } } }
+                attempt { drain() }
+                attempt { assertFalse("Actual own cleanup before thread quit", AudioRuntime.isBusy()) }
+                attempt { assertFalse(InferenceRuntime.isBusy()) }
+            }
+            if (this::scenario.isInitialized) {
+                if (this::memoryUi.isInitialized) attempt { scenario.onActivity { memoryUi.detachVisible(it) } }
+                attempt { scenario.close() }
+            }
+            attempt { FullSpeechEnvironment.factory = null }
+            attempt { FullSpeechEnvironment.headsetReader = null }
+            attempt { controlThread.quitSafely() }
+            attempt { decoderThread.quitSafely() }
+            attempt { controlThread.join(3000) }
+            attempt { decoderThread.join(3000) }
+            if (stopOwnCycle) {
+                attempt { assertFalse(controlThread.isAlive) }
+                attempt { assertFalse(decoderThread.isAlive) }
+            }
+            if (primary != null) {
+                if (failures.isEmpty()) throw primary
+                throw CleanupFailure(primary, failures.toList())
+            }
+            if (failures.size == 1) throw failures.single()
+            if (failures.isNotEmpty()) throw CleanupFailure(failures.first(), failures.drop(1))
         }
+        override fun close() = releaseFixture(stopOwnCycle = true)
     }
     private class Host(private val app: Application, private val allowPrompt: Boolean) : ServiceVoiceServiceHost {
         val promotions = AtomicInteger(); val stops = AtomicInteger(); val playbackTypes = AtomicInteger()
