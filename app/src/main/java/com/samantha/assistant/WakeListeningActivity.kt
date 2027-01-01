@@ -122,10 +122,6 @@ class WakeListeningActivity : Activity() {
         super.onBackPressed()
     }
 
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (::memoryLayout.isInitialized) cycle.memoryFocusChanged(this, hasFocus)
-    }
     private fun refreshRoutes() {
         if (serviceMode.isChecked) {
             if (cycle.snapshot().busy) return
@@ -192,6 +188,7 @@ class WakeListeningActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (::memoryLayout.isInitialized) cycle.memoryFocusChanged(this, hasFocus)
         if (hasFocus) submitConfirmedSelection()
     }
 
