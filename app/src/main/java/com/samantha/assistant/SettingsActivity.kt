@@ -15,6 +15,7 @@ import android.widget.TextView
 
 /** Read-only app summaries. Configuration changes require an explicit system-settings action. */
 class SettingsActivity : Activity() {
+    private lateinit var diagnosticControls: DeviceDiagnosticsControls
     private lateinit var microphone: TextView
     private lateinit var bluetooth: TextView
     private lateinit var notifications: TextView
@@ -65,6 +66,7 @@ class SettingsActivity : Activity() {
         action(tools, R.id.shell_diagnostics_button, R.string.shell_diagnostics) {
             startActivity(Intent(this, MainActivity::class.java))
         }
+        diagnosticControls = DeviceDiagnosticsControls(this, tools, savedInstanceState)
         val about = card(content, R.string.shell_design_title)
         about.addView(UiStyle.text(TextView(this).apply { setText(R.string.shell_design_credit) }))
         action(about, R.id.shell_license_button, R.string.shell_license) {
@@ -83,6 +85,16 @@ class SettingsActivity : Activity() {
                 .show()
         }
         UiStyle.install(this, content, Destination.SETTINGS)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        diagnosticControls.saveState(outState)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        diagnosticControls.result(requestCode, resultCode, data)
     }
 
     private fun card(content: LinearLayout, title: Int): LinearLayout {
@@ -137,6 +149,7 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        diagnosticControls.resume()
         val web = WebSearchCoordinator.get(this)
         stopWebStatus = web.observeStatus { value ->
             webStatus.setText(when {
@@ -167,7 +180,13 @@ class SettingsActivity : Activity() {
     override fun onPause() {
         stopWebStatus?.invoke()
         stopWebStatus = null
+        diagnosticControls.pause()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        diagnosticControls.dispose()
+        super.onDestroy()
     }
 
     override fun onStop() {

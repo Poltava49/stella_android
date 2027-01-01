@@ -1,0 +1,17 @@
+<resources>
+    <item name="diagnostics_start" type="id"/><item name="diagnostics_stop" type="id"/>
+    <item name="diagnostics_clear" type="id"/><item name="diagnostics_export" type="id"/>
+    <item name="diagnostics_cancel" type="id"/><item name="diagnostics_status" type="id"/>
+    <string name="diagnostics_title">Запись диагностики</string>
+    <string name="diagnostics_privacy">Только технические состояния. Без звука, текстов, заметок, запросов и ключей. Запись хранится в памяти до закрытия процесса. ZIP сохраняется только по вашему выбору.</string>
+    <string name="diagnostics_start">Начать запись</string><string name="diagnostics_stop">Остановить запись</string>
+    <string name="diagnostics_clear">Очистить запись</string><string name="diagnostics_export">Сохранить ZIP</string>
+    <string name="diagnostics_cancel">Отменить сохранение</string>
+    <string name="diagnostics_state">%1$s. События: %2$d. Пропущено: %3$d.</string>
+    <string name="diagnostics_recording">Запись включена</string><string name="diagnostics_stopped">Запись выключена</string>
+    <string name="diagnostics_export_idle">Остановите запись перед сохранением.</string>
+    <string name="diagnostics_picking">Выберите место сохранения.</string><string name="diagnostics_writing">Сохранение ZIP…</string>
+    <string name="diagnostics_incomplete">Сохранение не завершено. Ожидается завершение ввода-вывода.</string>
+    <string name="diagnostics_saved">ZIP сохранён.</string><string name="diagnostics_failed">Не удалось сохранить ZIP. Частичный файл может остаться.</string>
+    <string name="diagnostics_cancelled">Сохранение отменено.</string>
+</resources>
