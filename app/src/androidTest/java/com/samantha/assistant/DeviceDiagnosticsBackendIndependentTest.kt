@@ -7,6 +7,10 @@ import java.io.IOException
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -234,6 +238,38 @@ class DeviceDiagnosticsBackendIndependentTest {
         assertTrue(bytes.size() > 0); assertTrue(bytes.size() <= 1048576)
         output.close(); assertEquals(1, closes)
         assertEquals(setOf("manifest.json", "events.jsonl"), entries(subject.snapshot()).keys)
+    }
+
+    @Test(timeout = 10000) fun heldActualZipWriteDoesNotHoldLoggerOrCloseCallerStream() {
+        val subject = logger(); subject.start(); subject.record(stage()); subject.stop()
+        val snapshot = subject.snapshot(); subject.start()
+        val entered = CountDownLatch(1); val release = CountDownLatch(1)
+        val first = AtomicBoolean(); val bytes = ByteArrayOutputStream(); var closes = 0
+        val output = object : OutputStream() {
+            override fun write(value: Int) {
+                if (first.compareAndSet(false, true)) {
+                    entered.countDown(); assertTrue(release.await(3, TimeUnit.SECONDS))
+                }
+                bytes.write(value)
+            }
+            override fun close() { closes++ }
+        }
+        val exporter = Executors.newSingleThreadExecutor()
+        val producer = Executors.newSingleThreadExecutor()
+        try {
+            val export = exporter.submit { writeDiagnosticZip(snapshot, output) }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            producer.submit { subject.record(stage(DiagnosticCode.DEVICE_LOST)) }.get(1, TimeUnit.SECONDS)
+            assertEquals(1, subject.state().eventCount)
+            assertEquals(0, closes)
+            release.countDown(); export.get(2, TimeUnit.SECONDS)
+            assertEquals(0, closes); assertTrue(bytes.size() > 0)
+        } finally {
+            release.countDown(); exporter.shutdownNow(); producer.shutdownNow()
+            assertTrue(exporter.awaitTermination(2, TimeUnit.SECONDS))
+            assertTrue(producer.awaitTermination(2, TimeUnit.SECONDS))
+        }
+        // This proves snapshot/producer separation, not the separate SAF owner's cancel settlement.
     }
 
     @Test fun zipWriteFailureIsNotReportedAsSuccessfulArchiveAndDoesNotCloseForeignOutput() {
