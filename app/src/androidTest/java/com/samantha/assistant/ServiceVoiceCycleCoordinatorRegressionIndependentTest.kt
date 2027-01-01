@@ -268,6 +268,29 @@ class ServiceVoiceCycleCoordinatorRegressionIndependentTest {
                                     permit: ServiceVoiceEffectPermit, selection: RouteSelection) = error("Unexpected output")
                                 override fun takeCleanup(registration: ServiceVoiceRegistration): ServiceVoiceOutputResult? = error("Unexpected output read")
                                 override fun stop(registration: ServiceVoiceRegistration) = error("No output record entered")
+                            // These non-memory scenarios must fail if they enter any service-memory boundary.
+                            }, memory = object : ServiceMemoryAdapter {
+                                override fun start(registration: ServiceVoiceRegistration, request: ServiceMemoryRequest,
+                                    access: ServiceMemoryAccess) = error("Unexpected service-memory start")
+                                override fun takeOutcome(registration: ServiceVoiceRegistration,
+                                    completion: ServiceMemoryCompletion): ServiceMemoryResult? = error("No service-memory job")
+                                override fun stop(registration: ServiceVoiceRegistration) = error("No service-memory job")
+                            }, memoryUi = object : ServiceMemoryUiPort {
+                                override fun present(registration: ServiceVoiceRegistration,
+                                    request: ServiceMemoryRequest) = error("Unexpected service-memory UI")
+                                override fun takeAction(registration: ServiceVoiceRegistration,
+                                    action: ServiceMemoryUiAction): ServiceMemoryUiRead? = error("No service-memory action")
+                                override fun showResult(registration: ServiceVoiceRegistration,
+                                    result: ServiceMemoryResult) = error("No service-memory result")
+                                override fun readSelection(registration: ServiceVoiceRegistration): ServiceMemorySelection? =
+                                    error("No service-memory selection")
+                                override fun offerRead(registration: ServiceVoiceRegistration, selection: ServiceMemorySelection,
+                                    access: ServiceMemoryReadAccess) = error("Unexpected service-memory reading")
+                                override fun readMode(registration: ServiceVoiceRegistration): ServiceVoiceOutputModeObservation? =
+                                    error("No service-memory reading")
+                                override fun takeReadCleanup(registration: ServiceVoiceRegistration): ServiceMemoryReadCleanup? =
+                                    error("No service-memory reading")
+                                override fun stop(registration: ServiceVoiceRegistration) = error("No service-memory UI")
                             })
                     }) }
                 // Actual lifecycle observers above precede real Activity creation/resume/focus.
