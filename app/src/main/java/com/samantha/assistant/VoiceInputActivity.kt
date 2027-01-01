@@ -6,7 +6,6 @@ import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
-import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -47,7 +46,11 @@ class VoiceInputActivity : Activity() {
     private lateinit var actionsContainer: LinearLayout
     private val traceContext = VoiceAdmissionTrace.capture()
     private val traceHost: Int? = traceContext?.let { System.identityHashCode(this) }
-    private var available = emptyList<AudioDeviceInfo>()
+    private var available = emptyList<VoiceDeviceFact>()
+    internal var deviceCatalogFactory: (VoiceInputActivity) -> VoiceDeviceCatalog = {
+        AndroidVoiceDeviceCatalog(it, handler)
+    }
+    private val deviceCatalog by lazy { deviceCatalogFactory(this) }
     private lateinit var devices: Spinner
     private lateinit var status: TextView
     private lateinit var transcript: TextView
@@ -380,8 +383,10 @@ class VoiceInputActivity : Activity() {
     private fun unlocked() = !getSystemService(KeyguardManager::class.java).isDeviceLocked
 
     private fun refreshDevices() {
-        available = if (hasPermissions()) getSystemService(AudioManager::class.java)
-            .availableCommunicationDevices.filter(::isHeadset) else emptyList()
+        available = if (hasPermissions()) deviceCatalog.snapshot().filter { it.type in setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET,
+        ) } else emptyList()
         devices.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
             available.map { getString(R.string.device_label, it.productName, it.id) })
     }
