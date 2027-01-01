@@ -206,6 +206,13 @@ class WakeListeningActivity : Activity() {
         render()
     }
 
+    private fun recordWakeDiagnostic(action: (DeviceDiagnosticSink) -> Unit) {
+        try {
+            val sink = (application as? SamanthaApplication)?.activeDeviceDiagnosticSink() ?: return
+            action(sink)
+        } catch (_: Throwable) { /* Observations cannot change route selection or lifecycle. */ }
+    }
+
     private fun validCatalog(routes: RouteEnumeration): Boolean {
         fun direction(ports: List<RoutePort>, role: RouteRole): Boolean {
             if (ports.size > 128) return false
@@ -222,6 +229,22 @@ class WakeListeningActivity : Activity() {
         val routes = if (serviceMode.isChecked) cycle.routes() else coordinator.routes()
         // Validate the entire raw enumeration before hiding unsupported rows.
         catalogValid = validCatalog(routes)
+        recordWakeDiagnostic { sink ->
+            // Route roles/families come from this same enumeration; no second device/permission probe.
+            val devices = (routes.inputs.asSequence() + routes.outputs.asSequence()).take(64).map {
+                DiagnosticDevice(it.id, when (it.family) {
+                    RouteFamily.SCO -> DiagnosticFamily.SCO
+                    RouteFamily.BLE_HEADSET -> DiagnosticFamily.BLE_HEADSET
+                    RouteFamily.WIRED_HEADSET -> DiagnosticFamily.WIRED_HEADSET
+                    RouteFamily.USB_HEADSET -> DiagnosticFamily.USB_HEADSET
+                    RouteFamily.OTHER -> DiagnosticFamily.OTHER
+                }, it.role == RouteRole.INPUT, it.role == RouteRole.OUTPUT)
+            }.toList()
+            sink.record(DeviceDiagnosticEvent.Catalog(DiagnosticArea.WAKE,
+                if (routes.inputs.isEmpty() && routes.outputs.isEmpty()) DiagnosticRead.UNKNOWN else DiagnosticRead.SUCCESS, devices))
+            sink.record(DeviceDiagnosticEvent.Stage(DiagnosticArea.WAKE, DiagnosticStage.CATALOG,
+                if (catalogValid) DiagnosticCode.NONE else DiagnosticCode.ROUTE_REJECTED, DiagnosticFlag.NO))
+        }
         inputs = if (catalogValid) routes.inputs.filter { it.family != RouteFamily.OTHER } else emptyList()
         outputs = if (catalogValid) routes.outputs.filter { it.family != RouteFamily.OTHER } else emptyList()
         inputChoice = inputChoice?.let { choice -> inputs.singleOrNull { it == choice } }
@@ -303,6 +326,8 @@ class WakeListeningActivity : Activity() {
         val revision = routeRevision
         val selected = if (service) cycle.select(selectedPair.first.id, selectedPair.second.id)
             else coordinator.select(selectedPair.first.id, selectedPair.second.id)
+        recordWakeDiagnostic { sink -> sink.record(DeviceDiagnosticEvent.Gate(DiagnosticArea.WAKE,
+            DiagnosticGate.SELECTED_ROUTE, if (selected is RouteSelectionResult.Selected) DiagnosticFlag.YES else DiagnosticFlag.NO)) }
         if (selected !is RouteSelectionResult.Selected) {
             admissionMessage = R.string.wake_route_unavailable
             render()
@@ -346,10 +371,20 @@ class WakeListeningActivity : Activity() {
             if (!serviceMode.isChecked) return
             serviceSession = cycle.startFromVisibleUi(this, selection)
             admissionMessage = if (serviceSession != null) R.string.wake_requesting else R.string.wake_denied
+            recordWakeDiagnostic { sink -> sink.record(DeviceDiagnosticEvent.Stage(DiagnosticArea.WAKE,
+                if (serviceSession != null) DiagnosticStage.CONNECTING else DiagnosticStage.FAILED,
+                if (serviceSession != null) DiagnosticCode.NONE else DiagnosticCode.REQUEST_REJECTED, DiagnosticFlag.UNKNOWN)) }
             render()
             return
         }
         val result = coordinator.enableFromVisibleUi(selection, consentAccepted = true)
+        recordWakeDiagnostic { sink -> sink.record(DeviceDiagnosticEvent.Stage(DiagnosticArea.WAKE,
+            if (result == WakeEnableResult.REQUESTED) DiagnosticStage.CONNECTING else DiagnosticStage.FAILED,
+            when (result) {
+                WakeEnableResult.REQUESTED -> DiagnosticCode.NONE
+                WakeEnableResult.DENIED -> DiagnosticCode.REQUEST_REJECTED
+                WakeEnableResult.BUSY -> DiagnosticCode.BUSY
+            }, if (result == WakeEnableResult.BUSY) DiagnosticFlag.YES else DiagnosticFlag.UNKNOWN)) }
         admissionMessage = when (result) {
             WakeEnableResult.REQUESTED -> R.string.wake_requesting
             WakeEnableResult.DENIED -> R.string.wake_denied
