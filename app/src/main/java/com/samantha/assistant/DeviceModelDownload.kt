@@ -71,6 +71,7 @@ internal class HttpsDeviceModelDownload(
     }
     private fun openBody(onBytes: (Long) -> Unit): InputStream {
         var target = URI(MODEL_URL)
+        var headerBytes = 0L
         for (hop in 0..3) {
             validateTarget(target)
             boundary(onBytes, 0)
@@ -93,7 +94,6 @@ internal class HttpsDeviceModelDownload(
             boundary(onBytes, 0)
             val code = connection.responseCode
             boundary(onBytes, 0)
-            var headerBytes = 0L
             for ((key, values) in connection.headerFields) {
                 if (key != null) headerBytes += key.toByteArray(Charsets.UTF_8).size + 2L
                 for (value in values.orEmpty()) headerBytes += value.toByteArray(Charsets.UTF_8).size + 2L
