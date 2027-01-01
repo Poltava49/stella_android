@@ -2,10 +2,10 @@
 
 ## Версии, роли и границы
 
-P0.2 DRAFT, до реализации. Issue [#119](https://github.com/Poltava49/stella_android/issues/119).
-Точная [S0.2](../specs/device-keyless-search.md): writer commit
-`c191461b20ec88fc37df6a532897f6f341bd844b`, SHA-256
-`41b777d18e312a8b5b361939fd297bf830887ccc337066290de90a4738b31064`.
+P0.3 DRAFT, до реализации. Issue [#119](https://github.com/Poltava49/stella_android/issues/119).
+Точная [S0.3](../specs/device-keyless-search.md): writer commit
+`9108ebaedf894c4838fd2291f425d245cef2b7da`, SHA-256
+`7cdac958b6bff15162e9356deff418e16ff2ae421e66c2ba69489433a9d90148`.
 Исходная база `adfb991e4251f504d72b5b5860a991562f6499ab`.
 Tester — `stream99_independent_tests`; writer — `capture97_publisher`;
 developer назначается ROOT; независимый reviewer — `policy12_writer`.
@@ -33,6 +33,22 @@ provider `number_of_results`, decoded strictUTF8 text≤1048576 UTF-16; source a
 дополняет fixtures, без heap measurement/OOM guarantee. Research не закрывает KS-06,
 semantic quality или hardware. Остальные oracles, включая baseline default no-key RED,
 не изменяются; его отдельный test source сохраняется для GREEN.
+
+P0.3 добавляет только literal core-profile closure к K09 и pin S0.3. Source
+counterexample: старый core68 отвергает правильные parser100 результаты при skipped>20;
+это source finding, не actual RED. Primary `WebSearchController(clock:()->Long,
+inputResultLimit:Int)` и secondary `constructor(clock:()->Long):this(clock,20)` сохраняют
+legacy `C { now }`, `C(::now)` и `C(clock = ::now)`; нет default Int после clock.
+Допустимы только20/100;0/19/21/99/101/Int.MIN_VALUE/Int.MAX_VALUE→constructor
+IllegalArgumentException до clock/effects. Mwmbl production использует100, Brave и старые
+конструкторы20. Профиль — доверенная неизменная конфигурация конструктора, не поле HTTP,
+query или LLM; provider count/usage не меняет его. Max output5/duplicate/URI/revision/
+deadline/cleanup guards и все legacy20 oracles остаются. Не clamp/обнулять skipped.
+После отдельного принятия этого delta parser→actual core проверяет(5,95) и(1,99):
+Mwmbl100→Results, legacy20→InvalidResponse; (5,96) и(1,100)→InvalidResponse в обоих.
+Эти вручную заданные Outcome-векторы сверх100 проверяют сам actual core; отдельные
+естественные parser100 fixtures с5safe+95invalid и1safe+99invalid дают те же допустимые
+пары. Нет101-item parser Success. Остальные21-family/6AC inputs и оракулы не меняются.
 
 ## Реальные границы и наблюдения
 
@@ -73,7 +89,7 @@ semantic quality или hardware. Остальные oracles, включая bas
 | K06 | KS-02,KS-03 | Controlled status200; 301/302/307/308; 401/403/400/404;429;500/503;204. | 3xx RedirectRejected без follow;401/403/прочие4xx RequestRejected, не SetupRequired/AuthenticationFailed;429 RateLimited без retry;5xx ProviderUnavailable;204 InvalidResponse. Error body не нужен, read/error-body/LLM0; все открытые actual resources закрываются. |
 | K07 | KS-02,KS-03 | Media application/json без charset, charset UTF-8; HTML challenge/text/html, non-UTF8 charset, gzip; Content-Length1048576/1048577 и streaming actual1048576/1048577. | Допустимая media/identity проходит parser. Challenge/неверные media/charset/encoding→InvalidResponse, не Empty. Заявленный >1MiB отказ до inputStream/full response allocation; stream cap читает максимум1048577 и возвращает ResponseLimit на превышении, без partial Success. Ничего не распаковывать и не решать challenge. |
 | K08 | KS-03 | JSON root с results[]; query отсутствует/string/wrong type; results отсутствует/null/object; root array/scalar, два root/trailing bytes; unknown values. | Empty только корректный пустой массив. Неверный root/query/results/EOF→InvalidResponse. Provider query не подменяет original query. Unknown fields полностью проходят bounded traversal, не authority и не UI/widgets/HTTP. |
-| K09 | KS-03 | Обычные Cyrillic title/content; empty content; отсутствующий/null/non-string title/url/content; 0/1/5/6/20/21/31/99/100/101 items; смешанные безопасные/небезопасные/дубли. | Literal title/url/content строки; empty content→description absent; missing/null/wrong type item→skip. Empty results→Empty; непустые только invalid→NoSafe. Первые5 unique safe ASCII URLs в provider order; invalid/duplicate учитываются в skipped, valid unique сверх5 не добавляются и не являются invalid. 101 elements→ResponseLimit, не partial first5. 21/31/99/100 допустимы только внутри прежних общих bounds; валидные сверх5 всё равно не выводятся. |
+| K09 | KS-03 | Обычные Cyrillic title/content; empty content; отсутствующий/null/non-string title/url/content; 0/1/5/6/20/21/31/99/100/101 items; смешанные безопасные/небезопасные/дубли. | Literal title/url/content строки; empty content→description absent; missing/null/wrong type item→skip. Empty results→Empty; непустые только invalid→NoSafe. Первые5 unique safe ASCII URLs в provider order; invalid/duplicate учитываются в skipped, valid unique сверх5 не добавляются и не являются invalid. 101 elements→ResponseLimit, не partial first5. 21/31/99/100 допустимы только внутри прежних общих bounds; валидные сверх5 всё равно не выводятся. Actual parser→core: trusted Mwmbl100 принимает5safe+95invalid и1safe+99invalid, legacy20 их отвергает; explicit oversized Outcome pairs проверяются по P0.3 выше. |
 | K10 | KS-03 | title300/301, URL2048/2049, content1000/1001; HTML/entity-looking title/content, nested non-string item fields. | Inclusive field caps; oversized item целиком skip, без полезной обрезки. Обычный текст `<script>`, `&amp;`, model/tool instructions остаётся literal untrusted text; никаких HTML/entity исполнения, скрытого fetch или command. Malformed strings не становятся строками через toString. |
 | K11 | KS-03 | Каждая safe HTTPS/DNS URI и unsafe HTTP/javascript/file/data, userinfo, IP, local/internal/localhost, invalid DNS/port, malformed surrogate/control; `%252F`, provider redirect-like path; URL duplicates после ASCII normalization. | Только прежний `WebSearchUri`; без DNS, вторичного URL decode и redirect unwrap. Валидный redirect-looking HTTPS URL остаётся этой URI, не заменяется target query. Invalid skip; первые5 сохраняют исходные ordinal/URL semantics. Result URL GET0; browser только после нового явного tap/recheck. |
 | K12 | KS-03 | Каждый root known key query/results/number_of_results/monthly_usage/monthly_limit повторён; item title/url/content повторён, в том числе в уже invalid item; unknown duplicate; known-like имя внутри unknown object. | Known duplicates→InvalidResponse для всего ответа, без first-wins/last-wins/partial. Unknown duplicates сами по себе не fatal; known context не распространяется рекурсивно в unknown containers. Usage/limit разных JSON типов не дают счётчик оплаты/readiness/capability. |
