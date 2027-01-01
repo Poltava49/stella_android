@@ -95,6 +95,27 @@ class DeviceDiagnosticsBackendIndependentTest {
         subject.stop()
         assertEquals(5, subject.state().eventCount); assertEquals(0L, subject.state().droppedCount)
         val decoded = lines(subject.snapshot()); assertEquals(5, decoded.size)
+        val expected = listOf(
+            setOf("microphone", "bluetooth", "notifications", "locked"),
+            setOf("area", "read", "devices"), setOf("area", "gate", "allowed"),
+            setOf("area", "stage", "code", "busy"),
+            setOf("stage", "receivedBytes", "totalBytes", "httpStatus", "failure"))
+        val common = setOf("sequence", "elapsedMs", "type")
+        decoded.forEachIndexed { index, row ->
+            assertEquals(expected[index] + common, row.keys().asSequence().toSet())
+            assertEquals((index + 1).toLong(), row.getLong("sequence"))
+            assertEquals(0L, row.getLong("elapsedMs"))
+        }
+        assertEquals("DENIED", decoded[1].getString("read"))
+        assertEquals(0, decoded[1].getJSONArray("devices").length())
+        assertTrue(decoded[4].isNull("totalBytes"))
+        val manifest = JSONObject(checkNotNull(canonical(subject.snapshot())["manifest.json"]))
+        assertEquals(setOf("schemaVersion", "build", "recording", "elapsedMs", "eventCount", "droppedCount", "truncated"),
+            manifest.keys().asSequence().toSet())
+        assertEquals(setOf("appVersionName", "appVersionCode", "sdk", "deviceModel"),
+            manifest.getJSONObject("build").keys().asSequence().toSet())
+        assertEquals(1, manifest.getInt("schemaVersion")); assertFalse(manifest.getBoolean("recording"))
+        assertEquals(5, manifest.getInt("eventCount"))
         val all = decoded.joinToString("\n")
         for (expected in listOf("DENIED", "SEARCH_SETTLED", "SEARCHING", "RATE_LIMITED", "HTTP"))
             assertTrue("Closed typed literal $expected", all.contains(expected))
