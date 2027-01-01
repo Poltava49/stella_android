@@ -19,11 +19,14 @@ internal class DeviceDiagnosticExporter(
     private class Job(val snapshot: DeviceDiagnosticSnapshot) : DeviceDiagnosticExportRequest {
         var started = false
         var revoked = false
+        var cancelCloseScheduled = false
         var stream: OutputStream? = null
         var closing = false
         var closed = false
         var done = false
-        var failure = false
+        var writeFailure: Throwable? = null
+        var closeFailure: Throwable? = null
+        var cancellationDispatchFailure: Throwable? = null
     }
     private val lock = Any()
     private var current: Job? = null
@@ -35,23 +38,26 @@ internal class DeviceDiagnosticExporter(
     }
     fun begin(request: DeviceDiagnosticExportRequest, uri: Uri) {
         val job = synchronized(lock) {
-            val own = current
+            val own = current ?: return
             if (own !== request || own.started || own.revoked) return
             own.started = true; status = DiagnosticExportStatus.WRITING; own
         }
         try { worker.execute { write(job, uri) } }
-        catch (_: Throwable) { synchronized(lock) { job.failure = true; job.done = true; job.closed = true; settle(job) } }
+        catch (failure: Throwable) { synchronized(lock) { job.writeFailure = failure; job.done = true; job.closed = true; settle(job) } }
     }
     fun cancel(request: DeviceDiagnosticExportRequest) {
         val job = synchronized(lock) {
-            val own = current
+            val own = current ?: return
             if (own !== request) return
             own.revoked = true
             if (!own.started) { current = null; status = DiagnosticExportStatus.CANCELLED; return }
-            status = DiagnosticExportStatus.INCOMPLETE; own
+            status = DiagnosticExportStatus.INCOMPLETE
+            if (own.cancelCloseScheduled) return
+            own.cancelCloseScheduled = true
+            own
         }
         // A separate retained closer can interrupt a blocked write. It has no retry.
-        try { closer.execute { close(job) } } catch (_: Throwable) { /* Busy until worker settles. */ }
+        try { closer.execute { close(job) } } catch (failure: Throwable) { synchronized(lock) { job.cancellationDispatchFailure = failure } }
     }
     private fun allowed(job: Job) = synchronized(lock) { current === job && !job.revoked }
     private fun write(job: Job, uri: Uri) {
@@ -65,7 +71,7 @@ internal class DeviceDiagnosticExporter(
             }
             if (!allowed(job)) throw IOException()
             writeDiagnosticZip(job.snapshot, guarded)
-        } catch (_: Throwable) { synchronized(lock) { job.failure = true } }
+        } catch (failure: Throwable) { synchronized(lock) { job.writeFailure = failure } }
         finally {
             close(job)
             synchronized(lock) {
@@ -81,13 +87,13 @@ internal class DeviceDiagnosticExporter(
             val own = job.stream ?: return
             job.closing = true; own
         }
-        try { stream.close() } catch (_: Throwable) { synchronized(lock) { job.failure = true } }
+        try { stream.close() } catch (failure: Throwable) { synchronized(lock) { job.closeFailure = failure } }
         finally { synchronized(lock) { job.closed = true; settle(job) } }
     }
     private fun settle(job: Job) {
         if (current === job && job.done && job.closed) {
             current = null
-            status = when { job.revoked -> DiagnosticExportStatus.CANCELLED; job.failure -> DiagnosticExportStatus.FAILED; else -> DiagnosticExportStatus.SAVED }
+            status = when { job.revoked -> DiagnosticExportStatus.CANCELLED; job.writeFailure != null || job.closeFailure != null || job.cancellationDispatchFailure != null -> DiagnosticExportStatus.FAILED; else -> DiagnosticExportStatus.SAVED }
         }
     }
 }
