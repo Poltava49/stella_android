@@ -121,6 +121,26 @@ class DeviceDiagnosticExporterIndependentTest {
         // Exact primary/close references are source-audited in private fixed slots, not fabricated by a test getter.
     }
 
+    @Test fun failureAtActualZipEndOfCentralDirectoryCannotPublishSaved() {
+        var centralDirectory = false; var finishReached = false; var closes = 0; var window = 0
+        val failure = IOException("PRIVATE_zip_finish_failure")
+        val owner = DeviceDiagnosticExporter({ object : OutputStream() {
+            override fun write(value: Int) {
+                window = (window shl 8) or (value and 255)
+                if (window == 0x504b0102) centralDirectory = true
+                if (centralDirectory && window == 0x504b0506) {
+                    finishReached = true; throw failure
+                }
+            }
+            override fun close() { closes++ }
+        } }, direct, direct)
+        val request = checkNotNull(owner.prepare(stoppedSnapshot())); owner.begin(request, uri)
+        assertTrue("Actual central directory was written", centralDirectory)
+        assertTrue("Actual ZIP finish reached EOCD", finishReached)
+        assertEquals(1, closes); assertFalse(owner.state().busy)
+        assertEquals(DiagnosticExportStatus.FAILED, owner.state().status)
+    }
+
     @Test fun cancelQueuedWorkerSuppressesOpenAndRepeatedCancelSchedulesAtMostOneCloser() {
         val worker = Queued(); val closer = Queued(); var opens = 0
         val owner = DeviceDiagnosticExporter({ opens++; ByteArrayOutputStream() }, worker, closer)
