@@ -34,9 +34,12 @@ internal class LocalLlmCoordinator internal constructor(
     private val promptBuilder: (String) -> ByteArray = LocalAnswerPolicy::prompt,
     private val summaryFinalDeliveryReceiver: ((Runnable) -> Unit)? = null,
     private val summaryPromptBuilder: (WebSummaryPrompt) -> ByteArray = WebSummaryPrompt::renderModelPrompt,
-    private val downloadFactory: () -> DeviceModelDownload = { HttpsDeviceModelDownload() },
+    private val downloadFactory: () -> DeviceModelDownload = {
+        HttpsDeviceModelDownload(diagnosticSink = activeDownloadDiagnostics(application))
+    },
     private val networkState: () -> DeviceModelNetwork = { deviceModelNetwork(application) },
     private val downloadClock: () -> Long = SystemClock::elapsedRealtime,
+    private val diagnosticSink: DeviceDiagnosticSink? = null,
 ) {
     internal interface Engine {
         fun create(): Long
@@ -556,6 +559,52 @@ internal class LocalLlmCoordinator internal constructor(
         }
     }
 
+    private fun recordDownloadDiagnostic(action: (DeviceDiagnosticSink) -> Unit) {
+        try {
+            val sink = diagnosticSink ?: activeDownloadDiagnostics(application) ?: return
+            action(sink)
+        } catch (_: Throwable) { /* Diagnostics cannot affect admission, IO or cleanup. */ }
+    }
+    private fun emitDownloadState(current: Job) {
+        if (!current.downloading) return
+        recordDownloadDiagnostic { sink ->
+            val events = synchronized(lock) {
+                val busy = job === current
+                val error = current.downloadError
+                val stage = when {
+                    !current.cleanupSucceeded -> DiagnosticStage.UNKNOWN
+                    !busy && error != null -> DiagnosticStage.FAILED
+                    !busy && current.cancelled.get() && !current.committed -> DiagnosticStage.CANCELLED
+                    !busy && current.committed && current.result == Status.INSTALLED -> DiagnosticStage.SETTLED
+                    !busy -> DiagnosticStage.FAILED
+                    current.committed || current.workerDone || current.cancelled.get() -> DiagnosticStage.RELEASING
+                    else -> DiagnosticStage.CONNECTING
+                }
+                val code = when {
+                    !current.cleanupSucceeded -> DiagnosticCode.CLEANUP_UNKNOWN
+                    error == DownloadError.DEADLINE -> DiagnosticCode.TIMEOUT
+                    error == DownloadError.METERED -> DiagnosticCode.ACCESS_DENIED
+                    error == DownloadError.NETWORK || error == DownloadError.STORAGE -> DiagnosticCode.IO_ERROR
+                    error != null -> DiagnosticCode.UNKNOWN
+                    stage == DiagnosticStage.SETTLED -> DiagnosticCode.READY
+                    stage == DiagnosticStage.FAILED -> DiagnosticCode.UNKNOWN
+                    else -> DiagnosticCode.NONE
+                }
+                val failure = when (error) {
+                    DownloadError.DEADLINE -> DiagnosticFailure.TIMEOUT
+                    DownloadError.NETWORK, DownloadError.STORAGE -> DiagnosticFailure.IO
+                    null -> if (current.cleanupSucceeded) DiagnosticFailure.NONE else DiagnosticFailure.OTHER
+                    else -> DiagnosticFailure.OTHER
+                }
+                DeviceDiagnosticEvent.Stage(DiagnosticArea.DOWNLOAD, stage, code,
+                    if (busy) DiagnosticFlag.YES else DiagnosticFlag.NO) to
+                    DeviceDiagnosticEvent.Download(stage, current.progress?.bytes ?: 0L,
+                        store.expectedSize, null, failure)
+            }
+            sink.record(events.first)
+            sink.record(events.second)
+        }
+    }
     fun download(owner: Long): Boolean = download(owner, allowMetered = false)
     fun download(owner: Long, allowMetered: Boolean): Boolean {
         check(Looper.myLooper() == Looper.getMainLooper())
@@ -680,6 +729,12 @@ internal class LocalLlmCoordinator internal constructor(
                             listener to stateLocked(current.owner)
                         }
                     }
+                    if (delivery != null) recordDownloadDiagnostic { sink ->
+                        val progress = delivery.second.download
+                        if (progress != null) sink.record(DeviceDiagnosticEvent.Download(
+                            if (progress.phase == DownloadPhase.CONNECTING) DiagnosticStage.CONNECTING else DiagnosticStage.DOWNLOADING,
+                            progress.bytes, progress.total, null, DiagnosticFailure.NONE))
+                    }
                     delivery?.let { it.first(it.second, null) }
                 }, ack = { synchronized(lock) { current.progressPending = false } }, reserved = true)
             }, delay)
@@ -729,6 +784,7 @@ internal class LocalLlmCoordinator internal constructor(
             status = Status.STOPPING
         }
         scheduleSourceClose(current)
+        emitDownloadState(current)
         publish()
     }
     fun install(owner: Long, uri: Uri): Boolean {
@@ -799,6 +855,7 @@ internal class LocalLlmCoordinator internal constructor(
             // A missing cancel symbol does not authorize concurrent free or a replacement job.
         }
         scheduleSourceClose(target.first)
+        emitDownloadState(target.first)
         publish()
     }
     private fun scheduleSourceClose(current: Job) {
@@ -830,6 +887,7 @@ internal class LocalLlmCoordinator internal constructor(
                         current.pendingCloses--
                         completeIfSettled(current)
                     }
+                    emitDownloadState(current)
                     publish()
                 }
             }
@@ -926,7 +984,7 @@ internal class LocalLlmCoordinator internal constructor(
                 return false
             }
         }
-        if (downloadRequest) beginDownloadObservation(current)
+        if (downloadRequest) { beginDownloadObservation(current); emitDownloadState(current) }
         publish()
         val timeout = Runnable {
             synchronized(lock) { if (job !== current) return@Runnable }
@@ -972,6 +1030,7 @@ internal class LocalLlmCoordinator internal constructor(
                     current.workerDone = true
                     completeIfSettled(current)
                 }
+                emitDownloadState(current)
                 publish()
                 } catch (cleanup: Throwable) {
                     val original = primary

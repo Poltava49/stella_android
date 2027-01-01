@@ -1,5 +1,6 @@
 package com.samantha.assistant
 
+import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -21,6 +22,11 @@ internal interface DeviceModelDownload : Closeable {
 
 internal enum class DeviceModelNetwork { OFFLINE, UNMETERED, METERED }
 
+/** No lazy logger/native construction and no platform reads when recording is off. */
+internal fun activeDownloadDiagnostics(application: Application): DeviceDiagnosticSink? = try {
+    (application as? SamanthaApplication)?.activeDeviceDiagnosticSink()
+} catch (_: Throwable) { null }
+
 internal fun deviceModelNetwork(context: Context): DeviceModelNetwork {
     val manager = context.getSystemService(ConnectivityManager::class.java) ?: return DeviceModelNetwork.OFFLINE
     val network = manager.activeNetwork ?: return DeviceModelNetwork.OFFLINE
@@ -35,6 +41,7 @@ internal class HttpsDeviceModelDownload(
     private val connectionFactory: (URL) -> HttpsURLConnection = { it.openConnection() as HttpsURLConnection },
     private val clock: () -> Long = SystemClock::elapsedRealtime,
     private val expectedBytes: Long = LocalModelStore.PRODUCTION.size,
+    private val diagnosticSink: DeviceDiagnosticSink? = null,
 ) : DeviceModelDownload {
     private val lock = Any()
     private var closed = false
@@ -93,6 +100,12 @@ internal class HttpsDeviceModelDownload(
             connection.connect()
             boundary(onBytes, 0)
             val code = connection.responseCode
+            // Closed numeric facts only; signed destination/headers never enter diagnostics.
+            try {
+                diagnosticSink?.record(DeviceDiagnosticEvent.Download(DiagnosticStage.CONNECTING,
+                    0, expectedBytes, code.takeIf { it in 100..599 },
+                    if (code == 200 || code in REDIRECTS) DiagnosticFailure.NONE else DiagnosticFailure.HTTP))
+            } catch (_: Throwable) { /* Observational failure cannot change this request. */ }
             boundary(onBytes, 0)
             for ((key, values) in connection.headerFields) {
                 if (key != null) headerBytes += key.toByteArray(Charsets.UTF_8).size + 2L
