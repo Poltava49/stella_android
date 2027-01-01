@@ -35,7 +35,7 @@ class VoiceInputActivity : Activity() {
     private var questionActions: VoiceQuestionActions? = null
     private var questionMode = false
     private var resumed = false
-    private var observedPermissions = arrayOf(DiagnosticFlag.UNKNOWN, DiagnosticFlag.UNKNOWN, DiagnosticFlag.UNKNOWN)
+    private var observedPermissions: Array<DiagnosticFlag>? = null
     private var lastDiagnosticContext: DeviceDiagnosticEvent.Context? = null
     private var lastDiagnosticGate: DeviceDiagnosticEvent.Gate? = null
     private var lastDiagnosticStage: DeviceDiagnosticEvent.Stage? = null
@@ -89,10 +89,14 @@ class VoiceInputActivity : Activity() {
             if (!active) return
             val accessUnlocked = unlocked()
             val accessPermissions = if (accessUnlocked) hasPermissions() else null
-            val observed = if (accessPermissions != null) observedPermissions else
-                arrayOf(DiagnosticFlag.UNKNOWN, DiagnosticFlag.UNKNOWN, DiagnosticFlag.UNKNOWN)
-            recordDiagnostic(DeviceDiagnosticEvent.Context(observed[0], observed[1], observed[2],
-                if (accessUnlocked) DiagnosticFlag.NO else DiagnosticFlag.YES))
+            diagnosticObservation {
+                val observed = if (accessPermissions != null) observedPermissions else null
+                recordDiagnostic(DeviceDiagnosticEvent.Context(
+                    observed?.get(0) ?: DiagnosticFlag.UNKNOWN,
+                    observed?.get(1) ?: DiagnosticFlag.UNKNOWN,
+                    observed?.get(2) ?: DiagnosticFlag.UNKNOWN,
+                    if (accessUnlocked) DiagnosticFlag.NO else DiagnosticFlag.YES))
+            }
             if (!accessUnlocked || accessPermissions == false) {
                 cancelAndClear(VoiceAdmissionReason.AUTHORIZATION, accessPermissions, accessUnlocked)
             }
@@ -334,13 +338,17 @@ class VoiceInputActivity : Activity() {
                 .putExtra(AudioDiagnosticService.DEVICE_ID, outputId)
                 .putExtra(AudioDiagnosticService.DICTATION_TOKEN, next.token))
         } catch (_: IllegalStateException) {
-            recordDiagnostic(DeviceDiagnosticEvent.Stage(DiagnosticArea.CAPTURE, DiagnosticStage.FAILED,
-                DiagnosticCode.REQUEST_REJECTED, DiagnosticFlag.UNKNOWN))
+            diagnosticObservation {
+                recordDiagnostic(DeviceDiagnosticEvent.Stage(DiagnosticArea.CAPTURE, DiagnosticStage.FAILED,
+                    DiagnosticCode.REQUEST_REJECTED, DiagnosticFlag.UNKNOWN))
+            }
             next.fail(next.token, DictationError.CAPTURE_ERROR)
             DictationCoordinator.discard(next)
         } catch (_: SecurityException) {
-            recordDiagnostic(DeviceDiagnosticEvent.Stage(DiagnosticArea.CAPTURE, DiagnosticStage.FAILED,
-                DiagnosticCode.SECURITY_ERROR, DiagnosticFlag.UNKNOWN))
+            diagnosticObservation {
+                recordDiagnostic(DeviceDiagnosticEvent.Stage(DiagnosticArea.CAPTURE, DiagnosticStage.FAILED,
+                    DiagnosticCode.SECURITY_ERROR, DiagnosticFlag.UNKNOWN))
+            }
             next.fail(next.token, DictationError.CAPTURE_ERROR)
             DictationCoordinator.discard(next)
         }
@@ -404,12 +412,17 @@ class VoiceInputActivity : Activity() {
     }
 
     private fun hasPermissions(): Boolean {
-        val observed = arrayOf(DiagnosticFlag.UNKNOWN, DiagnosticFlag.UNKNOWN, DiagnosticFlag.UNKNOWN)
+        var observed: Array<DiagnosticFlag>? = null
+        diagnosticObservation {
+            observed = arrayOf(DiagnosticFlag.UNKNOWN, DiagnosticFlag.UNKNOWN, DiagnosticFlag.UNKNOWN)
+        }
+        var index = 0
         // Preserve the original all() short circuit and platform-read order.
-        val allowed = permissions.withIndex().all { (index, permission) ->
-            (permissionReader(permission) == PackageManager.PERMISSION_GRANTED).also {
-                observed[index] = if (it) DiagnosticFlag.YES else DiagnosticFlag.NO
-            }
+        val allowed = permissions.all { permission ->
+            val granted = permissionReader(permission) == PackageManager.PERMISSION_GRANTED
+            diagnosticObservation { observed?.set(index, if (granted) DiagnosticFlag.YES else DiagnosticFlag.NO) }
+            index++
+            granted
         }
         observedPermissions = observed
         return allowed
@@ -442,7 +455,11 @@ class VoiceInputActivity : Activity() {
         } catch (_: Throwable) { /* Observation cannot replace capture behavior or its original failure. */ }
     }
 
-    private fun recordCaptureState(phase: DictationPhase?, blocker: Int?) {
+    private inline fun diagnosticObservation(block: () -> Unit) {
+        try { block() } catch (_: Throwable) { /* Optional observation cannot interrupt mandatory cleanup. */ }
+    }
+
+    private fun recordCaptureState(phase: DictationPhase?, blocker: Int?) = diagnosticObservation {
         val gate = when (blocker) {
             R.string.inference_cleanup_error -> DiagnosticGate.INFERENCE_CLEAN
             R.string.speech_cleanup_error -> DiagnosticGate.AUDIO_CLEAN
@@ -616,6 +633,10 @@ class VoiceInputActivity : Activity() {
     override fun onStart() {
         super.onStart()
         active = true
+        // Settings may have replaced the recording session while this Activity was stopped.
+        lastDiagnosticContext = null
+        lastDiagnosticGate = null
+        lastDiagnosticStage = null
         observeDeviceCatalog()
         questionActions?.start()
         refreshDevices()
