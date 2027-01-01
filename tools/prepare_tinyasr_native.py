@@ -76,6 +76,18 @@ _DIAGNOSTIC_CODES = {
     "NDK_REVISION": "NDK_PREPARATION",
     "AMBIENT_CARGO_CONFIG": "PRE_CARGO",
 }
+_NDK_AREA_CODES = {
+    "NDK_SDK_OWNERSHIP",
+    "NDK_ARCHIVE_VERIFY",
+    "NDK_RESERVE_UNKNOWN",
+    "NDK_UNPACK",
+    "NDK_MARKER",
+    "NDK_CLOSURE",
+}
+_DIAGNOSTIC_CODES.update(
+    {code: "NDK_PREPARATION" for code in _NDK_AREA_CODES}
+    | {"NDK_RESERVE_CAP": "NDK_PREPARATION", "NDK_RESERVE_FREE": "NDK_PREPARATION"}
+)
 _DIAGNOSTIC_TYPES = {
     "TimeoutError",
     "OSError",
@@ -119,18 +131,25 @@ def valid_diagnostic(value: Any, stage: str | None = None) -> bool:
         value["code"] == "UNCLASSIFIED"
         or (
             _DIAGNOSTIC_CODES.get(value["code"]) == value["stage"]
-            and value["type"] == "ValueError"
+            and (value["code"] in _NDK_AREA_CODES or value["type"] == "ValueError")
         )
     )
 
 
 def error_diagnostic(error: BaseException) -> dict[str, Any]:
-    saved = _FAILURE.get()
-    if saved is not None and saved[0] is error and valid_diagnostic(saved[1]):
-        return dict(saved[1])
+    try:
+        saved = _FAILURE.get()
+        if saved is not None and saved[0] is error and valid_diagnostic(saved[1]):
+            return dict(saved[1])
+    except BaseException:
+        saved = None
+    try:
+        stage = _STAGE.get()
+    except BaseException:
+        stage = "UNSCOPED"
     return {
         "version": 1,
-        "stage": _STAGE.get(),
+        "stage": stage,
         "code": "UNCLASSIFIED",
         "type": diagnostic_type(error),
     }
@@ -145,12 +164,17 @@ def remember_failure(
     try:
         saved = _FAILURE.get()
         if saved is not None and saved[0] is error:
-            return
+            if not (
+                code in _NDK_AREA_CODES
+                and valid_diagnostic(saved[1], "NDK_PREPARATION")
+                and saved[1]["code"] == "UNCLASSIFIED"
+            ):
+                return
         value = diagnostic if diagnostic is not None else error_diagnostic(error)
         if (
             diagnostic is None
             and _DIAGNOSTIC_CODES.get(code) == value["stage"]
-            and value["type"] == "ValueError"
+            and (code in _NDK_AREA_CODES or value["type"] == "ValueError")
         ):
             value["code"] = code
         if valid_diagnostic(value):
@@ -160,22 +184,31 @@ def remember_failure(
 
 
 class DiagnosticScope:
-    def __init__(self, stage: str) -> None:
+    def __init__(self, stage: str, code: str = "UNCLASSIFIED") -> None:
+        self.code = code
         self.stage = stage if stage in _DIAGNOSTIC_STAGES else "UNSCOPED"
         self.token: Token[str] | None = None
 
     def __enter__(self) -> None:
-        self.token = _STAGE.set(self.stage)
+        try:
+            self.token = _STAGE.set(self.stage)
+        except BaseException:
+            self.token = None
 
     def __exit__(
         self, kind: object, error: BaseException | None, trace: object
     ) -> None:
         try:
             if error is not None:
-                remember_failure(error)
+                remember_failure(error, self.code)
+        except BaseException:
+            return
         finally:
             if self.token is not None:
-                _STAGE.reset(self.token)
+                try:
+                    _STAGE.reset(self.token)
+                except BaseException:
+                    return
 
 
 def diagnostic_stage(
@@ -586,12 +619,31 @@ def disk_guard(roots: list[Path], maximum: int) -> None:
                 need(path.is_dir(), "Special storage entry")
 
 
-def reserve(root: Path, amount: int, limits: dict[str, Any]) -> None:
-    need(
-        amount <= limits["maxDiskBytes"]
-        and shutil.disk_usage(root).free >= amount + limits["minFreeBytes"],
-        "Insufficient disk reserve",
-    )
+def reserve(
+    root: Path,
+    amount: int,
+    limits: dict[str, Any],
+    *,
+    ndk_diagnostic: bool = False,
+) -> None:
+    if ndk_diagnostic:
+        # The right operand records only that it was reached, without reevaluation.
+        code = "NDK_RESERVE_CAP"
+        need(
+            amount <= limits["maxDiskBytes"]
+            and (
+                (code := "NDK_RESERVE_FREE"),
+                shutil.disk_usage(root).free >= amount + limits["minFreeBytes"],
+            )[1],
+            "Insufficient disk reserve",
+            diagnostic_code=code,
+        )
+    else:
+        need(
+            amount <= limits["maxDiskBytes"]
+            and shutil.disk_usage(root).free >= amount + limits["minFreeBytes"],
+            "Insufficient disk reserve",
+        )
 
 
 # Bounded worker/header/ELF parsing adapted from independently accepted v2 executor6521.
@@ -1555,55 +1607,66 @@ def installed_ndk(
     limits: dict[str, Any],
     budget: Deadline,
 ) -> tuple[Path, list[dict[str, Any]]]:
-    safe(sdk)
-    if not sdk.exists():
-        sdk.mkdir(mode=0o700)
-    need(sdk.is_dir() and sdk.stat().st_uid == os.getuid(), "Unowned SDK root")
-    parent = sdk / "ndk"
-    if not parent.exists():
-        parent.mkdir(mode=0o700)
-    safe(parent)
-    need(parent.stat().st_uid == os.getuid(), "Unowned NDK parent")
-    ndk = parent / "28.2.13676358"
-    if not ndk.exists():
-        row = c["hosts"][host]["ndk"]["archive"]
-        need(row is not None, "Existing verified NDK required")
-        archive = cache / "archives" / row["filename"]
-        verify_file(archive, row, budget)
-        reserve(parent, limits["maxExpandedBytes"], limits)
-        bounded_operation(
-            lambda: unpack_zip(archive, ndk, limits, "android-ndk-r28c"),
-            budget.left(limits["unpackSeconds"]),
-            limits["stopGraceSeconds"],
-        )
-        write_json(
-            ndk / MARKER,
-            {
-                "version": 1,
-                "inputsSha256": INPUT_SHA,
-                "archiveSha256": checksum(archive, deadline=budget),
-                "host": host,
-            },
-        )
+    with DiagnosticScope("NDK_PREPARATION", "NDK_SDK_OWNERSHIP"):
+        safe(sdk)
+        if not sdk.exists():
+            sdk.mkdir(mode=0o700)
+        need(sdk.is_dir() and sdk.stat().st_uid == os.getuid(), "Unowned SDK root")
+        parent = sdk / "ndk"
+        if not parent.exists():
+            parent.mkdir(mode=0o700)
+        safe(parent)
+        need(parent.stat().st_uid == os.getuid(), "Unowned NDK parent")
+        ndk = parent / "28.2.13676358"
+    with DiagnosticScope("NDK_PREPARATION", "NDK_SDK_OWNERSHIP"):
+        missing = not ndk.exists()
+    if missing:
+        with DiagnosticScope("NDK_PREPARATION", "NDK_ARCHIVE_VERIFY"):
+            row = c["hosts"][host]["ndk"]["archive"]
+            need(row is not None, "Existing verified NDK required")
+            archive = cache / "archives" / row["filename"]
+            verify_file(archive, row, budget)
+        with DiagnosticScope("NDK_PREPARATION", "NDK_RESERVE_UNKNOWN"):
+            reserve(parent, limits["maxExpandedBytes"], limits, ndk_diagnostic=True)
+        with DiagnosticScope("NDK_PREPARATION", "NDK_UNPACK"):
+            bounded_operation(
+                lambda: unpack_zip(archive, ndk, limits, "android-ndk-r28c"),
+                budget.left(limits["unpackSeconds"]),
+                limits["stopGraceSeconds"],
+            )
+        with DiagnosticScope("NDK_PREPARATION", "NDK_MARKER"):
+            write_json(
+                ndk / MARKER,
+                {
+                    "version": 1,
+                    "inputsSha256": INPUT_SHA,
+                    "archiveSha256": checksum(archive, deadline=budget),
+                    "host": host,
+                },
+            )
     elif measurement:
-        # Never bless an arbitrary preinstalled SDK directory by version name.
-        marker = read_json(ndk / MARKER)
-        row = c["hosts"][host]["ndk"]["archive"]
-        need(
-            row is not None
-            and marker["inputsSha256"] == INPUT_SHA
-            and marker["host"] == host,
-            "Unknown bootstrap NDK",
-        )
-        verify_file(cache / "archives" / row["filename"], row, budget)
-        need(
-            marker["archiveSha256"]
-            == checksum(cache / "archives" / row["filename"], deadline=budget),
-            "NDK provenance mismatch",
-        )
-    rows = ndk_closure(ndk, host, budget)
-    if not measurement:
-        check_ndk(ndk, ndk_rows(native, host), budget)
+        with DiagnosticScope("NDK_PREPARATION", "NDK_MARKER"):
+            # Never bless an arbitrary preinstalled SDK directory by version name.
+            marker = read_json(ndk / MARKER)
+            row = c["hosts"][host]["ndk"]["archive"]
+            need(
+                row is not None
+                and marker["inputsSha256"] == INPUT_SHA
+                and marker["host"] == host,
+                "Unknown bootstrap NDK",
+            )
+        with DiagnosticScope("NDK_PREPARATION", "NDK_ARCHIVE_VERIFY"):
+            verify_file(cache / "archives" / row["filename"], row, budget)
+        with DiagnosticScope("NDK_PREPARATION", "NDK_MARKER"):
+            need(
+                marker["archiveSha256"]
+                == checksum(cache / "archives" / row["filename"], deadline=budget),
+                "NDK provenance mismatch",
+            )
+    with DiagnosticScope("NDK_PREPARATION", "NDK_CLOSURE"):
+        rows = ndk_closure(ndk, host, budget)
+        if not measurement:
+            check_ndk(ndk, ndk_rows(native, host), budget)
     return ndk, rows
 
 
