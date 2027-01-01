@@ -166,20 +166,19 @@ class MwmblWebSearchAdapterIndependentTest {
         } finally { CookieHandler.setDefault(previous) }
     }
 
-    @Test fun tlsTimeoutIoAndCurrentDeadlineHaveLiteralOutcomes() {
+    @Test fun tlsTimeoutIoAndExpiredDeadlineHaveLiteralOutcomes() {
         for ((failure, expected) in listOf(SSLException("Synthetic TLS") to C.Code.TlsError,
             SocketTimeoutException("Synthetic timeout") to C.Code.Timeout, IOException("Synthetic IO") to C.Code.NetworkError)) {
             val connection = Connection(URL("https://api.mwmbl.org")); connection.connectFailure = failure
             code(expected, execute(connection)); assertEquals(1, connection.connects); assertEquals(1, connection.disconnects)
         }
-        for (now in listOf(20999L, 21000L, 21001L)) {
+        for (now in listOf(21000L, 21001L)) {
             val connection = Connection(URL("https://api.mwmbl.org"))
-            val outcome = execute(connection, now = { now })
-            if (now < 21000L) {
-                assertSame(C.Outcome.Empty, outcome)
-                assertTrue(connection.connectTimeout in 1..1); assertTrue(connection.readTimeout in 1..1)
-            } else { code(C.Code.Timeout, outcome); assertEquals(0, connection.connects) }
+            code(C.Code.Timeout, execute(connection, now = { now }))
+            assertEquals(0, connection.connects)
         }
+        // A 1ms positive budget does not guarantee real-time completion. Exact19999 admission
+        // remains a pure-core oracle; this transport also charges actual physical elapsed time.
     }
 
     @Test(timeout = 10000) fun heldActualReadCancelledLateBytesCannotBecomeResults() {
