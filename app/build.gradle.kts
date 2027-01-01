@@ -4,7 +4,7 @@ android {
     compileSdk = 36
     ndkVersion = "28.2.13676358"
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.31.6" } }
-    defaultConfig { applicationId = "com.samantha.assistant"; minSdk = 33; targetSdk = 36; versionCode = 7; versionName = "0.6.0"; testInstrumentationRunner = "com.samantha.assistant.WakeAssemblyTestRunner"; testInstrumentationRunnerArguments["clearPackageData"] = "true" }
+    defaultConfig { applicationId = "com.samantha.assistant"; minSdk = 33; targetSdk = 36; versionCode = 8; versionName = "0.6.1"; testInstrumentationRunner = "com.samantha.assistant.WakeAssemblyTestRunner"; testInstrumentationRunnerArguments["clearPackageData"] = "true" }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     defaultConfig { ndk { abiFilters += listOf("arm64-v8a", "x86_64") } }
