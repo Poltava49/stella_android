@@ -36,4 +36,8 @@
     <string name="wake_interrupted">Доступ к звуку прерван другим приложением.</string>
     <string name="wake_context_lost">Запуск отменён. Вернитесь на экран и включите ожидание заново.</string>
     <string name="wake_timeout">Время ожидания истекло. Для продолжения включите его заново.</string>
+    <string name="wake_choose_input">Выберите вход гарнитуры</string>
+    <string name="wake_choose_output">Выберите выход гарнитуры</string>
+    <string name="wake_choose_routes">Выберите вход и выход гарнитуры. Затем включите ожидание.</string>
+    <string name="wake_catalog_unavailable">Список устройств недоступен. Проверьте разрешения и обновите список.</string>
 </resources>
