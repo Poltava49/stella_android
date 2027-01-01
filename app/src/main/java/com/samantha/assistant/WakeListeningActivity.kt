@@ -230,18 +230,6 @@ class WakeListeningActivity : Activity() {
         // Validate the entire raw enumeration before hiding unsupported rows.
         catalogValid = validCatalog(routes)
         recordWakeDiagnostic { sink ->
-            // Route roles/families come from this same enumeration; no second device/permission probe.
-            val devices = (routes.inputs.asSequence() + routes.outputs.asSequence()).take(64).map {
-                DiagnosticDevice(it.id, when (it.family) {
-                    RouteFamily.SCO -> DiagnosticFamily.SCO
-                    RouteFamily.BLE_HEADSET -> DiagnosticFamily.BLE_HEADSET
-                    RouteFamily.WIRED_HEADSET -> DiagnosticFamily.WIRED_HEADSET
-                    RouteFamily.USB_HEADSET -> DiagnosticFamily.USB_HEADSET
-                    RouteFamily.OTHER -> DiagnosticFamily.OTHER
-                }, it.role == RouteRole.INPUT, it.role == RouteRole.OUTPUT)
-            }.toList()
-            sink.record(DeviceDiagnosticEvent.Catalog(DiagnosticArea.WAKE,
-                if (routes.inputs.isEmpty() && routes.outputs.isEmpty()) DiagnosticRead.UNKNOWN else DiagnosticRead.SUCCESS, devices))
             sink.record(DeviceDiagnosticEvent.Stage(DiagnosticArea.WAKE, DiagnosticStage.CATALOG,
                 if (catalogValid) DiagnosticCode.NONE else DiagnosticCode.ROUTE_REJECTED, DiagnosticFlag.NO))
         }
