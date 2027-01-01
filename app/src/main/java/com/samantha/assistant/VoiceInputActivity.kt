@@ -327,12 +327,12 @@ class VoiceInputActivity : Activity() {
         if (origin == CaptureOrigin.MANUAL) refreshDevices()
         val outputId = selectedOutputId() ?: return
         val blocker = captureBlocker(outputId, origin)
-        recordCaptureState(session?.snapshot?.phase, blocker)
+        diagnosticObservation { recordCaptureState(session?.snapshot?.phase, blocker) }
         if (blocker != null) return
         cancelAndClear(VoiceAdmissionReason.BEGIN_CAPTURE)
         val next = DictationCoordinator.reserve(observation = traceContext, traceHost = traceHost) { owner, proposal -> showProposal(owner, proposal) } ?: return
         bindSession(next)
-        recordCaptureState(next.snapshot.phase, null)
+        diagnosticObservation { recordCaptureState(next.snapshot.phase, null) }
         try {
             startForegroundService(Intent(this, AudioDiagnosticService::class.java)
                 .putExtra(AudioDiagnosticService.DEVICE_ID, outputId)
