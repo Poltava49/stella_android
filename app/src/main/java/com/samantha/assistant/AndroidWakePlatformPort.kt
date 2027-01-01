@@ -111,9 +111,31 @@ internal class AndroidWakePlatformPort(context: Context) : WakeOwnModePlatformPo
                 return RouteEnumeration(emptyList(), emptyList())
             val audio = application.getSystemService(AudioManager::class.java)
                 ?: return RouteEnumeration(emptyList(), emptyList())
-            RouteEnumeration(audio.getDevices(AudioManager.GET_DEVICES_INPUTS).filter { it.isSource }
-                .map { port(it, RouteRole.INPUT) },
-                audio.availableCommunicationDevices.filter { it.isSink }.map { port(it, RouteRole.OUTPUT) })
+            val rawInputs = audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
+            val inputPorts = rawInputs.filter { it.isSource }.map { port(it, RouteRole.INPUT) }
+            val rawOutputs = audio.availableCommunicationDevices
+            val outputPorts = rawOutputs.filter { it.isSink }.map { port(it, RouteRole.OUTPUT) }
+            val found = RouteEnumeration(inputPorts, outputPorts)
+            try {
+                val sink = (application as? SamanthaApplication)?.activeDeviceDiagnosticSink()
+                if (sink != null && rawInputs.size <= 256 && rawOutputs.size <= 256 - rawInputs.size) {
+                    // Full bounded count lets the logger account for its own 64-device truncation.
+                    val devices = (rawInputs.asSequence() + rawOutputs.asSequence()).map { device ->
+                        DiagnosticDevice(device.id, when (device.type) {
+                            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> DiagnosticFamily.SCO
+                            AudioDeviceInfo.TYPE_BLE_HEADSET -> DiagnosticFamily.BLE_HEADSET
+                            AudioDeviceInfo.TYPE_WIRED_HEADSET -> DiagnosticFamily.WIRED_HEADSET
+                            AudioDeviceInfo.TYPE_USB_HEADSET -> DiagnosticFamily.USB_HEADSET
+                            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> DiagnosticFamily.A2DP
+                            AudioDeviceInfo.TYPE_BUILTIN_MIC, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
+                            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> DiagnosticFamily.BUILTIN
+                            else -> DiagnosticFamily.OTHER
+                        }, device.isSource, device.isSink)
+                    }.toList()
+                    sink.record(DeviceDiagnosticEvent.Catalog(DiagnosticArea.WAKE, DiagnosticRead.SUCCESS, devices))
+                }
+            } catch (_: Throwable) { /* Diagnostics cannot change the enumeration or its failures. */ }
+            found
         } catch (_: RuntimeException) {
             RouteEnumeration(emptyList(), emptyList())
         }
