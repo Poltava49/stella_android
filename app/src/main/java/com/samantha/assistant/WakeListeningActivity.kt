@@ -206,7 +206,7 @@ class WakeListeningActivity : Activity() {
         render()
     }
 
-    private fun recordWakeDiagnostic(action: (DeviceDiagnosticSink) -> Unit) {
+    private inline fun recordWakeDiagnostic(action: (DeviceDiagnosticSink) -> Unit) {
         try {
             val sink = (application as? SamanthaApplication)?.activeDeviceDiagnosticSink() ?: return
             action(sink)
