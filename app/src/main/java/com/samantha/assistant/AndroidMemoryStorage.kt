@@ -141,6 +141,7 @@ class AndroidMemoryStorage(context: Context) : GuardedMemoryStorage {
         val input = atomicFile.openRead()
         var readFailure: Throwable? = null
         val encrypted = try {
+            current(guard, MemoryEffectBoundary.READ)
             val bytes = input.readNBytes(MAX_FILE_BYTES + 1)
             check(bytes.size <= MAX_FILE_BYTES)
             bytes
@@ -174,6 +175,7 @@ class AndroidMemoryStorage(context: Context) : GuardedMemoryStorage {
     private fun key(allowCreate: Boolean, guard: MemoryEffectGuard): SecretKey {
         current(guard, MemoryEffectBoundary.READ)
         val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+        current(guard, MemoryEffectBoundary.READ)
         val existing = store.getKey(KEY_ALIAS, null)
         current(guard, MemoryEffectBoundary.READ)
         if (existing != null) return existing as SecretKey
