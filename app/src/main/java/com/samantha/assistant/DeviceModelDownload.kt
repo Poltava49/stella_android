@@ -8,7 +8,6 @@ import android.os.SystemClock
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
-import java.net.Authenticator
 import java.net.CookieHandler
 import java.util.concurrent.CountDownLatch
 import java.net.URI
@@ -82,7 +81,7 @@ internal class HttpsDeviceModelDownload(
         for (hop in 0..3) {
             validateTarget(target)
             boundary(onBytes, 0)
-            if (CookieHandler.getDefault() != null || Authenticator.getDefault() != null) throw IOException("Download credentials")
+            if (CookieHandler.getDefault() != null) throw IOException("Download credentials")
             val connection = connectionFactory(target.toURL())
             val retained = synchronized(lock) {
                 if (closed) false else { connections.add(connection); true }
