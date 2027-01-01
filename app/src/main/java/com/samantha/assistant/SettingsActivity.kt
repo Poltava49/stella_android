@@ -54,9 +54,10 @@ class SettingsActivity : Activity() {
         action(voice, R.id.shell_android_settings_button, R.string.shell_android_settings) {
             openSystem(Intent(Settings.ACTION_SETTINGS))
         }
-        val search = card(content, R.string.web_settings_title)
+        val keylessSearch = WebSearchCoordinator.get(this).provider == WebSearchProvider.MWMBL
+        val search = card(content, if (keylessSearch) R.string.web_mwmbl_settings_title else R.string.web_settings_title)
         webStatus = status(search, R.id.web_key_status)
-        action(search, R.id.web_settings_search, R.string.web_settings) {
+        action(search, R.id.web_settings_search, if (keylessSearch) R.string.web_mwmbl_settings else R.string.web_settings) {
             startActivity(Intent(this, WebSearchSettingsActivity::class.java))
         }
         val tools = card(content, R.string.shell_tools_title)
@@ -136,11 +137,12 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        stopWebStatus = WebSearchCoordinator.get(this).observeStatus { value ->
+        val web = WebSearchCoordinator.get(this)
+        stopWebStatus = web.observeStatus { value ->
             webStatus.setText(when {
-                value.error != null -> R.string.web_error_credential_storage_error
+                value.error != null -> if (web.provider == WebSearchProvider.MWMBL) mwmblErrorResource(value.error) else R.string.web_error_credential_storage_error
                 value.busy -> R.string.web_loading
-                value.configured -> R.string.web_configured
+                value.configured -> if (web.provider == WebSearchProvider.MWMBL) R.string.web_mwmbl_configured else R.string.web_configured
                 else -> R.string.web_not_configured
             })
         }

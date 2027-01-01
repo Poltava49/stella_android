@@ -62,7 +62,11 @@ internal class WebSearchSummaryBinding(
     }
     init {
         layout.addView(body)
-        body.addView(message); body.addView(content); body.addView(speechBody)
+        body.addView(message)
+        if (panel.provider == WebSearchProvider.MWMBL) {
+            MwmblSearchUi.add(activity, body, changed = true, canOpen = ::accessible)
+        }
+        body.addView(content); body.addView(speechBody)
         panel.installSummaryActions(::review, ::revokeLocally)
     }
     private fun main() = check(Looper.myLooper() === Looper.getMainLooper())

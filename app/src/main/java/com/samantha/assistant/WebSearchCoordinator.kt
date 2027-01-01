@@ -27,6 +27,7 @@ internal class WebSearchCoordinator internal constructor(
     private val store: WebSearchCredentialStore,
     private val transport: SearchTransport,
     private val clock: () -> Long = SystemClock::elapsedRealtime,
+    val provider: WebSearchProvider = WebSearchProvider.BRAVE,
 ) {
     class Session internal constructor(internal var listener: ((ViewState) -> Unit)?) {
         internal var owner: Core.Owner? = null
@@ -514,8 +515,9 @@ internal class WebSearchCoordinator internal constructor(
         @Volatile private var instance: WebSearchCoordinator? = null
         fun get(context: Context): WebSearchCoordinator = instance ?: synchronized(this) {
             instance ?: run {
-                val store = AndroidWebSearchCredentialStore(context.applicationContext)
-                WebSearchCoordinator(store, BraveWebSearchAdapter(store)).also { instance = it }
+                // The immutable anonymous profile never constructs or reads the optional Brave store.
+                WebSearchCoordinator(MwmblWebSearchSetup(), MwmblWebSearchAdapter(),
+                    provider = WebSearchProvider.MWMBL).also { instance = it }
             }
         }
     }
