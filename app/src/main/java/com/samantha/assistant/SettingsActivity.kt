@@ -65,7 +65,7 @@ class SettingsActivity : Activity() {
         action(tools, R.id.shell_diagnostics_button, R.string.shell_diagnostics) {
             startActivity(Intent(this, MainActivity::class.java))
         }
-        diagnosticControls = DeviceDiagnosticsControls(this, tools)
+        diagnosticControls = DeviceDiagnosticsControls(this, tools, savedInstanceState)
         val about = card(content, R.string.shell_design_title)
         about.addView(UiStyle.text(TextView(this).apply { setText(R.string.shell_design_credit) }))
         action(about, R.id.shell_license_button, R.string.shell_license) {
@@ -84,6 +84,11 @@ class SettingsActivity : Activity() {
                 .show()
         }
         UiStyle.install(this, content, Destination.SETTINGS)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        diagnosticControls.saveState(outState)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
