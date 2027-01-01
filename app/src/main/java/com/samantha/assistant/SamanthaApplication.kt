@@ -9,6 +9,14 @@ import android.os.SystemClock
 import com.samantha.core.RouteSelectionAuthority
 
 open class SamanthaApplication : Application() {
+    internal val deviceDiagnostics: DeviceDiagnostics by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        val info = try { packageManager.getPackageInfo(packageName, 0) } catch (_: Exception) { null }
+        DeviceDiagnostics(DiagnosticBuildInfo(info?.versionName ?: "UNKNOWN", info?.longVersionCode,
+            android.os.Build.VERSION.SDK_INT, android.os.Build.MODEL ?: "UNKNOWN"), SystemClock::elapsedRealtime)
+    }
+    internal val deviceDiagnosticExporter: DeviceDiagnosticExporter by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        DeviceDiagnosticExporter({ uri -> contentResolver.openOutputStream(uri, "w") })
+    }
     private lateinit var wakePlatform: AndroidWakePlatformPort
     private lateinit var serviceVoicePlatform: AndroidServiceVoicePlatformPort
     private var createdWake: WakeCoordinator? = null
