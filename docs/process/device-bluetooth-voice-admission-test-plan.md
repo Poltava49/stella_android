@@ -1,11 +1,11 @@
 # План проверки Bluetooth и допуска голосового ввода
 
-Задача: #120. Версия P: 0.1. Статус: независимый план для content review; исполнение и приёмка отсутствуют.
+Задача: #120. Версия P: 0.2. Статус: независимый план для content review; исполнение и приёмка отсутствуют.
 Автор: mvp_scenario_acceptance, tester; продуктовый код не изменяет.
 База исходников: `adfb991e4251f504d72b5b5860a991562f6499ab`.
-Спецификация S0.1: `17b6d79ad91ec038a3606df3032533739b79388b`,
+Спецификация S0.2: `408eb2d9f2426ae1aa8b432e661974a1675ca2d1`,
 `docs/specs/device-bluetooth-voice-admission.md`, SHA256
-`1f3e2d1db1c85d08979674e1cbee2a8ecc25ae32a1f79b119932b876361dad27`.
+`ff2b8c0e1ca06e7ddfdf06291db54fff7d03bc8250de5519ec10fe5f6a7b0a43`.
 План не разрешает реализацию или runtime без последующих независимых gates.
 
 ## Наблюдение и граница доказательства
@@ -63,25 +63,67 @@ TTS: full_speech_headsets и FullSpeechControls/FullSpeechEnvironment.
 TinyAsrVoiceQuestionRuntimeIndependentTest имеет отдельные runtime/model бюджеты;
 их нельзя считать разрешением этого плана.
 
-Testability OPEN до согласования реализации: верхний UI каталог жёстко связан
-с AudioManager/AudioDeviceInfo. permissionReader не инжектирует каталог.
-Нужна объявленная production-owned immutable catalog boundary с реальным Android
-provider/callback lifecycle; тест сможет менять контролируемый источник через эту
-же boundary. Literal API выбирает разработчик до testsource, не tester.
-Не конструировать AudioDeviceInfo reflection, не писать private available/adapter,
-не подменять beginCapture/coordinator/FGS и не отмечать unsupported branch skipped.
+Согласованный literal seam S0.2:
+
+```kotlin
+internal data class VoiceDeviceFact(val id: Int, val type: Int,
+    val isSink: Boolean, val productName: String)
+internal interface VoiceDeviceCatalog {
+    fun snapshot(): List<VoiceDeviceFact>
+    fun register(listener: () -> Unit)
+    fun unregister(listener: () -> Unit)
+}
+// VoiceInputActivity: internal var deviceCatalogFactory:
+// (VoiceInputActivity) -> VoiceDeviceCatalog
+```
+
+Production AndroidVoiceDeviceCatalog(activity, mainHandler) при каждом snapshot
+копирует реальные четыре поля из нового availableCommunicationDevices; исключение
+не превращается в успешный пустой каталог. Added/removed — сигнал повторного полного
+чтения, не payload-as-authority. Никаких audio/mode/focus/route/ownership эффектов.
+Тест задаёт экземплярную фабрику до первого lazy чтения через настоящую Application
+ActivityLifecycleCallbacks.onActivityPreCreated; Application остаётся production.
+В finally снимается именно тестовый lifecycle callback; источник не протекает в
+следующий Activity. Test-only каталог содержит данные и listeners, не алгоритм
+допуска, готовность recorder или успешный cleanup.
+
+DV04 проверяет новый listener/generation каждого onStart: сначала invalidate,
+затем unregister с тем же callback identity; старый callback игнорируется даже
+после повторного onStart того же Activity. Одного active Boolean недостаточно.
+No reflection/fake AudioDeviceInfo/private available/adapter injection, нет
+подмены beginCapture/coordinator/FGS. Worker не доверяет DTO как маршруту:
+повторно разрешает selected ID и actual recorder/config в своём backend.
 Контролируемые route/native leaves честно отделять от actual Android platform.
 Отсутствие API оставляет соответствующий тест OPEN, а не разрешает фиктивный PASS.
 
 ## RED, исполнение и завершение
 
-Первый конечный testsource chunk: DV03 unchanged hotconnect RED + DV07 actual click
-positive + DV08 stale selection refusal + DV02 classifier negatives. Остальные
-группы отдельным конечным chunk после source review, без изменения AC.
-RED — семантический assert о текущем каталоге/Start/capture effect при фактически
-доставленном событии. Setup, permission-dialog, timeout, неработающий fixture или
-просто navigation PASS не RED. Сохранить исходный RED и exact test bytes; минимальная
-production fix выполняется другим агентом; GREEN того же теста на новом candidate.
+Причинный RED для существующего дефекта требует отдельного seam-only baseline,
+а не изменения старого APK или фиктивной ошибки компиляции:
+
+1. После independent S/P acceptance разработчик отдельным коммитом меняет только
+   representation/read boundary на указанный DTO. Старые type-only filter без
+   isSink, labels и refresh onStart/manual/perms остаются; register не вызывается,
+   refresh onResume не добавляется. Независимый source reviewer подтверждает
+   эквивалентность поведения pristine adfb991. Baseline SHA фиксируется отдельно.
+2. Один actual instrumentation test DV03: production Activity RESUMED, первый
+   каталог пуст; controlled source начинает возвращать SCO sink; actual
+   ActivityScenario RESUMED→STARTED→RESUMED без onStop/onStart; проверить новый
+   верхний adapter и Start при реально разрешающих остальных guards. В baseline
+   намеренное stale-empty assertion — genuine RED. Это RED на reviewed seam-only
+   SHA, **не pristine adfb991**. Lifecycle можно завершить без обязательного callback
+   в старом коде; это не fixture failure отсутствующей подписки.
+3. Отдельный behavior fix реализует S0.2; тот же test bytes и прежние оракулы дают
+   GREEN. Foreground added-event вариант DV03 отдельно доказывает актуальную подписку.
+4. Первый конечный testsource chunk также DV07 actual click positive, DV08 stale
+   selection refusal и DV02 classifier negatives. Остальные группы — конечным
+   chunk после source review, без изменения AC. Положительный выбор без клика не
+   заменяет actual reserve/FGS/capture path.
+
+Сохранить baseline/fix/test SHA и первый RED раздельно. Семантический отказ
+актуальности каталога/Start — RED; setup, permission-dialog, другие запрещающие
+gates, timeout или missingAPI compile failure не RED. Production fix выполняет
+другой агент; без arbitrary retry, self-acceptance и ослабления unchanged теста.
 
 Этот документ не даёт runtime grant. Перед каждым будущим запуском нужны exact
 candidate/test/APK pins, отдельный finite root grant, один fresh process для sticky
