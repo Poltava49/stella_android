@@ -10,4 +10,7 @@
     <instrumentation
         android:name="com.samantha.assistant.TrimCycleTestRunner"
         android:targetPackage="com.samantha.assistant" />
+    <instrumentation
+        android:name="com.samantha.assistant.ProductionApplicationTestRunner"
+        android:targetPackage="com.samantha.assistant" />
 </manifest>
