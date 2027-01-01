@@ -164,12 +164,7 @@ def remember_failure(
     try:
         saved = _FAILURE.get()
         if saved is not None and saved[0] is error:
-            if not (
-                code in _NDK_AREA_CODES
-                and valid_diagnostic(saved[1], "NDK_PREPARATION")
-                and saved[1]["code"] == "UNCLASSIFIED"
-            ):
-                return
+            return
         value = diagnostic if diagnostic is not None else error_diagnostic(error)
         if (
             diagnostic is None
@@ -213,11 +208,12 @@ class DiagnosticScope:
 
 def diagnostic_stage(
     stage: str,
+    code: str = "UNCLASSIFIED",
 ) -> Callable[[Callable[_Params, _Return]], Callable[_Params, _Return]]:
     def decorate(action: Callable[_Params, _Return]) -> Callable[_Params, _Return]:
         @wraps(action)
         def scoped(*args: _Params.args, **kwargs: _Params.kwargs) -> _Return:
-            with DiagnosticScope(stage):
+            with DiagnosticScope(stage, code):
                 return action(*args, **kwargs)
 
         return scoped
@@ -1630,7 +1626,9 @@ def installed_ndk(
             reserve(parent, limits["maxExpandedBytes"], limits, ndk_diagnostic=True)
         with DiagnosticScope("NDK_PREPARATION", "NDK_UNPACK"):
             bounded_operation(
-                lambda: unpack_zip(archive, ndk, limits, "android-ndk-r28c"),
+                diagnostic_stage("NDK_PREPARATION", "NDK_UNPACK")(
+                    lambda: unpack_zip(archive, ndk, limits, "android-ndk-r28c")
+                ),
                 budget.left(limits["unpackSeconds"]),
                 limits["stopGraceSeconds"],
             )

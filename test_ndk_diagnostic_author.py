@@ -94,9 +94,9 @@ class NdkDiagnosticAuthorTests(unittest.TestCase):
                     kind == "ValueError",
                 )
 
-    def test_worker_unclassified_upgrade_and_specific_priority(self):
+    def test_worker_fallback_and_specific_priority(self):
         for initial, expected in (
-            ("UNCLASSIFIED", "NDK_UNPACK"),
+            ("UNCLASSIFIED", "UNCLASSIFIED"),
             ("NDK_REVISION", "NDK_REVISION"),
         ):
             p._FAILURE.set(None)
@@ -115,6 +115,18 @@ class NdkDiagnosticAuthorTests(unittest.TestCase):
                     raise sentinel
             self.assertIs(caught.exception, sentinel)
             self.assertEqual(p.error_diagnostic(sentinel)["code"], expected)
+
+    def test_child_action_scope_before_receipt(self):
+        sentinel = OSError("synthetic child")
+
+        @p.diagnostic_stage("NDK_PREPARATION", "NDK_UNPACK")
+        def action():
+            raise sentinel
+
+        with self.assertRaises(OSError) as caught:
+            action()
+        self.assertIs(caught.exception, sentinel)
+        self.assertEqual(p.error_diagnostic(sentinel)["code"], "NDK_UNPACK")
 
     def test_telemetry_failure_does_not_mask_primary(self):
         sentinel = OSError("synthetic")
