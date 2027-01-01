@@ -310,6 +310,20 @@ class WakeRouteSelectionRefreshIndependentTest {
         }
     }
 
+    @Test fun negativeActualConsentCannotStartAnyWork() {
+        withScreen { scenario ->
+            chooseBoth(scenario)
+            ui(scenario) { assertTrue(it.findViewById<Button>(R.id.wake_start).performClick()) }
+            instrumentation.waitForIdleSync()
+            val dialog = consent(scenario)
+            instrumentation.runOnMainSync { assertTrue(dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()) }
+            instrumentation.waitForIdleSync()
+            assertFalse(dialog.isShowing)
+            assertEquals(0, fixture.native.modelCreations.get())
+            noWork()
+        }
+    }
+
     @Test fun legacyModeUsesSameExplicitChoiceAndRefreshRules() {
         withScreen(service = false) { scenario ->
             assertFalse(enabled(scenario))

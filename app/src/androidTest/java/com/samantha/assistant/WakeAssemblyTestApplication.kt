@@ -59,6 +59,7 @@ class WakeAssemblyTestApplication : SamanthaApplication() {
                 // actual NORMAL remains a platform fact, not physical own-mode proof.
                 override fun routes(): RouteEnumeration {
                     f.routeCatalogReads.incrementAndGet()
+                    if (android.os.Looper.myLooper() === android.os.Looper.getMainLooper()) f.routeCatalogMainReads.incrementAndGet()
                     return if (f.catalogAvailable.get()) f.routeEnumerationOverride ?: f.enumeration else RouteEnumeration(emptyList(), emptyList())
                 }
                 override fun startService(requestId: Long) { f.serviceStarts.incrementAndGet(); real.startService(requestId) }
@@ -90,6 +91,10 @@ internal class WakeAssemblyFixture {
     // Optional external catalog only; old journeys keep the original immutable default.
     @Volatile var routeEnumerationOverride: RouteEnumeration? = null
     val routeCatalogReads = AtomicInteger()
+    val routeCatalogMainReads = AtomicInteger()
+    val holdModelCreation = AtomicBoolean(false)
+    val modelCreationEntered = CountDownLatch(1)
+    val modelCreationRelease = CountDownLatch(1)
     val input = CapturePort(INPUT, AudioDeviceInfo.TYPE_USB_HEADSET, true, false, "CONTROLLED104", "CONTROLLED_ROUTE input")
     val output = CapturePort(OUTPUT, AudioDeviceInfo.TYPE_USB_HEADSET, false, true, "CONTROLLED104", "CONTROLLED_ROUTE output")
     val serviceStarts = AtomicInteger()
@@ -186,7 +191,7 @@ internal class WakeAssemblyFixture {
         FullSpeechEnvironment.factory = fullFactory
         FullSpeechEnvironment.headsetReader = catalog
     }
-    fun releaseBarriers() { audioRelease.countDown(); decoderRelease.countDown() }
+    fun releaseBarriers() { audioRelease.countDown(); decoderRelease.countDown(); modelCreationRelease.countDown() }
     fun restoreAfterQuiescentCleanup() {
         check(!AudioRuntime.isBusy() && !InferenceRuntime.isBusy()) { "Physical cleanup must precede port restoration" }
         if (FullSpeechEnvironment.factory === fullFactory) FullSpeechEnvironment.factory = null
@@ -275,7 +280,15 @@ internal class WakeAssemblyFixture {
         val results = AtomicInteger()
         val recognizerCloses = AtomicInteger()
         val modelCloses = AtomicInteger()
-        override fun createModel(modelDirectory: File): WakeNativeDriver.ModelHandle = model
+        val modelCreations = AtomicInteger()
+        override fun createModel(modelDirectory: File): WakeNativeDriver.ModelHandle {
+            modelCreations.incrementAndGet()
+            if (holdModelCreation.get()) {
+                modelCreationEntered.countDown()
+                check(modelCreationRelease.await(5, TimeUnit.SECONDS))
+            }
+            return model
+        }
         override fun createRecognizer(model: WakeNativeDriver.ModelHandle, sampleRate: Float): WakeNativeDriver.RecognizerHandle {
             assertSame(this.model, model); assertEquals(16000f, sampleRate, 0f); return recognizer
         }
