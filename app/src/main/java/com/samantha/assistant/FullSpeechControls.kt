@@ -31,10 +31,9 @@ internal object FullSpeechEnvironment {
         permissionReader?.invoke(activity, name) ?: activity.checkSelfPermission(name)
     } catch (_: RuntimeException) { PackageManager.PERMISSION_DENIED }
     fun headsets(activity: Activity): List<FullSpeechHeadset> = headsetReader?.invoke(activity) ?: run {
-        activity.getSystemService(AudioManager::class.java).availableCommunicationDevices.filter {
-            it.isSink && it.type in setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
-                AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET)
-        }.map { FullSpeechHeadset(it.id, it.productName.toString(), it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+        activity.getSystemService(AudioManager::class.java).availableCommunicationDevices.map {
+            VoiceDeviceFact(it.id, it.type, it.isSink, it.productName.toString())
+        }.filter { it.isCaptureCandidate() }.map { FullSpeechHeadset(it.id, it.displayLabel(activity), it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
             it.type == AudioDeviceInfo.TYPE_BLE_HEADSET) }
     }
 }
@@ -53,6 +52,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
     private val confirmation = FullSpeechConfirmation(activity)
     @Volatile private var accessGranted = false
     private var devices: List<FullSpeechHeadset> = emptyList()
+    private var headsetCatalogUnavailable = false
     private val handler = Handler(Looper.getMainLooper())
     internal val coordinator = FullSpeechCoordinator(
         { FullSpeechEnvironment.factory?.invoke(activity) ?: AndroidSpeechDriver(activity, AudioRuntime.handler) },
@@ -190,6 +190,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
         val previous = selected
         try {
             devices = FullSpeechEnvironment.headsets(activity)
+            headsetCatalogUnavailable = false
             val adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item,
                 listOf(activity.getString(R.string.full_speech_choose_headset)) + devices.map { it.label })
             headsetAdapter = adapter
@@ -197,7 +198,14 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
             val index = devices.indexOfFirst { it == previous } + 1
             selector.setSelection(index)
         } catch (_: RuntimeException) {
-            devices = emptyList(); select(null)
+            headsetCatalogUnavailable = true
+            devices = emptyList()
+            val adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item,
+                listOf(activity.getString(R.string.full_speech_choose_headset)))
+            headsetAdapter = adapter
+            selector.adapter = adapter
+            selector.setSelection(0)
+            select(null)
             status.text = activity.getString(R.string.full_speech_headsets_unavailable)
         }
     }
@@ -280,6 +288,7 @@ internal class FullSpeechControls(private val activity: Activity, layout: Linear
             AudioRuntime.ownership.snapshot.quarantined -> activity.getString(R.string.full_speech_cleanup_error)
             error != null -> errorText(error)
             busy -> activity.getString(R.string.full_speech_progress, (state?.chunkIndex ?: 0) + 1, state?.chunkCount ?: 0)
+            headsetCatalogUnavailable -> activity.getString(R.string.full_speech_headsets_unavailable)
             device == null -> activity.getString(R.string.full_speech_headset_missing)
             !permitted(device) -> activity.getString(R.string.full_speech_bluetooth_required)
             source == null -> activity.getString(R.string.full_speech_source_missing)

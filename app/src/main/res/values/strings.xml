@@ -34,7 +34,7 @@
     <string name="voice_finish">Готово — распознать</string>
     <string name="voice_locked">Разблокируйте телефон для голосового ввода.</string>
     <string name="voice_busy">Аудиосессия или распознавание ещё заняты.</string>
-    <string name="voice_no_headset">Подключите гарнитуру. Запись остановлена.</string>
+    <string name="voice_no_headset">Гарнитура для записи не найдена. Нажмите «Обновить» и проверьте подключение для звонков в настройках Bluetooth.</string>
     <string name="voice_ready">Можно начать фразу. Запись остановлена.</string>
     <string name="voice_connecting">Подключение микрофона гарнитуры…</string>
     <string name="voice_speak">Говорите. Микрофон гарнитуры активен.</string>
