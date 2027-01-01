@@ -69,7 +69,7 @@ internal class DeviceDiagnosticsControls(private val activity: Activity, content
     }
     private fun render() {
         val state = logger.state(); val save = exporter.state()
-        status.text = activity.getString(R.string.diagnostics_state, activity.getString(if (state.recording) R.string.diagnostics_recording else R.string.diagnostics_stopped), state.eventCount, state.droppedCount) + "\n" + activity.getString(when (save.status) {
+        status.text = activity.getString(R.string.diagnostics_state, activity.getString(if (state.recording) R.string.diagnostics_recording else R.string.diagnostics_stopped), state.eventCount, state.droppedCount, activity.getString(when (save.status) {
             DiagnosticExportStatus.IDLE -> R.string.diagnostics_export_idle
             DiagnosticExportStatus.PICKING -> R.string.diagnostics_picking
             DiagnosticExportStatus.WRITING -> R.string.diagnostics_writing
@@ -77,7 +77,7 @@ internal class DeviceDiagnosticsControls(private val activity: Activity, content
             DiagnosticExportStatus.SAVED -> R.string.diagnostics_saved
             DiagnosticExportStatus.FAILED -> R.string.diagnostics_failed
             DiagnosticExportStatus.CANCELLED -> R.string.diagnostics_cancelled
-        })
+        }))
         start.isEnabled = !save.busy && !state.recording
         stop.isEnabled = state.recording
         clear.isEnabled = !save.busy

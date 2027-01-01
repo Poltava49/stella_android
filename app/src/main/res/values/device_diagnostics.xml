@@ -7,7 +7,7 @@
     <string name="diagnostics_start">Начать запись</string><string name="diagnostics_stop">Остановить запись</string>
     <string name="diagnostics_clear">Очистить запись</string><string name="diagnostics_export">Сохранить ZIP</string>
     <string name="diagnostics_cancel">Отменить сохранение</string>
-    <string name="diagnostics_state">%1$s. События: %2$d. Пропущено: %3$d.</string>
+    <string name="diagnostics_state">%1$s. События: %2$d. Пропущено: %3$d.\n%4$s</string>
     <string name="diagnostics_recording">Запись включена</string><string name="diagnostics_stopped">Запись выключена</string>
     <string name="diagnostics_export_idle">Остановите запись перед сохранением.</string>
     <string name="diagnostics_picking">Выберите место сохранения.</string><string name="diagnostics_writing">Сохранение ZIP…</string>
