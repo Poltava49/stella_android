@@ -62,7 +62,18 @@ class WakeListeningActivity : Activity() {
             isChecked = intent?.getBooleanExtra(WakeListeningService.MODE_SERVICE, false) == true
         }
         content.findViewById<LinearLayout>(R.id.wake_card).addView(serviceMode, 1)
+        val providerNotice = if (WebSearchCoordinator.get(applicationContext).provider == WebSearchProvider.MWMBL) {
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                isSaveEnabled = false
+                visibility = if (serviceMode.isChecked) android.view.View.VISIBLE else android.view.View.GONE
+                MwmblSearchUi.add(this@WakeListeningActivity, this, changed = true,
+                    canOpen = { resumed && hasWindowFocus() && !cycle.snapshot().busy })
+                content.findViewById<LinearLayout>(R.id.wake_card).addView(this)
+            }
+        } else null
         serviceMode.setOnCheckedChangeListener { _, _ ->
+            providerNotice?.visibility = if (serviceMode.isChecked) android.view.View.VISIBLE else android.view.View.GONE
             confirmedSelection = null
             consent?.dismiss()
             consent = null
@@ -167,7 +178,11 @@ class WakeListeningActivity : Activity() {
         }
         val builder = AlertDialog.Builder(this)
             .setTitle(if (service) R.string.service_voice_consent_title else R.string.wake_consent_title)
-            .setMessage(if (service) R.string.service_voice_consent else R.string.wake_consent)
+            .setMessage(if (service) {
+                val base = getString(R.string.service_voice_consent)
+                if (WebSearchCoordinator.get(applicationContext).provider == WebSearchProvider.MWMBL)
+                    base + "\n\n" + getString(R.string.web_mwmbl_service_consent) else base
+            } else getString(R.string.wake_consent))
         consent = builder
             .setNegativeButton(R.string.wake_cancel, null)
             .setPositiveButton(R.string.wake_enable) { _, _ ->

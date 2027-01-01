@@ -1,0 +1,19 @@
+<resources>
+    <string name="web_mwmbl_settings">Условия и настройки поиска</string>
+    <string name="web_mwmbl_settings_title">Поиск Mwmbl без ключа</string>
+    <string name="web_mwmbl_intro">Mwmbl — бесплатно, без ключа. Нужен интернет. Выдача ограничена, полнота и доступность не гарантированы. Общая квота зависит от IP. Аккаунт, карта и платный fallback не используются. Сохранённый ключ Brave — отдельная совместимость; он не включает Brave автоматически.</string>
+    <string name="web_mwmbl_consent">Выбранный запрос и ваш IP получит Mwmbl. Отправка требует интернета. Заметки и аудио не отправляются. Результаты могут содержать ошибки. Отмена не отзывает уже отправленный запрос. Подтвердите только этот запрос.</string>
+    <string name="web_mwmbl_configured">Готов фиксированный профиль Mwmbl. Ключ не нужен. Доступность сети и остаток квоты не проверялись.</string>
+    <string name="web_mwmbl_attribution">Источник: Mwmbl и указанные страницы · CC BY-NC-SA 4.0. Сохраняются права исходных авторов. Для личного некоммерческого использования.</string>
+    <string name="web_mwmbl_changed">Локальное резюме, текст изменён. Производный распространяемый текст — CC BY-NC-SA 4.0.</string>
+    <string name="web_mwmbl_provider">Источник Mwmbl</string>
+    <string name="web_mwmbl_terms">Условия Mwmbl</string>
+    <string name="web_mwmbl_license">Лицензия CC BY-NC-SA 4.0</string>
+    <string name="web_mwmbl_rate_limited">Слишком частый запрос или исчерпана общая квота Mwmbl. Подождите. Новая попытка требует нового подтверждения.</string>
+    <string name="web_mwmbl_unavailable">Mwmbl временно недоступен. Новая попытка требует нового подтверждения.</string>
+    <string name="web_mwmbl_rejected">Mwmbl отклонил запрос. Измените запрос и подтвердите заново. Ключ или оплата не требуются.</string>
+    <string name="web_mwmbl_network">Не удалось связаться с Mwmbl. Проверьте сеть. Запрос мог достичь провайдера; автоматического повтора нет.</string>
+    <string name="web_mwmbl_tls">Не удалось установить защищённое соединение с Mwmbl.</string>
+    <string name="web_mwmbl_invalid">Mwmbl вернул ответ, который не удалось безопасно обработать.</string>
+    <string name="web_mwmbl_service_consent">При команде поиска выбранный запрос и ваш IP получит Mwmbl. Нужен интернет. Заметки и аудио не отправляются. Ключ, карта и платный fallback не используются. Результаты: Mwmbl и указанные страницы, CC BY-NC-SA 4.0, для личного некоммерческого использования. Локальное резюме изменяет текст; сохраняются ссылки на источники. Отмена не отзывает уже отправленный запрос.</string>
+</resources>
