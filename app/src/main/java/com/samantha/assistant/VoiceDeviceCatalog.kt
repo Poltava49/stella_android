@@ -1,6 +1,7 @@
 package com.samantha.assistant
 
 import android.app.Activity
+import android.content.Context
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -15,6 +16,23 @@ internal data class VoiceDeviceFact(
     val isSink: Boolean,
     val productName: String,
 )
+
+internal fun VoiceDeviceFact.isCaptureCandidate(): Boolean = isSink && type in setOf(
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
+    AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET,
+)
+
+internal fun VoiceDeviceFact.displayLabel(context: Context): String {
+    val family = when (type) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> R.string.voice_device_sco
+        AudioDeviceInfo.TYPE_BLE_HEADSET -> R.string.voice_device_ble
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> R.string.voice_device_wired
+        AudioDeviceInfo.TYPE_USB_HEADSET -> R.string.voice_device_usb
+        else -> R.string.voice_device_other
+    }
+    val name = productName.trim().ifEmpty { context.getString(R.string.voice_device_unnamed) }
+    return context.getString(R.string.voice_device_label, name, context.getString(family), id)
+}
 
 internal interface VoiceDeviceCatalog {
     fun snapshot(): List<VoiceDeviceFact>
