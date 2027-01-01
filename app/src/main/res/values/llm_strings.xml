@@ -20,4 +20,9 @@
     <string name="llm_installed">Модель установлена.</string>
     <string name="llm_deleted">Модель удалена.</string>
     <string name="llm_invalid">Введите от 1 до 2048 символов, до 8192 байт UTF-8. Служебные маркеры модели запрещены.</string>
+    <string name="llm_model_help">Как получить модель</string>
+    <string name="llm_model_help_open">Открыть загрузку</string>
+    <string name="llm_model_help_close">Закрыть справку</string>
+    <string name="llm_model_help_error">Не удалось открыть ссылку</string>
+    <string name="llm_model_help_details" tools:ignore="TypographyDashes">Qwen3-1.7B Q4_K_M\nЛицензия: Apache-2.0\nВерсия: daeb8e2d528a760970442092f6bf1e55c3b659eb\nРазмер: 1282439264 байта\nSHA-256: d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5\n\nФайл загружается во внешнем браузере только по кнопке «Открыть загрузку». Исходный файл и приватная копия требуют примерно 2,57 ГБ плюс запас приложения. После успешной установки исходный файл можно удалить вручную. Справка не удаляет модель и заметки.\n\nВернитесь в Саманту, нажмите «Выбрать файл модели» и выберите скачанный файл. Саманта проверит размер и SHA-256. Открытие браузера не означает успешную загрузку, установку или готовность ответа.\n\nОфициальная ссылка:\n%1$s</string>
 </resources>

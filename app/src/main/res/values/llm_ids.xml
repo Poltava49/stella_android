@@ -3,4 +3,10 @@
     <item type="id" name="llm_install" /><item type="id" name="llm_delete" />
     <item type="id" name="llm_question" /><item type="id" name="llm_answer" />
     <item type="id" name="llm_ask" /><item type="id" name="llm_stop" /><item type="id" name="llm_status" />
+    <item type="id" name="llm_model_help" />
+    <item type="id" name="llm_model_help_panel" />
+    <item type="id" name="llm_model_help_text" />
+    <item type="id" name="llm_model_help_open" />
+    <item type="id" name="llm_model_help_close" />
+    <item type="id" name="llm_model_help_error" />
 </resources>

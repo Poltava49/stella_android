@@ -2,7 +2,9 @@ package com.samantha.assistant
 
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +15,8 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 
 /** Text-only local inference; no access to notes, audio, network or command execution. */
 class LocalAnswerActivity : Activity() {
@@ -24,6 +28,10 @@ class LocalAnswerActivity : Activity() {
     private lateinit var delete: Button
     private lateinit var stop: Button
     private lateinit var voiceQuestion: Button
+    private lateinit var modelHelpHost: LinearLayout
+    private var modelHelpPanel: LinearLayout? = null
+    private var resumed = false
+    private val modelHelpBack = OnBackInvokedCallback { closeModelHelp() }
     private val uiHandler = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
         override fun run() {
@@ -69,6 +77,12 @@ class LocalAnswerActivity : Activity() {
             }
         }
         layout.addView(install)
+        layout.addView(button(R.id.llm_model_help, R.string.llm_model_help) { showModelHelp() })
+        modelHelpHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isSaveEnabled = false
+        }
+        layout.addView(modelHelpHost)
         delete = button(R.id.llm_delete, R.string.llm_delete) { if (canStart()) subscription?.let { clearReading(); coordinator.delete(it) } }
         layout.addView(delete)
         question = EditText(this).apply {
@@ -153,8 +167,22 @@ class LocalAnswerActivity : Activity() {
     }
     private fun canStart(): Boolean = unlocked() && !coordinator.snapshot().busy &&
         !InferenceRuntime.isBusy() && !AudioRuntime.isBusy() && !AudioRuntime.ownership.snapshot.quarantined
-    override fun onResume() { super.onResume(); fullSpeechControls.onResume() }
-    override fun onPause() { fullSpeechControls.onPause(); super.onPause() }
+    override fun onResume() { super.onResume(); resumed = true; fullSpeechControls.onResume() }
+    override fun onPause() {
+        resumed = false
+        closeModelHelp()
+        fullSpeechControls.onPause()
+        super.onPause()
+    }
+    override fun onDestroy() {
+        resumed = false
+        closeModelHelp()
+        super.onDestroy()
+    }
+    @Deprecated("Platform back compatibility")
+    override fun onBackPressed() {
+        if (modelHelpPanel != null) closeModelHelp() else super.onBackPressed()
+    }
     override fun onStop() {
         clearReading()
         uiHandler.removeCallbacks(refresh)
@@ -169,6 +197,7 @@ class LocalAnswerActivity : Activity() {
         super.onWindowFocusChanged(hasFocus)
         if (::fullSpeechControls.isInitialized) fullSpeechControls.onFocusChanged(hasFocus)
         if (!hasFocus && !unlocked() && ::question.isInitialized) {
+            closeModelHelp()
             subscription?.let { coordinator.cancel(it) }
             question.text.clear()
             answer.text = ""
@@ -185,6 +214,54 @@ class LocalAnswerActivity : Activity() {
             }
         }
     }
+    private fun showModelHelp() {
+        if (!resumed || isFinishing || isDestroyed || !hasWindowFocus() ||
+            !unlocked() || FullSpeechConfirmation.blocksUserActions(this) || modelHelpPanel != null) return
+        val panel = LinearLayout(this).apply {
+            id = R.id.llm_model_help_panel
+            orientation = LinearLayout.VERTICAL
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
+        panel.addView(UiStyle.text(TextView(this).apply {
+            id = R.id.llm_model_help_text
+            isSaveEnabled = false
+            text = getString(R.string.llm_model_help_details, MODEL_DOWNLOAD_URL)
+        }, 14f))
+        val error = UiStyle.text(TextView(this).apply {
+            id = R.id.llm_model_help_error
+            isSaveEnabled = false
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }, 14f)
+        panel.addView(button(R.id.llm_model_help_open, R.string.llm_model_help_open) {
+            // Bind the action to this actual panel; a retained old button cannot act after reopening.
+            if (modelHelpPanel === panel && panel.parent === modelHelpHost && resumed &&
+                !isFinishing && !isDestroyed && hasWindowFocus() && subscription != null &&
+                !FullSpeechConfirmation.blocksUserActions(this) && canStart()) {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(MODEL_DOWNLOAD_URL)))
+                } catch (_: ActivityNotFoundException) {
+                    error.setText(R.string.llm_model_help_error)
+                } catch (_: SecurityException) {
+                    error.setText(R.string.llm_model_help_error)
+                }
+            }
+        })
+        panel.addView(error)
+        panel.addView(button(R.id.llm_model_help_close, R.string.llm_model_help_close) {
+            if (modelHelpPanel === panel) closeModelHelp()
+        })
+        modelHelpPanel = panel
+        modelHelpHost.addView(panel)
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_DEFAULT, modelHelpBack)
+    }
+    private fun closeModelHelp() {
+        if (modelHelpPanel == null) return
+        modelHelpPanel = null
+        modelHelpHost.removeAllViews()
+        onBackInvokedDispatcher.unregisterOnBackInvokedCallback(modelHelpBack)
+    }
     private fun unlocked() = !getSystemService(KeyguardManager::class.java).isKeyguardLocked
     private fun button(viewId: Int, title: Int, action: () -> Unit) = Button(this).apply {
         id = viewId
@@ -193,5 +270,8 @@ class LocalAnswerActivity : Activity() {
         setOnClickListener { if (!FullSpeechConfirmation.blocksUserActions(this@LocalAnswerActivity) && unlocked()) action() }
         UiStyle.button(this)
     }
-    companion object { private const val DOCUMENT = 2501 }
+    companion object {
+        private const val DOCUMENT = 2501
+        private const val MODEL_DOWNLOAD_URL = "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/daeb8e2d528a760970442092f6bf1e55c3b659eb/Qwen3-1.7B-Q4_K_M.gguf"
+    }
 }
