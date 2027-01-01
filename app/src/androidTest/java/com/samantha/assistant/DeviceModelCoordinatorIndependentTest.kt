@@ -3,7 +3,6 @@ package com.samantha.assistant
 import android.app.Application
 import android.net.Uri
 import android.os.SystemClock
-import android.view.View
 import android.widget.Button
 import android.widget.TextView
 import androidx.lifecycle.Lifecycle
@@ -382,6 +381,8 @@ class DeviceModelCoordinatorIndependentTest {
                     instrumentation.waitForIdleSync()
                     screen.onActivity { activity ->
                         assertFalse(control(activity, "llm_download").isEnabled)
+                        control(activity, "llm_download").performClick() // A retained/double tap cannot start a second job.
+                        assertEquals(1, f.creates.get())
                         assertFalse(activity.findViewById<Button>(R.id.llm_install).isEnabled)
                         assertTrue(activity.findViewById<TextView>(R.id.llm_status).text.toString().contains("Подключение"))
                     }
@@ -399,7 +400,8 @@ class DeviceModelCoordinatorIndependentTest {
                     }, 5000))
                     screen.onActivity { activity ->
                         assertTrue(activity.findViewById<Button>(R.id.llm_ask).isEnabled)
-                        assertEquals(View.GONE, control(activity, "llm_download").visibility)
+                        assertTrue(activity.findViewById<Button>(R.id.llm_install).isEnabled)
+                        assertEquals(1, f.creates.get())
                         assertTrue(activity.findViewById<TextView>(R.id.llm_status).text.toString().contains("Модель установлена"))
                     }
                     assertEquals(1, f.creates.get()); assertEquals(0, f.engineCalls.get()); assertEquals(0, f.sourceOpens.get())

@@ -6,7 +6,10 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URL
 import java.security.cert.Certificate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.HttpsURLConnection
 import org.junit.Assert.*
 import org.junit.Test
@@ -43,6 +46,36 @@ class DeviceModelHttpsIndependentTest {
             check(calls.size <= rows.size) { "Unexpected extra exchange" }
             rows[calls.lastIndex]
         }, clock = clock) to calls
+    }
+
+    /** Close owns a different stack; never call a waiting close reentrantly from open. */
+    private class ControlledCloser(private val download: HttpsDeviceModelDownload) {
+        private val started = CountDownLatch(1)
+        private val failure = AtomicReference<Throwable?>()
+        private val thread = Thread({
+            started.countDown()
+            try { download.close() } catch (error: Throwable) { failure.set(error) }
+        }, "controlled-download-closer").apply { isDaemon = true }
+        fun startAndAwaitOpenSettlementWait() {
+            thread.start()
+            assertTrue("Controlled closer did not start", started.await(2, TimeUnit.SECONDS))
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (thread.isAlive && thread.state != Thread.State.WAITING && System.nanoTime() < deadline) Thread.yield()
+            // Its only wait is the real transport's openSettled latch. This establishes
+            // close linearization while the independent open stack is still held here.
+            assertEquals("Closer must be awaiting the held open", Thread.State.WAITING, thread.state)
+        }
+        fun finish() {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            thread.join(1000)
+            if (thread.isAlive) {
+                thread.interrupt() // Only this test's own synthetic closer, never a foreign worker.
+                val left = TimeUnit.NANOSECONDS.toMillis(maxOf(0L, deadline - System.nanoTime()))
+                if (left > 0) thread.join(left)
+            }
+            assertFalse("Controlled closer leaked beyond its two-second cleanup", thread.isAlive)
+            assertNull("Controlled closer failed", failure.get())
+        }
     }
 
     @Test fun exactDefaultRequestAndMissingOrPinnedLengthUseOneBodyWithoutCredentials() {
@@ -128,6 +161,17 @@ class DeviceModelHttpsIndependentTest {
             val (download, calls) = transport(listOf(row, final))
             try { if (length == 8192) { download.open { }; assertEquals(2, calls.size) } else { refused { download.open { } }; assertEquals(1, calls.size) } } finally { download.close() }
         }
+        for (total in listOf(65_536, 65_537)) {
+            // The first response contributes32768 incl Location17; second contributes the rest.
+            val redirect = Connection(URL(URL_TEXT), 302, mapOf("Location" to listOf("/next"), "X" to listOf("a".repeat(32_768 - 17 - 5))))
+            val final = Connection(URL(URL_TEXT), headers = mapOf("X" to listOf("b".repeat(total - 32_768 - 5))))
+            val (download, calls) = transport(listOf(redirect, final))
+            try {
+                if (total == 65_536) download.open { } else refused { download.open { } }
+                assertEquals(2, calls.size)
+                assertEquals(if (total == 65_536) 1 else 0, final.inputOpens)
+            } finally { download.close() }
+        }
     }
 
     @Test fun closeBeforeOpenAndLateConnectionCannotDispatchOrRead() {
@@ -135,9 +179,10 @@ class DeviceModelHttpsIndependentTest {
         val before = HttpsDeviceModelDownload(connectionFactory = { creates++; error("Closed download must not acquire HTTPS") })
         before.close(); refused { before.open { } }; assertEquals(0, creates)
         val row = Connection(URL(URL_TEXT))
-        lateinit var late: HttpsDeviceModelDownload
-        late = HttpsDeviceModelDownload(connectionFactory = { late.close(); row })
-        refused { late.open { } }
+        lateinit var closer: ControlledCloser
+        val late = HttpsDeviceModelDownload(connectionFactory = { closer.startAndAwaitOpenSettlementWait(); row })
+        closer = ControlledCloser(late)
+        try { refused { late.open { } } } finally { closer.finish() }
         assertEquals(0, row.responses)
         assertEquals(0, row.inputOpens)
         assertEquals(1, row.disconnects)
@@ -162,8 +207,9 @@ class DeviceModelHttpsIndependentTest {
         assertEquals(1, closes.get())
         val redirect = Connection(URL(URL_TEXT), 302, mapOf("Location" to listOf("/next")))
         val (next, calls) = transport(listOf(redirect))
-        redirect.beforeResponse = { next.close() }
-        refused { next.open { } }
+        val closer = ControlledCloser(next)
+        redirect.beforeResponse = { closer.startAndAwaitOpenSettlementWait() }
+        try { refused { next.open { } } } finally { closer.finish() }
         assertEquals(1, calls.size)
         assertEquals(0, redirect.inputOpens)
     }
